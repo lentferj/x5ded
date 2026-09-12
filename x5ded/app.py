@@ -186,7 +186,13 @@ class X5dedApp(App):
     CSS = """
     Screen { layers: base; }
     #panes { height: 1fr; }
-    #bank-table { width: 30; border-right: solid $panel; }
+    /* Sized to its content. A fixed width does not truncate the end
+       of a label -- the table scrolls sideways and clips the
+       *start*, so a bank reads as nonsense rather than as narrow. */
+    #bank-table {
+        width: auto; min-width: 20; max-width: 52;
+        border-right: solid $panel;
+    }
     #slot-table { width: 1fr; }
     DataTable { height: 1fr; }
     #detail { height: 3; padding: 0 1; border-top: solid $panel; }
@@ -233,12 +239,17 @@ class X5dedApp(App):
     def on_mount(self) -> None:
         self.title = "x5ded"
         table = self.query_one("#bank-table", DataTable)
-        for label, key in (("bank", "bank"), ("n", "n"), ("", "rw")):
+        for label, key in (("bank", "bank"), ("n", "n"), ("", "rw"),
+                           ("♥", "fav")):
             table.add_column(label, key=key)
         for bank_id in self._bank_ids:
             entry = banks.bank(bank_id)
+            marked = len(self._favorite_keys(bank_id))
             table.add_row(entry.label, str(entry.count),
-                          "" if entry.writable else "ro", key=bank_id)
+                          "" if entry.writable else "ro",
+                          # blank rather than "0": a column of zeroes is
+                          # noise, and the eye wants the few that differ
+                          str(marked) if marked else "", key=bank_id)
 
         slots = self.query_one("#slot-table", DataTable)
         # The favourite marker leads the row rather than trailing it: it is

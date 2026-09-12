@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  x5ded contributors
+#
+# This file is part of x5ded.
+#
+# x5ded is free software: you can redistribute it and/or modify it under the
+# terms of the GNU General Public License as published by the Free Software
+# Foundation, either version 2 of the License, or (at your option) any later
+# version.
+#
+# x5ded is distributed in the hope that it will be useful, but WITHOUT ANY
+# WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+# FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+# details.
+
+"""A stand-in X5D, so x5ded runs with no hardware and no MIDI ports.
+
+**This is the only thing x5ded has ever talked to.** The X5DR was switched
+off while it was written, so a fake that shares the real code's assumptions
+would prove nothing about them. This one therefore *builds real System
+Exclusive*: it packs its dumps with :func:`x5.messages.pack7` and the
+parser unpacks them again, so a dump this fake produces is one the encoder
+really encoded.
+
+That establishes the packing round-trips. It cannot establish that a Korg
+agrees, and nothing here should be read as evidence that one does.
+
+Names it invents are invented, per CLAUDE.md, from a word pool chosen to be
+obviously not Korg's or a soundset author's.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Dict, List, Optional
+
+from x5 import banks
+from x5 import dumps
+from x5 import messages as m
+
+__all__ = ["DemoDevice", "demo_name"]
+
+_ADJECTIVES = (
+    "Velvet", "Rusted", "Glass", "Hollow", "Distant", "Folded", "Amber",
+    "Quiet", "Drifting", "Woven", "Paper", "Tidal", "Copper", "Slow",
+)
+_NOUNS = (
+    "Bell", "Pad", "Bass", "Lead", "Choir", "Pluck", "Sweep", "Stack",
+    "Drone", "Keys", "Brass", "Wash", "Spike", "Comb",
+)
+
+
+def demo_name(bank_id: str, program_change: int) -> str:
+    """A stable invented name, short enough for the 10-character field."""
+    seed = sum(ord(c) for c in bank_id) * 31 + program_change * 17
+    adjective = _ADJECTIVES[seed % len(_ADJECTIVES)]
+    noun = _NOUNS[(seed // len(_ADJECTIVES)) % len(_NOUNS)]
+    return f"{adjective[:5]} {noun}"[:m.NAME_LEN]
+
+
+class DemoDevice:
+    """Answers the subset of the protocol x5ded speaks."""
+
+    def __init__(self, *, latency: float = 0.0, channel: int = 2) -> None:
+        self.description = "demo (no MIDI ports opened)"
+        #: Deliberately not channel 0: a fake answering on the default would
+        #: let a caller that never set the channel work by accident, then
+        #: fail against a unit set to anything else.
+        self.channel = channel
+        self.timeout = 1.0
+        self.latency = latency
+        self.selected: Optional[banks.Slot] = None
+        self.selected_log: List[banks.Slot] = []
+        self.received: List[bytes] = []
+        self._closed = False
+
+    def close(self) -> None:
+        self._closed = True
+
+    def _tick(self) -> None:
+        if self.latency:
+            time.sleep(self.latency)
+
+    # --- the wire ------------------------------------------------------------
+
+    def handle(self, data: bytes) -> Optional[bytes]:
+        """Take a frame, return the reply or ``None``."""
+        self.received.append(bytes(data))
+        self._tick()
+        packet = m.parse(data)
+        if packet is None:
+            return None
+        if packet.channel != self.channel:
+            # Addressed to another unit on the chain. Silence.
+            return None
+        if packet.function == m.Function.PROGRAM_DUMP_REQUEST:
+            return self._bulk("A", m.Function.ALL_PROGRAM_DUMP,
+                              dumps.PROGRAM_RECORD)
+        if packet.function == m.Function.COMBINATION_DUMP_REQUEST:
+            return self._bulk("C", m.Function.ALL_COMBINATION_DUMP,
+                              dumps.COMBINATION_RECORD)
+        # Anything else: say so, as the real machine does rather than
+        # ignoring it. The error path is worth exercising.
+        return m.frame(m.Function.DATA_FORMAT_ERROR, channel=self.channel)
+
+    def _bulk(self, bank_id: str, function: int, size: int) -> bytes:
+        entry = banks.bank(bank_id)
+        raw = bytearray()
+        for index in range(entry.count):
+            record = bytearray(size)
+            record[:m.NAME_LEN] = bytes(
+                m.encode_name(demo_name(bank_id, index)))
+            # A byte with bit 7 set, so the packing is actually exercised.
+            # A fake whose data were all 7-bit would let a broken high-bits
+            # implementation pass every test.
+            record[m.NAME_LEN] = 0x80 | (index & 0x7F)
+            raw.extend(record)
+        payload = [0x00] + list(m.pack7(bytes(raw)))
+        return m.frame(function, payload, channel=self.channel)
+
+    # --- the operations x5ded uses -------------------------------------------
+
+    def read_bank_names(self, bank_id: str, *,
+                        timeout: Optional[float] = None) -> Dict[int, str]:
+        if bank_id == "G":
+            raise LookupError(
+                "Bank G cannot be dumped: it is read-only General MIDI.")
+        outgoing = (m.program_dump_request(self.channel) if bank_id == "A"
+                    else m.combination_dump_request(self.channel))
+        reply = self.handle(outgoing)
+        packet = m.parse(reply)
+        if packet is None or packet.is_error:
+            raise RuntimeError("demo device refused its own request")
+        _bank, names = dumps.names_from_dump(packet)
+        return names
+
+    def select(self, entry: banks.Slot, *, channel: Optional[int] = None
+               ) -> None:
+        self._tick()
+        self.selected = entry
+        self.selected_log.append(entry)

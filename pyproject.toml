@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "x5ded"
+version = "0.1.0"
+description = "Terminal browser for the Korg X5D / X5DR"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "GPL-2.0-or-later" }
+dependencies = ["textual>=0.40", "python-rtmidi>=1.5"]
+
+[project.scripts]
+x5ded = "x5ded.app:main"
+x5cli = "x5ded.cli:main"
+
+[tool.setuptools]
+packages = ["x5", "x5ded"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

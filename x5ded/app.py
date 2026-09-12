@@ -60,9 +60,22 @@ __all__ = ["X5dedApp", "main", "build_parser", "KEY_HINTS", "wrap_blocks"]
 
 _SEP = " · "
 
+#: What `F` steps through. The same three the sibling rxved and p2ked use,
+#: so the key means the same thing across these projects.
+VIEW_ALL = "all"
+VIEW_BANK_FAVOURITES = "bank-favourites"
+VIEW_ALL_FAVOURITES = "all-favourites"
+VIEW_CYCLE = (VIEW_ALL, VIEW_BANK_FAVOURITES, VIEW_ALL_FAVOURITES)
+VIEW_LABELS = {
+    VIEW_ALL: "all slots",
+    VIEW_BANK_FAVOURITES: "favourites in this bank",
+    VIEW_ALL_FAVOURITES: "every favourite, all banks",
+}
+
 KEY_HINTS = (
     "↑↓ move", "tab pane", "⏎ select on the unit", "r read names",
-    "/ search", "i device", "? help", "q quit",
+    "/ search", "f favourite", "F favourites only", "i device", "? help",
+    "q quit",
 )
 
 
@@ -184,6 +197,8 @@ class X5dedApp(App):
         # Enter is NOT bound here: a focused DataTable consumes it for its
         # own row selection, so it arrives as RowSelected instead.
         Binding("r", "read_names", "Read names"),
+        Binding("f", "toggle_favorite", "Favourite"),
+        Binding("F", "cycle_favorites", "Favourites view"),
         Binding("slash", "search", "Search"),
         Binding("i", "device_info", "Device"),
         Binding("question_mark", "help", "Help"),
@@ -191,10 +206,14 @@ class X5dedApp(App):
         Binding("q", "quit", "Quit"),
     ]
 
-    def __init__(self, device, *, catalog=None) -> None:
+    def __init__(self, device, *, catalog=None, favorites=None) -> None:
         super().__init__()
         self.device = device
         self.catalog = catalog if catalog is not None else cat.empty()
+        #: Injected, never opened here, so a test cannot write into the
+        #: user's real database.
+        self.favorites = favorites
+        self.view_mode = VIEW_ALL
         self._lock = threading.RLock()
         self._bank_ids: List[str] = banks.bank_ids()
         self._current_bank = self._bank_ids[0]
@@ -222,7 +241,11 @@ class X5dedApp(App):
                           "" if entry.writable else "ro", key=bank_id)
 
         slots = self.query_one("#slot-table", DataTable)
-        for label, key in (("#", "num"), ("name", "name"), ("PC", "pc")):
+        # The favourite marker leads the row rather than trailing it: it is
+        # a gutter mark the eye runs down, and gluing it to the name would
+        # carry it into anything that sorts or searches.
+        for label, key in (("♥", "fav"), ("#", "num"), ("name", "name"),
+                           ("PC", "pc")):
             slots.add_column(label, key=key)
         self._fill(self._current_bank)
         table.focus()
@@ -234,23 +257,119 @@ class X5dedApp(App):
 
     # --- filling ------------------------------------------------------------
 
+    def _favorite_keys(self, bank_id: str) -> set:
+        if self.favorites is None:
+            return set()
+        return self.favorites.keys_for_bank(bank_id)
+
+    def _all_favourites(self) -> List[banks.Slot]:
+        """Every favourite in every bank, in bank order then number.
+
+        Built from the slots rather than from the favourites rows, so a row
+        naming a bank this build does not know is skipped rather than
+        breaking the list.
+        """
+        if self.favorites is None:
+            return []
+        wanted = {}
+        for favourite in self.favorites.all(order="bank"):
+            wanted.setdefault(favourite.bank_id, set()).add(favourite.number)
+        out = []
+        for bank_id in banks.bank_ids():
+            numbers = wanted.get(bank_id)
+            if not numbers:
+                continue
+            out.extend(e for e in banks.slots(bank_id)
+                       if e.program_change in numbers)
+        return out
+
+    def _visible(self, bank_id: str) -> List[banks.Slot]:
+        if self.view_mode == VIEW_ALL_FAVOURITES:
+            return self._all_favourites()
+        entries = banks.slots(bank_id)
+        if self.view_mode == VIEW_BANK_FAVOURITES:
+            marked = self._favorite_keys(bank_id)
+            entries = [e for e in entries if e.program_change in marked]
+        return entries
+
+    def action_toggle_favorite(self) -> None:
+        """Mark or unmark the slot under the cursor. Sends no MIDI."""
+        if self.favorites is None:
+            self.notify_status("no favourites database")
+            return
+        table = self.query_one("#slot-table", DataTable)
+        row = table.cursor_row
+        if not self._current or row is None or row >= len(self._current):
+            return
+        entry = self._current[row]
+        name = self.catalog.display_name(self._current_bank,
+                                         entry.program_change)
+        if self.favorites.get(self._current_bank,
+                              entry.program_change) is not None:
+            self.favorites.remove(self._current_bank, entry.program_change)
+            self.notify_status(f"unfavourited {name}")
+        else:
+            self.favorites.add(self._current_bank, entry.program_change,
+                               name=name)
+            self.notify_status(f"favourited {name}")
+        self._refill_keeping_place()
+
+    def action_cycle_favorites(self) -> None:
+        """Step: all slots -> this bank's favourites -> every favourite.
+
+        Always exactly three steps, even when a view is empty: skipping one
+        to be helpful makes a keypress land somewhere different depending on
+        what happens to be favourited.
+        """
+        if self.favorites is None:
+            self.notify_status("no favourites database")
+            return
+        index = VIEW_CYCLE.index(self.view_mode)
+        self.view_mode = VIEW_CYCLE[(index + 1) % len(VIEW_CYCLE)]
+        self._refill_keeping_place()
+        shown = len(self._current)
+        if self.view_mode == VIEW_ALL:
+            self.notify_status(VIEW_LABELS[self.view_mode])
+        elif not shown:
+            where = ("this bank" if self.view_mode == VIEW_BANK_FAVOURITES
+                     else "any bank")
+            self.notify_status(
+                f"{VIEW_LABELS[self.view_mode]} - nothing favourited in "
+                f"{where} yet")
+        else:
+            self.notify_status(f"{VIEW_LABELS[self.view_mode]} - {shown}")
+
+    def _refill_keeping_place(self) -> None:
+        table = self.query_one("#slot-table", DataTable)
+        row = table.cursor_row or 0
+        self._fill(self._current_bank)
+        if self._current:
+            table.move_cursor(row=min(row, len(self._current) - 1))
+
     def _fill(self, bank_id: str) -> None:
         table = self.query_one("#slot-table", DataTable)
         self._current_bank = bank_id
-        self._current = banks.slots(bank_id)
+        self._current = self._visible(bank_id)
+        marked = self._favorite_keys(bank_id)
         self._filling = True
         try:
             table.clear()
             for entry in self._current:
-                name = self.catalog.display_name(bank_id, entry.program_change)
-                if self.catalog.differs(bank_id, entry.program_change):
+                name = self.catalog.display_name(entry.bank_id,
+                                                 entry.program_change)
+                if self.catalog.differs(entry.bank_id, entry.program_change):
                     shown = f"[b]{name}[/b] [dim]*[/dim]"
-                elif self.catalog.is_live(bank_id, entry.program_change):
+                elif self.catalog.is_live(entry.bank_id,
+                                          entry.program_change):
                     shown = f"[b]{name}[/b]"
                 else:
                     shown = name
-                table.add_row(entry.display, shown, str(entry.program_change),
-                              key=entry.key)
+                here = (self._favorite_keys(entry.bank_id)
+                        if self.view_mode == VIEW_ALL_FAVOURITES else marked)
+                table.add_row(
+                    "[b]♥[/b]" if entry.program_change in here else "",
+                    entry.display, shown, str(entry.program_change),
+                    key=entry.key)
         finally:
             self._filling = False
         self._detail(0)
@@ -466,6 +585,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--midi-channel", type=int, default=None,
                         help="the unit's global channel, 1-16")
     parser.add_argument("--catalog", default=None)
+    parser.add_argument("--favorites", default=None,
+                        help="favourites database (default: "
+                             "the per-platform data directory)")
     return parser
 
 
@@ -495,10 +617,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         except Exception as exc:
             sys.exit(f"error: {exc}")
 
-    app = X5dedApp(device, catalog=cat.load(args.catalog))
+    from x5.favorites import Favorites
+
+    store = Favorites(args.favorites)
+    app = X5dedApp(device, catalog=cat.load(args.catalog), favorites=store)
     try:
         app.run()
     finally:
+        store.close()
         device.close()
     return 0
 

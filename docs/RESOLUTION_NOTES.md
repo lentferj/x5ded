@@ -143,3 +143,46 @@ plausible and none has been ruled in — see TODO item 1. It is recorded here
 rather than smoothed over because a user meeting it should know it is known,
 and because the honest state of the feature is "works, sometimes, for
 reasons not understood".
+
+
+---
+
+## 8. Why the bulk dumps refused, and how it was found
+
+Recorded because the symptom pointed away from both causes.
+
+The dumps were described as *sometimes* refusing. They were not intermittent
+at all: on 2026-09-12 a bare program dump request was refused 12 times out of
+12, regardless of the gap before it and of whether the input had been
+drained. That is the first useful fact — "intermittent" was an artifact of
+comparing runs that differed in a way nobody had noticed.
+
+Sweeping the type byte then split the problem in two:
+
+| request | byte | result |
+|---|---|---|
+| `0x1C` programs | `0x00` | silence |
+| `0x1C` programs | `0x01` | dump, **only sometimes** |
+| `0x1C` programs | `0x02`+ | data format error |
+| `0x1D` combinations | `0x00` | dump, every time |
+| `0x1D` combinations | `0x01` | data format error, every time |
+
+So **the two requests do not take the same type byte**, and x5ded had been
+sending `0x01` for both. Every combination dump had been refused since the
+project began, and the note in `messages.py` claiming `0x01` was "the only
+value that works" was drawn from testing programs only and generalised
+without checking.
+
+The program half took longer. A prelude of a mode request, or of a
+current-program request, changed nothing: still refused 4 of 4 each. Going
+back over the two runs that *had* worked, the only thing they shared was a
+`0x1C 0x00` — the silent one — immediately before. Testing that directly, on
+a fresh port each round: **5 of 5 refused with no prelude, 5 of 5 dumped
+after `0x1C 0x00`, 5 of 5 dumped after two of them, and 5 of 5 refused again
+with it removed.**
+
+The lesson, which is the same one this project's sibling kwsed learned twice
+in a day: a reading that produces a plausible result is not thereby right,
+and the check is an independent one. Here the independent check was cheap and
+nobody had run it, because the failure looked like flakiness and flakiness
+invites waiting rather than testing.

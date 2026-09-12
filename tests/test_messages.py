@@ -133,12 +133,26 @@ class TestFrames:
 
 
 class TestRequests:
-    def test_the_bulk_requests_carry_the_type_byte(self):
-        """Sent bare they draw 'data format error' from a real unit."""
-        packet = m.parse(m.program_dump_request(2))
-        assert packet.payload == bytes([m.DUMP_REQUEST_ARG])
-        packet = m.parse(m.combination_dump_request(2))
-        assert packet.payload == bytes([m.DUMP_REQUEST_ARG])
+    def test_the_two_bulk_requests_carry_different_type_bytes(self):
+        """They are not the same byte, and assuming they were hid a bug.
+
+        x5ded sent 0x01 for both, so every combination dump was refused by
+        the unit from the first commit until 2026-09-12. The test that used
+        to be here asserted the two were equal, which is how the bug
+        survived a green suite.
+        """
+        assert m.PROGRAM_DUMP_ARG != m.COMBINATION_DUMP_ARG
+        assert m.parse(m.program_dump_request(2)).payload == \
+            bytes([m.PROGRAM_DUMP_ARG])
+        assert m.parse(m.combination_dump_request(2)).payload == \
+            bytes([m.COMBINATION_DUMP_ARG])
+
+    def test_the_priming_request_is_the_program_request_with_zero(self):
+        """It draws silence, and the program dump does not work without it."""
+        packet = m.parse(m.program_dump_priming_request(2))
+        assert packet.function == m.Function.PROGRAM_DUMP_REQUEST
+        assert packet.payload == bytes([0x00])
+        assert packet.payload != bytes([m.PROGRAM_DUMP_ARG])
 
     def test_the_current_program_request_carries_nothing(self):
         assert m.parse(m.current_program_dump_request(2)).payload == b""

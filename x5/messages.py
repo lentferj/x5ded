@@ -90,6 +90,9 @@ __all__ = [
     "identity_request",
     "identity_reply_fields",
     "DUMP_REQUEST_ARG",
+    "PROGRAM_DUMP_ARG",
+    "COMBINATION_DUMP_ARG",
+    "program_dump_priming_request",
     "combination_dump_request",
     "global_dump_request",
     "multi_dump_request",
@@ -379,23 +382,53 @@ def encode_name(name: str) -> List[int]:
 # --- requests ----------------------------------------------------------------
 
 
-#: The type byte both "all" dump requests carry. Sent bare, the unit
-#: answers "data format error"; with this it dumps. What the value selects
-#: is not established -- 0x00 draws silence and 0x02 and up draw format
-#: errors, so 0x01 is the only value that works and there is nothing to
-#: infer a meaning from.
-DUMP_REQUEST_ARG = 0x01
+#: The type byte the program dump request carries. **The two requests do
+#: not take the same value**, which is what made the bulk dumps look
+#: intermittent for so long: 0x01 works for programs and always draws a
+#: format error for combinations.
+PROGRAM_DUMP_ARG = 0x01
+
+#: The type byte the combination dump request carries.
+COMBINATION_DUMP_ARG = 0x00
+
+#: Kept for callers that used the old single constant. It is the program
+#: value, which is what it always was in practice.
+DUMP_REQUEST_ARG = PROGRAM_DUMP_ARG
+
+
+def program_dump_priming_request(channel: int = 0) -> bytes:
+    """The request that has to come **first**, and answers with silence.
+
+    A bare ``0x1C 0x01`` is answered "data format error" every time on a
+    freshly opened port. Send ``0x1C 0x00`` first -- which draws no reply at
+    all -- and the very next ``0x1C 0x01`` dumps Bank A. Measured on a real
+    X5DR on 2026-09-12: 5 of 5 refused without it, 5 of 5 dumped with it,
+    and refusing again as soon as it was left out.
+
+    What the unit thinks it is doing is not established. It is recorded as a
+    rule because it is reproducible, not because it is understood, and the
+    silence is the expected answer rather than a failure -- see
+    docs/RESOLUTION_NOTES.md.
+    """
+    return frame(Function.PROGRAM_DUMP_REQUEST, [0x00], channel=channel)
 
 
 def program_dump_request(channel: int = 0) -> bytes:
-    """Ask for all 100 Bank A programs. Read-only, makes no sound."""
-    return frame(Function.PROGRAM_DUMP_REQUEST, [DUMP_REQUEST_ARG],
+    """Ask for all 100 Bank A programs. Read-only, makes no sound.
+
+    Must be preceded by :func:`program_dump_priming_request`.
+    """
+    return frame(Function.PROGRAM_DUMP_REQUEST, [PROGRAM_DUMP_ARG],
                  channel=channel)
 
 
 def combination_dump_request(channel: int = 0) -> bytes:
-    """Ask for all 100 combinations. Read-only, makes no sound."""
-    return frame(Function.COMBINATION_DUMP_REQUEST, [DUMP_REQUEST_ARG],
+    """Ask for all 100 combinations. Read-only, makes no sound.
+
+    Needs no priming request, and takes a **different** type byte from the
+    program request.
+    """
+    return frame(Function.COMBINATION_DUMP_REQUEST, [COMBINATION_DUMP_ARG],
                  channel=channel)
 
 

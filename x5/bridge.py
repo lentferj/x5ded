@@ -330,6 +330,10 @@ class X5Bridge:
         """
         entry = banks.bank(bank_id)
         if bank_id == "A":
+            # The priming request first. Without it the unit answers "data
+            # format error" every single time; with it, every single time it
+            # dumps. It draws no reply of its own, so nothing waits for one.
+            self._send(m.program_dump_priming_request(self.channel))
             outgoing = m.program_dump_request(self.channel)
             wanted = m.Function.ALL_PROGRAM_DUMP
         elif bank_id == "C":

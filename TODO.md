@@ -14,28 +14,27 @@ a real X5DR.
 
 ---
 
-## 1. The bulk dumps sometimes refuse
+## 1. The bulk dumps sometimes refuse — SOLVED 2026-09-12
 
-**Status:** open. **The thing most likely to make x5ded look broken.**
+**Status:** resolved against the hardware. It was two separate bugs wearing
+one symptom.
 
-`0x1C` and `0x1D` with the type byte `0x01` returned an All Program dump and
-an All Combination dump from the unit, of exactly the expected sizes. Minutes
-later the identical requests answered `data format error`.
+**The type byte is not the same for both requests.** Programs want `0x01`;
+combinations want `0x00`. x5ded sent `0x01` for both, so every combination
+dump was refused and it looked like the machine was moody.
 
-Candidates, none ruled in or out:
+**The program dump needs a priming request.** A bare `0x1C 0x01` on a freshly
+opened port is answered "data format error" every time. Send `0x1C 0x00`
+first — which draws no reply at all — and the next `0x1C 0x01` dumps Bank A.
+Measured: 5 of 5 refused without it, 5 of 5 dumped with it, and refusing
+again the moment it was left out. What the unit thinks it is doing is not
+established; the rule is recorded because it reproduces, not because it is
+understood.
 
-- **Mode.** The unit may only dump programs in Program mode, combinations in
-  Combination mode. Testable by watching the front panel while requesting.
-- **Recent traffic.** The probing that preceded the successful dumps
-  included `0x1A`, which answered `write error`, and `0x10`. Something may
-  leave the unit in a state where it will dump.
-- **Timing.** The successful dumps arrived late enough to be attributed to
-  the *next* probe, so the machine may simply be slow to start and x5ded's
-  `DUMP_TIMEOUT` may be masking a cadence requirement.
+Both banks now read 5 of 5 through `read_bank_names`. See
+docs/RESOLUTION_NOTES.md §8.
 
-Resolve before trusting `r` in the browser. Until then the error path is
-correct — the unit's refusal is reported as a refusal, which is different
-from silence.
+---
 
 ## 2. The type byte's meaning is unknown
 

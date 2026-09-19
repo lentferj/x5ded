@@ -69,16 +69,36 @@ than Korg's.
 
 ## 5. Mode and multi are untouched
 
-**Status:** open.
+**Status:** open. The route in is now known; the SysEx code is not.
 
-`messages.Mode` is transcribed and never exercised; nothing reads the
-unit's current mode, and the 16-part multi setup (`0x68`, seen in the
-owner's dumps at 244 bytes) is not parsed. A multi/channel screen like the
-siblings' would want both.
+**There is no System Exclusive specification for this instrument.** The
+X5DR Owner's Manual has a MIDI Implementation Chart (p180-181) and then the
+index -- no function code table, no message formats. Korg's own download is
+the same 207-page scan. The codes this project uses were derived from dumps
+and from what the unit answers, and there is nothing to check them against.
 
-Note the mode matters for the same reason it does on the sibling synths: it
-decides what a Program Change does. In Combination mode one selects a
-combination, not a program.
+**So do not guess at a Multi request code.** The sibling kwsed inferred one
+from a pattern that fitted four of five known pairs, probed it, and got
+silence; the documented answer turned out to bear no relation to the
+pattern at all.
+
+**The route that needs no guessing** is the instrument's own dump page,
+documented at manual p154:
+
+> 4A MIDI DUMP, Dump Data = MULTI, cursor to OK?, press the up button.
+
+Sizes from that page, which also confirm what this project already reads:
+Program 18.7 KB (the 18750-byte dump), Combination 15.5 KB (15550), Global
+39 bytes, Drum kit 1.0 KB, **Multi 0.3 KB**, All 35.5 KB.
+
+Note the manual's warning: a Multi dump sends **two** messages, the multi
+data and then "Multi Setup Data (exp)", and both are needed to set up Multi
+mode. A decoder that reads only the first will be missing the per-track
+setup.
+
+**Blocked on:** a front-panel dump to decode. Three hundred bytes is small
+enough to work out by hand once it is in a file.
+
 
 ## 6. `SEND_GAP` is a guess
 
@@ -86,6 +106,12 @@ combination, not a program.
 
 Korg documents no inter-message timing. The value is the sibling projects'
 conservative default.
+
+Worth noting what the sibling kwsed found while sending a bank to the
+Wavestation: the gap between *messages* was never the problem; the rate
+within one large message was, and rtmidi dropped bytes without saying so.
+If x5ded ever sends a bulk dump rather than only reading them, measure the
+rate before trusting the gap.
 
 ## 7. The other files in the owner's folder are unread
 

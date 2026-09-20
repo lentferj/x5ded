@@ -388,14 +388,13 @@ class X5dedApp(App):
         entry = self._current[row]
         name = self.catalog.display_name(self._current_bank,
                                          entry.program_change)
-        if self.favorites.get(self._current_bank,
-                              entry.program_change) is not None:
-            self.favorites.remove(self._current_bank, entry.program_change)
-            self.notify_status(f"unfavourited {name}")
-        else:
-            self.favorites.add(self._current_bank, entry.program_change,
-                               name=name)
-            self.notify_status(f"favourited {name}")
+        # Favorites.toggle, not remove-then-add: un-favouriting keeps
+        # the row so a rating, tags, a note and the original date
+        # survive being toggled off and on. As a delete followed by a
+        # fresh add this destroyed all four, and this is one keystroke.
+        now = self.favorites.toggle(self._current_bank,
+                                    entry.program_change, name=name)
+        self.notify_status(f"{'favourited' if now else 'unfavourited'} {name}")
         self._refill_keeping_place()
 
 

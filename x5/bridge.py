@@ -188,8 +188,20 @@ class X5Bridge:
             raise DeviceError(f"no input port named {listen!r}; have {ins}")
         midi_out = _client("out")
         midi_in = _client("in")
-        midi_out.open_port(outs.index(port))
-        midi_in.open_port(ins.index(listen))
+        try:
+            # If the second open_port raises -- the port vanished between
+            # the listing and here, or another program took it -- the first
+            # client is already open and nothing would ever close it.
+            midi_out.open_port(outs.index(port))
+            midi_in.open_port(ins.index(listen))
+        except Exception:
+            for client in (midi_in, midi_out):
+                try:
+                    client.close_port()
+                    client.delete()
+                except Exception:
+                    pass
+            raise
         return cls(midi_in, midi_out, channel=channel,
                    description=f"{port} -> {listen}", timeout=timeout)
 
@@ -249,7 +261,14 @@ class X5Bridge:
 
     # --- discovery -----------------------------------------------------------
 
-    def identify(self, *, timeout: float = 0.5) -> Optional[dict]:
+    #: What one port is worth during a sweep. Short on purpose: twenty
+    #: ports that are not the instrument should not cost forty seconds
+    #: between them. It is the wrong value for a deliberate "who is
+    #: there", which is why identify() no longer defaults to it --
+    #: autodetect passes it, and everyone else gets the session's timeout.
+    PROBE_TIMEOUT = 0.5
+
+    def identify(self, *, timeout: Optional[float] = None) -> Optional[dict]:
         """Ask who is there. Costs one small message and makes no sound.
 
         The reply carries the unit's **global channel**, which is the one
@@ -259,7 +278,7 @@ class X5Bridge:
         """
         self._drain()
         self._out.send_message(list(m.identity_request()))
-        deadline = time.time() + timeout
+        deadline = time.time() + (self.timeout if timeout is None else timeout)
         while time.time() < deadline:
             message = self._in.get_message()
             if message is None:
@@ -271,7 +290,7 @@ class X5Bridge:
         return None
 
     @classmethod
-    def autodetect(cls, *, timeout: float = 0.5,
+    def autodetect(cls, *, timeout: float = PROBE_TIMEOUT,
                    on_try: Optional[Callable[[str], None]] = None
                    ) -> "X5Bridge":
         """Find an X5-family unit and adopt the channel it reports.
@@ -299,6 +318,12 @@ class X5Bridge:
                 fields = None
             if fields is not None and fields.get("is_x5_family"):
                 bridge.channel = fields["channel"]
+                # The discovery timeout is short on purpose -- a port
+                # that is not the instrument should cost as little as
+                # possible -- but it must not become the session's. Every
+                # later request that does not name its own would run at
+                # the probe's timeout rather than the working one.
+                bridge.timeout = DEFAULT_TIMEOUT
                 return bridge
             bridge.close()
         raise DeviceError(

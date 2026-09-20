@@ -253,6 +253,14 @@ def unpack7(data: Sequence[int]) -> bytes:
         if not group:
             break
         high = group[0]
+        # The high-bits byte carries seven flags, so bit 7 is unused and a
+        # real one never has it set. It was the one byte in the group not
+        # checked, and an unchecked value here is the worst place for one:
+        # it silently decides the top bit of the next seven bytes, which
+        # produces names that are almost right rather than an error.
+        if not 0 <= high <= 0x7F:
+            raise ProtocolError(
+                f"{high:#04x} has bit 7 set; a high-bits byte must not")
         for index, byte in enumerate(group[1:]):
             if not 0 <= byte <= 0x7F:
                 raise ProtocolError(

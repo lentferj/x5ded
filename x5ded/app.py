@@ -386,14 +386,18 @@ class X5dedApp(App):
         if not self._current or row is None or row >= len(self._current):
             return
         entry = self._current[row]
-        name = self.catalog.display_name(self._current_bank,
-                                         entry.program_change)
+        # entry.bank_id, not self._current_bank. In the all-favourites view
+        # the rows come from every bank while the bank pane sits on one of
+        # them, so using the pane's bank favourited a slot the user was not
+        # looking at and left the one they were. _fill has always read the
+        # row's own bank; these did not.
+        bank_id = entry.bank_id
+        name = self.catalog.display_name(bank_id, entry.program_change)
         # Favorites.toggle, not remove-then-add: un-favouriting keeps
         # the row so a rating, tags, a note and the original date
         # survive being toggled off and on. As a delete followed by a
         # fresh add this destroyed all four, and this is one keystroke.
-        now = self.favorites.toggle(self._current_bank,
-                                    entry.program_change, name=name)
+        now = self.favorites.toggle(bank_id, entry.program_change, name=name)
         self.notify_status(f"{'favourited' if now else 'unfavourited'} {name}")
         self._refill_keeping_place()
 
@@ -408,7 +412,10 @@ class X5dedApp(App):
         entry = self._cursor_entry()
         if entry is None or self.favorites is None:
             return None, None
-        bank_id = self._current_bank
+        # The row's bank, for the reason action_toggle_favorite gives: in
+        # the all-favourites view a tag or a note written against the bank
+        # pane's bank lands on a different slot than the one on screen.
+        bank_id = entry.bank_id
         number = entry.program_change
         return (bank_id, number), self.favorites.get(bank_id, number)
 
@@ -562,11 +569,18 @@ class X5dedApp(App):
         if self._busy:
             self.notify_status("busy", refused=True)
             return
+        # Set here, not in the worker. A @work(thread=True) method returns
+        # at once and sets the flag on its own thread, so two quick presses
+        # both passed this check before either worker ran -- two Program
+        # Changes from one intent, and for `r` two bulk requests
+        # back-to-back, which is the traffic that draws "data format error"
+        # from this unit (item 1).
+        self._busy = True
         self._select_worker(self._current[row])
 
     @work(thread=True)
     def _select_worker(self, entry: banks.Slot) -> None:
-        """**MIDI only.**"""
+        """**MIDI only.** The caller set ``_busy``; this clears it."""
         try:
             with self._lock:
                 self.device.select(entry)
@@ -574,6 +588,8 @@ class X5dedApp(App):
             self.call_from_thread(
                 self.notify_status, f"select: {exc}", refused=True)
             return
+        finally:
+            self._busy = False
         self.call_from_thread(
             self.notify_status,
             f"program change {entry.program_change} sent — selects "
@@ -589,12 +605,15 @@ class X5dedApp(App):
                 "dump for it; its names are the standard GM set",
                 refused=True)
             return
+        self._busy = True          # main thread; see action_select
         self._read_worker(self._current_bank)
 
     @work(thread=True)
     def _read_worker(self, bank_id: str) -> None:
-        """**MIDI only** -- the catalog is updated on the main thread."""
-        self._busy = True
+        """**MIDI only** -- the catalog is updated on the main thread.
+
+        The caller set ``_busy`` before starting this; this clears it.
+        """
         try:
             self.call_from_thread(
                 self.notify_status,
@@ -770,7 +789,14 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     from x5.favorites import Favorites
 
-    store = Favorites(args.favorites)
+    try:
+        store = Favorites(args.favorites)
+    except Exception as exc:
+        # _migrate refuses a database written by a newer build, which is the
+        # right refusal, and sqlite3 raises on a file that is not a database
+        # at all. Every other startup failure here leaves by sys.exit; these
+        # two used to print a traceback.
+        raise SystemExit(f"error: {exc}")
     app = X5dedApp(device, catalog=cat.load(args.catalog),
                    favorites=store, config_path=config_path)
     try:

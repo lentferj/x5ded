@@ -187,7 +187,8 @@ def read_syx_file(path: str) -> List[m.Packet]:
     assembled by hand may carry other devices' data, and that is their
     business.
     """
-    raw = open(path, "rb").read()
+    with open(path, "rb") as handle:
+        raw = handle.read()
     out: List[m.Packet] = []
     cursor = 0
     while True:

@@ -120,6 +120,44 @@ class DemoDevice:
 
     # --- the operations x5ded uses -------------------------------------------
 
+    def identify(self, *, timeout: Optional[float] = None) -> Optional[dict]:
+        """Who this pretends to be. Makes no sound, opens no port.
+
+        The same dict shape `messages.identity_reply_fields` returns, so
+        the CLI's `status` and the TUI's `i` take the same path under
+        --demo as against hardware. Without it both raised AttributeError:
+        the CLI's handler catches LookupError, TimeoutError, ValueError and
+        RuntimeError, so it escaped as a traceback, and the TUI's broad
+        except reported it as a device error, which it was not.
+        """
+        self._tick()
+        return {
+            "channel": self.channel,
+            "manufacturer": m.KORG_ID,
+            "family": (m.X5_ID, 0x00),
+            "member": (0x00, 0x00),
+            "is_korg": True,
+            "is_x5_family": True,
+        }
+
+    def current_program(self, *, timeout: Optional[float] = None) -> bytes:
+        """The program the demo is 'on', as a 164-byte record.
+
+        Whatever was last selected, or A000 if nothing has been. The bytes
+        are the invented record `_bulk` serves, not a transcription of any
+        real instrument's memory.
+        """
+        self._tick()
+        entry = self.selected
+        bank_id = entry.bank_id if entry is not None else "A"
+        number = entry.program_change if entry is not None else 0
+        record = bytearray(dumps.PROGRAM_RECORD)
+        record[:m.NAME_LEN] = bytes(m.encode_name(demo_name(bank_id, number)))
+        # High bit set, for the reason _bulk gives: a fake whose data were
+        # all 7-bit would let a broken packing implementation pass.
+        record[m.NAME_LEN] = 0x80 | (number & 0x7F)
+        return bytes(record)
+
     def read_bank_names(self, bank_id: str, *,
                         timeout: Optional[float] = None) -> Dict[int, str]:
         if bank_id == "G":

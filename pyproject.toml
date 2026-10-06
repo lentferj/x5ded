@@ -20,3 +20,198 @@ packages = ["x5", "x5ded"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+testpaths = ["tests"]
+# term-missing shows which lines are untested. No fail-under yet: the
+# project has no agreed floor, and inventing one here would be a claim
+# about coverage that nothing here has measured.
+addopts = "--cov=x5 --cov=x5ded --cov=tools --cov-report=term-missing"
+
+# --- ruff: linting and formatting (replaces flake8/isort/black/pyupgrade) ---
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+src = ["."]
+# vulture_whitelist.py is a list of bare names, not code: every line in it is
+# an undefined name by design. Linting it would be linting the baseline.
+extend-exclude = ["vulture_whitelist.py"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "F",    # pyflakes
+    "I",    # isort
+    "B",    # flake8-bugbear
+    "S",    # bandit
+    "SIM",  # flake8-simplify
+    "UP",   # pyupgrade
+    "C4",   # flake8-comprehensions
+    "PL",   # pylint
+    "RUF",  # ruff-specific
+    "C901", # mccabe complexity
+]
+ignore = [
+    # This codebase is full of protocol constants -- 0x7F, 100, 15, 10 -- and
+    # comparing against a literal is how the wire format is written down.
+    # Naming all of them would obscure the very thing being documented.
+    "PLR2004",
+    # Imports inside functions are deliberate: cli.py and app.py defer
+    # textual and rtmidi so that the offline subcommands and the unit tests
+    # do not pay for importing a TUI framework.
+    "PLC0415",
+    # Best-effort teardown on the MIDI path: a close_port that raises during
+    # cleanup must not mask the error that got us there.
+    "S110",
+    "S112",
+    # contextlib.suppress is not this codebase's idiom, and the explicit
+    # try/except carries a comment saying why in each case.
+    "SIM105",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.isort]
+# vinsynlib is a sibling checkout rather than a published package, so ruff
+# cannot tell that it is ours and not third-party. Saying so keeps the import
+# block in one piece instead of splitting the family's code away from this
+# project's.
+known-first-party = ["x5", "x5ded", "vinsynlib"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests are allowed to assert; application code is not. All 149 S101 hits in
+# the repo are in tests/, so this is an allowance rather than a suppression.
+"tests/*" = ["S101"]
+
+# --- Baseline of pre-existing findings -------------------------------
+# The rules above are enabled for the whole project, but the code that
+# existed before this pipeline did not satisfy them. Rather than reformat
+# and modernise 17 files in one sweep, each existing module ignores the
+# specific rules it already violated. The rules stay ON for any new file,
+# so new code is held to the full set.
+#
+# These paths are spelled out ONE BY ONE ON PURPOSE. A glob here ("x5/*.py")
+# exempts every file that does not exist yet, which is precisely backwards:
+# the new module is the one that should be held to the full rule set. The
+# only glob in this table is the S101 allowance for tests, which is meant to
+# apply to future tests too.
+#
+# See "Development checks" in the README for what is suppressed and why.
+
+# UP006/UP035/UP045 appear in most entries below: the code annotates with
+# typing.Dict and typing.Optional and imports them from typing throughout, and
+# modernising all of it is one mechanical commit of its own. Every code listed
+# here is one that actually fires in that file; entries that no longer fire
+# have been removed. A file absent from this table has no finding to excuse.
+
+"x5/banks.py" = ["UP006", "UP035", "UP045", "RUF022"]
+"x5/bridge.py" = ["UP006", "UP035", "UP037", "UP045", "I001", "RUF022", "RUF100"]
+"x5/catalog.py" = ["UP006", "UP035", "UP045", "I001", "RUF022"]
+# x5/config.py used to need PLW0603 (the module-level `_warned` flag) and
+# UP031 (percent formatting for the \u escape). Both are gone: the module is
+# a binding of vinsynlib.config.Settings now, which is where both live.
+"x5/config.py" = ["UP006", "UP035", "UP045", "RUF022"]
+"x5/dumps.py" = ["UP006", "UP035", "RUF022"]
+# x5/favorites.py used to need E501, PLR0913, RUF023, S608 and UP037 for the
+# copy of the favourites database it carried. Gone with the copy; the SQL is
+# the library's now.
+"x5/favorites.py" = [
+    "UP006", "UP035", "UP045",
+    "RUF022",
+]
+"x5/messages.py" = ["UP006", "UP035", "UP045", "PLW1641", "RUF012", "RUF022"]
+"x5ded/app.py" = ["UP006", "UP035", "UP045", "B904", "RUF012", "RUF022"]
+"x5ded/cli.py" = ["UP006", "UP035", "UP045", "RUF022"]
+"x5ded/demo.py" = ["UP006", "UP035", "UP045", "I001", "PLR0911", "RUF005"]
+"tools/extract_catalog.py" = ["UP006", "UP035", "UP045", "I001", "RUF100"]
+"tests/test_app.py" = ["F401"]
+"tests/test_audit_fixes.py" = ["F401"]
+"tests/test_dumps.py" = ["I001", "RUF005"]
+"tests/test_favorites.py" = ["F401", "I001", "RUF005", "RUF012"]
+
+# Absent on purpose, because they are clean: x5/__init__.py,
+# x5ded/__init__.py, tests/test_banks.py, tests/test_config_paths.py and
+# tests/test_messages.py.
+
+# --- mypy: non-strict by default -------------------------------------
+# Nothing here was written for mypy, so `strict` is not the bar. The bar is
+# that `make typecheck` is clean and that NEW modules are welcome to opt in.
+
+[tool.mypy]
+python_version = "3.11"
+files = ["x5", "x5ded", "tools"]
+warn_unused_configs = true
+warn_redundant_casts = true
+no_implicit_optional = true
+
+# These two modules are fully annotated and already pass --strict, so they
+# are held to it. A new module should be added here once it qualifies.
+# `strict = true` cannot be used per-module: mypy expands it globally, which
+# turns the whole project strict and raises 50-odd pre-existing errors. These
+# are the individual checks that `strict` would enable, listed explicitly.
+[[tool.mypy.overrides]]
+module = ["x5.banks", "x5.catalog"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+no_implicit_reexport = true
+strict_equality = true
+warn_return_any = true
+
+# rtmidi is installed but ships neither a py.typed marker nor stubs. The
+# error is raised about `rtmidi` itself rather than about the importing
+# module, so the override has to name rtmidi.
+[[tool.mypy.overrides]]
+module = ["rtmidi", "rtmidi.*"]
+ignore_missing_imports = true
+
+# Baseline of pre-existing errors, one entry per code actually raised.
+#
+# There used to be a fourth entry here, `attr-defined` on x5.messages, and
+# it was the only one that suppressed a REAL defect rather than a style
+# nit: multi_dump_request() referred to Function.MULTI_DUMP_REQUEST, which
+# does not exist. That is gone as of 2026-10-05 -- the function was calling
+# a guessed code, and the documented code (0x33) turned out to be neither
+# 0x68 nor anything the old note had considered. TODO.md item 5.1 is closed.
+
+# tomllib is None on Python < 3.11; the fallback is intentional.
+[[tool.mypy.overrides]]
+module = ["x5.config"]
+disable_error_code = ["assignment"]
+
+[[tool.mypy.overrides]]
+module = ["x5.favorites"]
+disable_error_code = ["var-annotated"]
+
+[[tool.mypy.overrides]]
+module = ["x5ded.app"]
+disable_error_code = ["arg-type", "assignment", "var-annotated"]
+
+[[tool.mypy.overrides]]
+module = ["x5ded.demo"]
+disable_error_code = ["arg-type"]
+
+# --- vulture: dead code ----------------------------------------------
+
+# NOTE: vulture's pyproject keys use underscores, not hyphens, and an
+# unrecognised key is a hard error (exit 2), not a warning.
+[tool.vulture]
+min_confidence = 80
+# vulture_whitelist.py is listed here rather than passed on the command line
+# so that `vulture` on its own already knows the baseline.
+paths = ["x5", "x5ded", "tools", "tests", "vulture_whitelist.py"]
+exclude = [".venv"]
+
+# --- deptry ----------------------------------------------------------
+
+[tool.deptry]
+extend_exclude = [".venv"]
+
+# Dev tools are invoked as subprocesses by `make check`, never imported, so
+# deptry cannot see the use. They are listed in requirements-dev.txt; naming
+# them here is what DEP002 wants.
+[tool.deptry.per_rule_ignores]
+DEP002 = [
+    "deptry", "detect-secrets", "mypy", "pip-audit", "pytest", "pytest-asyncio",
+    "pytest-cov", "ruff", "vulture",
+]

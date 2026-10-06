@@ -9,3 +9,18 @@ config.toml
 *.egg-info/
 .pytest_cache/
 CLAUDE.md
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Written by `make audit-vulns` while it renders pyproject.toml's
+# dependencies into something pip-audit can read. Removed again in the same
+# recipe; ignored so an interrupted run cannot leave it to be committed.
+.audit-runtime-req.txt
+
+# Written by tools/capture_syx.py. A dump off the user's own instrument: same
+# rule as the catalog above -- theirs, not ours to redistribute.
+capture*.syx

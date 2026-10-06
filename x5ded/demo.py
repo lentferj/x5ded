@@ -41,12 +41,36 @@ from x5 import messages as m
 __all__ = ["DemoDevice", "demo_name"]
 
 _ADJECTIVES = (
-    "Velvet", "Rusted", "Glass", "Hollow", "Distant", "Folded", "Amber",
-    "Quiet", "Drifting", "Woven", "Paper", "Tidal", "Copper", "Slow",
+    "Velvet",
+    "Rusted",
+    "Glass",
+    "Hollow",
+    "Distant",
+    "Folded",
+    "Amber",
+    "Quiet",
+    "Drifting",
+    "Woven",
+    "Paper",
+    "Tidal",
+    "Copper",
+    "Slow",
 )
 _NOUNS = (
-    "Bell", "Pad", "Bass", "Lead", "Choir", "Pluck", "Sweep", "Stack",
-    "Drone", "Keys", "Brass", "Wash", "Spike", "Comb",
+    "Bell",
+    "Pad",
+    "Bass",
+    "Lead",
+    "Choir",
+    "Pluck",
+    "Sweep",
+    "Stack",
+    "Drone",
+    "Keys",
+    "Brass",
+    "Wash",
+    "Spike",
+    "Comb",
 )
 
 
@@ -55,7 +79,7 @@ def demo_name(bank_id: str, program_change: int) -> str:
     seed = sum(ord(c) for c in bank_id) * 31 + program_change * 17
     adjective = _ADJECTIVES[seed % len(_ADJECTIVES)]
     noun = _NOUNS[(seed // len(_ADJECTIVES)) % len(_NOUNS)]
-    return f"{adjective[:5]} {noun}"[:m.NAME_LEN]
+    return f"{adjective[:5]} {noun}"[: m.NAME_LEN]
 
 
 class DemoDevice:
@@ -94,11 +118,21 @@ class DemoDevice:
             # Addressed to another unit on the chain. Silence.
             return None
         if packet.function == m.Function.PROGRAM_DUMP_REQUEST:
-            return self._bulk("A", m.Function.ALL_PROGRAM_DUMP,
-                              dumps.PROGRAM_RECORD)
+            # Like the real unit, the priming request (type byte 0x00)
+            # draws silence rather than a dump. Answering it with Bank A
+            # here would teach callers the priming step is optional,
+            # when against hardware the dump does not work without it.
+            if packet.payload == bytes([0x00]):
+                return None
+            return self._bulk("A", m.Function.ALL_PROGRAM_DUMP, dumps.PROGRAM_RECORD)
         if packet.function == m.Function.COMBINATION_DUMP_REQUEST:
-            return self._bulk("C", m.Function.ALL_COMBINATION_DUMP,
-                              dumps.COMBINATION_RECORD)
+            # Like the real unit, only type byte 0x00 dumps; 0x01 draws
+            # "data format error" (see docs/RESOLUTION_NOTES.md §8).
+            if packet.payload != bytes([m.COMBINATION_DUMP_ARG]):
+                return m.frame(m.Function.DATA_FORMAT_ERROR, channel=self.channel)
+            return self._bulk(
+                "C", m.Function.ALL_COMBINATION_DUMP, dumps.COMBINATION_RECORD
+            )
         # Anything else: say so, as the real machine does rather than
         # ignoring it. The error path is worth exercising.
         return m.frame(m.Function.DATA_FORMAT_ERROR, channel=self.channel)
@@ -108,8 +142,7 @@ class DemoDevice:
         raw = bytearray()
         for index in range(entry.count):
             record = bytearray(size)
-            record[:m.NAME_LEN] = bytes(
-                m.encode_name(demo_name(bank_id, index)))
+            record[: m.NAME_LEN] = bytes(m.encode_name(demo_name(bank_id, index)))
             # A byte with bit 7 set, so the packing is actually exercised.
             # A fake whose data were all 7-bit would let a broken high-bits
             # implementation pass every test.
@@ -152,19 +185,22 @@ class DemoDevice:
         bank_id = entry.bank_id if entry is not None else "A"
         number = entry.program_change if entry is not None else 0
         record = bytearray(dumps.PROGRAM_RECORD)
-        record[:m.NAME_LEN] = bytes(m.encode_name(demo_name(bank_id, number)))
+        record[: m.NAME_LEN] = bytes(m.encode_name(demo_name(bank_id, number)))
         # High bit set, for the reason _bulk gives: a fake whose data were
         # all 7-bit would let a broken packing implementation pass.
         record[m.NAME_LEN] = 0x80 | (number & 0x7F)
         return bytes(record)
 
-    def read_bank_names(self, bank_id: str, *,
-                        timeout: Optional[float] = None) -> Dict[int, str]:
+    def read_bank_names(
+        self, bank_id: str, *, timeout: Optional[float] = None
+    ) -> Dict[int, str]:
         if bank_id == "G":
-            raise LookupError(
-                "Bank G cannot be dumped: it is read-only General MIDI.")
-        outgoing = (m.program_dump_request(self.channel) if bank_id == "A"
-                    else m.combination_dump_request(self.channel))
+            raise LookupError("Bank G cannot be dumped: it is read-only General MIDI.")
+        outgoing = (
+            m.program_dump_request(self.channel)
+            if bank_id == "A"
+            else m.combination_dump_request(self.channel)
+        )
         reply = self.handle(outgoing)
         packet = m.parse(reply)
         if packet is None or packet.is_error:
@@ -172,8 +208,7 @@ class DemoDevice:
         _bank, names = dumps.names_from_dump(packet)
         return names
 
-    def select(self, entry: banks.Slot, *, channel: Optional[int] = None
-               ) -> None:
+    def select(self, entry: banks.Slot, *, channel: Optional[int] = None) -> None:
         self._tick()
         self.selected = entry
         self.selected_log.append(entry)

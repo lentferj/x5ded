@@ -51,7 +51,10 @@ from x5 import messages as m  # noqa: E402
 
 DEFAULT_OUTPUT = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "x5", "data", "catalog.json")
+    "x5",
+    "data",
+    "catalog.json",
+)
 
 
 def build(paths: List[str]) -> tuple:
@@ -70,8 +73,10 @@ def build(paths: List[str]) -> tuple:
             notes.append(f"{base}: no X5-family System Exclusive in it")
             continue
         for packet in packets:
-            if packet.function not in (m.Function.ALL_PROGRAM_DUMP,
-                                       m.Function.ALL_COMBINATION_DUMP):
+            if packet.function not in (
+                m.Function.ALL_PROGRAM_DUMP,
+                m.Function.ALL_COMBINATION_DUMP,
+            ):
                 continue
             try:
                 bank_id, names = dumps.names_from_dump(packet)
@@ -82,10 +87,12 @@ def build(paths: List[str]) -> tuple:
                 notes.append(
                     f"{base}: also holds bank {bank_id}; kept the one from "
                     f"{sources[bank_id]} and skipped this. Put the file you "
-                    f"want first.")
+                    f"want first."
+                )
                 continue
-            out[bank_id] = [{"pc": pc, "name": name}
-                            for pc, name in sorted(names.items())]
+            out[bank_id] = [
+                {"pc": pc, "name": name} for pc, name in sorted(names.items())
+            ]
             sources[bank_id] = base
     return out, sources, notes
 
@@ -107,14 +114,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         raise SystemExit(
             "error: none of those files held an All Program or All "
             "Combination dump. x5ded works without a catalog, showing "
-            "numbers only.")
+            "numbers only."
+        )
 
     payload = {
-        "source": "; ".join(f"{bank}={name}"
-                            for bank, name in sorted(sources.items())),
+        "source": "; ".join(f"{bank}={name}" for bank, name in sorted(sources.items())),
         "generated": datetime.date.today().isoformat(),
-        "note": ("Generated locally by tools/extract_catalog.py from the "
-                 "user's own dumps. Not distributed with x5ded."),
+        "note": (
+            "Generated locally by tools/extract_catalog.py from the "
+            "user's own dumps. Not distributed with x5ded."
+        ),
         "banks": banks_out,
     }
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
@@ -123,12 +132,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         handle.write("\n")
 
     total = sum(len(rows) for rows in banks_out.values())
-    print(f"wrote {args.output}: {total} names across "
-          f"{len(banks_out)} bank(s)")
+    print(f"wrote {args.output}: {total} names across {len(banks_out)} bank(s)")
     for bank_id in sorted(banks_out):
         entry = banks.bank(bank_id)
-        print(f"  {bank_id} {entry.label:<16} {len(banks_out[bank_id]):>4}"
-              f" / {entry.count}   from {sources[bank_id]}")
+        print(
+            f"  {bank_id} {entry.label:<16} {len(banks_out[bank_id]):>4}"
+            f" / {entry.count}   from {sources[bank_id]}"
+        )
     return 0
 
 

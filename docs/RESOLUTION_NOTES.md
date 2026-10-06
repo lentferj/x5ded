@@ -186,3 +186,451 @@ in a day: a reading that produces a plausible result is not thereby right,
 and the check is an independent one. Here the independent check was cheap and
 nobody had run it, because the failure looked like flakiness and flakiness
 invites waiting rather than testing.
+
+---
+
+## 9. Re-verification on hardware — 2026-10-02
+
+The read path was exercised again against the same X5DR, reached this time on
+`U2MIDI Pro ... 56:0` (it was on a different index in September; the README's
+port name is stale). Identity reply: Korg `0x42`, X5 family `0x36`, member
+`0x14`, **global channel 3** — the same number as before, which is a useful
+thing to have confirmed twice.
+
+### 9.1 The read path still works
+
+Both bulk dumps came back and decoded to 100 non-blank names each: 100 program
+names and 100 combination names, every record parsing at its derived size. The
+priming rule from §8 holds unchanged — `0x1C 0x01` on its own draws
+`data format error`, and with `0x1C 0x00` in front of it dumps Bank A.
+
+### 9.2 The manual's dump sizes are confirmed against the machine
+
+§4 worked the record sizes out from dumps the unit had produced. Manual p154
+independently states the same two dumps in bytes, and that had been taken on
+trust from a scan nobody could read. **It is right.** Measured today, counting
+the whole message including header and terminator:
+
+| dump | documented at p154 | measured |
+|---|---|---|
+| Program | 18750 | **18750** |
+| Combination | 15550 | **15550** |
+
+Two more numbers now agree from two independent directions, which is the same
+kind of confirmation §4 used for 164. Note that these are *whole message*
+sizes; §4's "18743-byte packed body" is the same dump measured from a
+different starting point (after the leading byte), and the two are consistent.
+
+### 9.3 `0x10` now refuses — a contradiction worth keeping
+
+The single-program dump (`0x10`, answered with function `0x40`) is recorded in
+§1 and in the source as "the most dependable request on this machine: it
+answered every time it was tried". **Today it does not answer at all.** Sent
+six times, one second apart, it returns `0x24 data load error` every time —
+consistent, not intermittent, and a refusal rather than silence, so the unit is
+present, listening, and saying no.
+
+The likeliest cause is on the front panel rather than on the wire, and the
+project already documents it: a freshly powered X5D sits in **Bank G**, which
+is read-only General MIDI. A dump request for a ROM program has nothing to
+return, and `data load error` is a more specific refusal than
+`data format error` would be. The unit had just been switched on for this
+session, which fits.
+
+**Not established.** The test is one front-panel action: select a Bank A
+program, then send `0x10` again. Until somebody does that, the honest state is
+"the September result no longer reproduces, and here is a hypothesis that fits
+the documented power-on behaviour". What is *not* to be done is to quietly
+rewrite the note that says it always answered — the contradiction is the
+finding.
+
+### 9.4 A receive-only capture tool
+
+`tools/capture_syx.py` exists for the one dump that cannot be asked for. TODO
+item 5 records that the Multi request code is unknown; the instrument's own
+dump page will send one anyway, and it leaves the MIDI OUT like any other
+dump. The tool opens an **input port only** and sends nothing, so there is no
+path by which running it could write to the unit or make a sound. Everything
+that arrives is written in order, so the second message the manual warns about
+— "Multi Setup Data (exp)" — is kept rather than dropped.
+
+It was validated against a dump requested the ordinary way, and the file it
+wrote is byte-for-byte the size §9.2 gives.
+
+### 9.5 A third dump, and a bug of the §8 kind
+
+`global_dump_request` had been in the code since the first commit and had
+never worked. Probing it today, read-only, with the type byte varied:
+
+| request | result |
+|---|---|
+| `0x0E` bare | data format error |
+| `0x0E 0x00` | **global dump (`0x51`), 33 payload bytes** |
+| `0x0E 0x01` | data format error |
+| `0x0E 0x02` | data format error |
+
+So the request **requires** a type byte, and `global_dump_request` was not
+sending one. That is precisely the shape of the bug §8 documents for the
+combination request: a request that takes an argument, sent without it, which
+refuses every time and reads as "the machine is moody". Fixed, with a test,
+and confirmed against the unit — three attempts, three global dumps.
+
+**The size is the manual's size.** The whole message is **39 bytes**, exactly
+what p154 states for Global. That is the third documented figure confirmed
+against the machine today, alongside Program (18750) and Combination (15550),
+and it is the first time this project has had the unit's global settings at
+all.
+
+### 9.6 What the global dump holds, and what is still open
+
+The payload is 33 bytes. **The interior is not decoded, and whether the leading
+byte is present is genuinely open.** The bulk dumps carry it and the
+single-program dump does not, so precedent points both ways. It makes no
+difference to the length — 33 bytes unpacks to 28 either way, which is exactly
+why one sample cannot settle it:
+
+```
+leading byte, then packed:  00 00 00 00 00 00 00 00 00 00 00 CC 00 00 00 00 00 00 CC 02 02 0A 00 00 00 00 00 00
+no leading byte, packed:    00 00 00 00 00 00 00 10 00 00 00 00 4C 00 10 00 00 00 00 4C 02 00 8A 00 00 00 00 00
+```
+
+One observation, offered as a lead and not as a conclusion: the unit's global
+channel is 2 zero-based, and the global settings are where one would expect to
+find it. One reading has a single `0x02`; the other has two adjacent ones.
+**That is a coincidence worth one experiment, not an identification.**
+
+The experiment is a controlled change rather than more staring at the bytes:
+set the unit's global channel to something else on the front panel, read the
+global dump again, and see which reading moves. One of them will move
+something that behaves like a field; the other will move something obviously
+wrong. Until that is done the layout is undecoded, and this section is the
+whole of what is known about it.
+
+---
+
+## 10. The Multi dump, captured — 2026-10-02
+
+§9.4 built a receive-only capture tool for exactly this, and it worked: the
+unit sent `0x68` from its own dump page and the tool caught it along with 28
+other messages. **TODO item 5's blocker is gone.**
+
+### 10.1 What arrived
+
+29 messages in one capture, most of them the unit narrating the operator:
+
+| what | count | note |
+|---|---|---|
+| mode change (`0x4E`) | 12 | payload `[04 00]` and `[05 00]` |
+| `0x41` | 8 | 4 payload bytes; leading byte cycles `00`, `01`, `02` |
+| multi dump (`0x68`) | **1** | 238 payload bytes |
+| global dump (`0x51`) | 1 | 33 payload bytes |
+| `0x49` | 1 | 156 payload bytes |
+| `0x55` | 1 | 35 payload bytes |
+| non-SysEx | 2 | 3 bytes each; ignored |
+
+Three of these are codes this project has never seen: **`0x41`**, **`0x49`**
+and **`0x55`**. They are recorded as observations and nothing more.
+
+The **mode change** is the notable one. `mode_change()` is an encoder with no
+caller, and §1 has no record of one ever appearing on the wire — the code was
+transcribed from documentation and never seen arrive. Here the unit emits them
+as the operator navigates, carrying `04` (`Mode.MULTI`) and `05`
+(`Mode.GLOBAL`), which is independent corroboration of the documented
+numbering.
+
+### 10.2 The layout, and why 13 was the wrong answer
+
+The dump's packed payload is **238 bytes**. It has **no leading byte** — a
+byte spent that way would leave 207, which is not sixteen of anything plus
+sixteen. Unpacked it is **208 bytes**, and
+
+```
+208 = 16 x 12 + 16
+```
+
+sixteen part records of twelve bytes, then one further byte per part.
+
+**That division is not sufficient, and it nearly was not found.** 208 is also
+**16 x 13** exactly, so thirteen is the obvious alternative and would have
+fitted just as neatly. Arithmetic cannot choose between them.
+
+What chooses is that the records number themselves. Searching every start
+offset, period and column, exactly one alignment places an ascending run
+`00 01 02 ... 0F` at a fixed stride — **period 12, index at column 11**. Every
+one of the sixteen records then carries its own part number, in order. A
+thirteen-byte reading produces no such run at any alignment; the bytes decode
+perfectly and mean nothing, which is the §3 lesson arriving a second time.
+
+The record is therefore 12 bytes with the part number last, and the sixteen
+trailing bytes are read one per part. Fifteen of the sixteen records were
+otherwise byte-identical. Two signals corroborate each other on the one part
+that differs: **part 10** is the only record that differs in three columns
+(`80 1F A0` where the rest have `00 0F 22`), *and* it is the only one whose
+tail byte is `00` where the rest are `02`. Two independent oddities pointing at
+the same part is not a coincidence; something about that part is genuinely
+different, most likely a different patch selected. **What** is not established.
+
+`parse_multi()` in `x5/dumps.py` enforces both checks and refuses a dump that
+fails either, on the same reasoning as `parse_bulk`: a reading that merely
+decodes is not evidence that it is right.
+
+### 10.3 Still missing
+
+The manual warns a Multi dump is **two** messages — the multi data, then
+"Multi Setup Data (exp)". **Only the first arrived.** The sixteen trailing
+bytes may be its beginning, or it may be a separate message the operator
+cancelled by moving to Global; `0x55` (35 payload bytes) went out immediately
+before the dump and is an unexplained candidate, but the ordering argues
+against it and no guess is recorded as fact.
+
+On size: the message is **244 bytes** whole against a documented "0.3 KB".
+Adding a second message of the `0x55` size (41 bytes) gives 285, which rounds
+to 0.3 KB where 244 alone rounds to 0.2. **Suggestive, not conclusive** — but
+it points the same way as §9.5, where the manual was right.
+
+The interior is undecoded. The manual would answer it and the manual is still a
+scan nobody can read.
+
+---
+
+## §11 — The Multi dump was documented all along — 2026-10-05
+
+**§1 called the Owner's Manual the only source, and said it has no function
+code table. That was wrong, and it was wrong in a way worth recording
+carefully: the table exists, and the reason nobody found it is that Korg's
+*online* manual omits exactly the pages that contain it.**
+
+### 11.1 Where it is
+
+The X5/X5D Owner's Manual PDF — the one at `korg.com/us/support/download`,
+209 pages — carries an Appendix headed **"MIDI Data Format"** spanning printed
+pages **171–184**. It is a scan with no text layer, same as the copy this
+project had been reading. It was never missing; §1's "no function code table"
+was an inference from the online edition and from not having turned to the
+page images.
+
+Printed pages that matter:
+
+| page | what is on it |
+|---|---|
+| 171 | **2-5 System Exclusive Messages — Function Code List.** Every code, hex, with the modes in which each is answered |
+| 171–172 | 3. MIDI Exclusive Format, items (1)–(21): every request and every dump, byte by byte |
+| 173 | Notes 1–12: the 8-to-7 packing, and the dump sizes |
+| 174+ | TABLE 1–9: the parameter layouts |
+
+The forum thread that led here (`musiker-board.de`, "Midi Kanäle per SysEx
+ein- oder ausschalten", 2016) says the same thing in passing: *"In der
+Online-Version des X5D-Manuals fehlen die Seiten über das SysEx-Format."*
+The online edition is missing them. That is the whole reason this project
+believed for a year that no specification existed.
+
+### 11.2 The Multi request codes
+
+Two, and both were missing from `Function`:
+
+```
+(6) MULTI SETUP DATA DUMP REQUEST          (17) MULTI SETUP DATA DUMP
+    06 00 F7                                   55 00 dd ... F7
+
+(7) MULTI SETUP DATA(expansion) DUMP REQUEST  (18) MULTI SETUP DATA(exp) DUMP
+    33 00 F7                                      68 dd ... F7
+```
+
+`multi_dump_request()` had been calling a `MULTI_DUMP_REQUEST` constant that
+did not exist, and TODO item 5.1 recorded that fixing it by pointing at the
+0x68 *dump* code "would be a guess". That judgement was right and it is now
+unnecessary: the answer is **0x33**, which is neither 0x68 nor anything the
+pattern-fitting in kwsed would have produced.
+
+### 11.3 Verified against the real X5DR, 2026-10-05
+
+Sent on the global channel the unit reported, dump requests only — nothing
+from the write set (11H, 1AH, 41H, 53H, 4EH) was touched:
+
+| sent | received |
+|---|---|
+| `F0 42 32 36 06 00 F7` | **0x55** Multi Setup Data Dump — 41 bytes whole, 35 payload |
+| `F0 42 32 36 06 01 F7` | 0x26 data format error |
+| `F0 42 32 36 33 00 F7` | **0x68** Multi Setup Data(exp) Dump — 244 bytes whole, **238 payload** |
+| `F0 42 32 36 33 01 F7` | 0x26 data format error |
+| `F0 42 32 36 10 F7` | 0x40 program dump — 188 payload (control) |
+
+Two independent confirmations fall out of this:
+
+- **238 payload bytes is exactly the manual's NOTE 7** —
+  `208Bytes = 7x29+5 → 8x29+(1+5) = 238Bytes`. And 238 is what §10 already
+  measured on the front-panel capture (244 whole, less the six framing
+  bytes). A dump derived from one capture and a size computed from a
+  different document agree to the byte.
+- **The 0x68 comes back through `parse_multi()` unchanged**: sixteen parts of
+  twelve bytes, a sixteen-byte tail, parts numbered 0–15. The layout §10
+  derived from a front-panel capture is the layout the request returns.
+
+### 11.4 The `00` argument, and why it is not the 0x1C/0x1D argument
+
+TODO item 2 recorded that for the two bulk requests "01 works; 00 draws
+silence and 02 upward draw format errors". The manual prints `00` as the
+argument for `1C`, `1D`, `06` and `33` alike.
+
+For the two Multi requests the manual is **right**: `00` dumps and `01` is
+refused. So the type byte is per-message, and the discrepancy is specific to
+the program and combination bulk requests rather than a misreading of the
+chart. Nothing about 0x1C/0x1D changes; what changes is that we now know the
+chart agrees with the unit on everything checked so far except that one byte.
+
+### 11.5 §10.3's missing second message was 0x55 all along
+
+§10.3 could not account for the `0x55` message — 35 payload bytes — that
+arrived immediately before the `0x68` in the front-panel capture, and called
+it "an unexplained candidate". It is now identified: **`0x55` is the Multi
+Setup Data Dump, its own documented message**, the other half of the pair the
+manual warns arrives together. §10.3's arithmetic (244 + 41 = 285 bytes,
+which rounds to the documented "0.3 KB" where 244 alone rounds to 0.2) was
+right and is now explained rather than merely suggestive.
+
+Requesting 0x55 returns those 29 Korg bytes directly:
+
+```
+55: 01 13 64 64 64 64 44 44 3f 12 00 1f 3c 3e 00 ff
+    fd 00 00 63 0a 03 00 1a 00 04 04 00 00
+```
+
+Unpacked to 29 bytes, which is the manual's NOTE 6 exactly. **Undecoded** —
+that needs TABLE 3, which is still an image nobody has read into code.
+
+### 11.6 The three "unseen" codes are named
+
+§10.1 recorded three function codes appearing that this project had never met.
+All three are in the manual's chart:
+
+| code | the manual's name |
+|---|---|
+| 0x41 | PARAMETER CHANGE |
+| 0x49 | COMBINATION PARAMETER DUMP |
+| 0x55 | MULTI SETUP DATA DUMP |
+
+And one more, which matters more than the other three put together:
+
+| code | the manual's name |
+|---|---|
+| **0x1A** | **COMBINATION WRITE REQUEST** |
+
+§6 recorded that `0x1A` answered `write error` during the first probe and was
+backed away from as "close enough". It was not an unrecognised code that
+happened to be refused — it is a documented **write**, and the unit refusing
+it was the protocol working. The instinct to exclude anything that could
+write is what kept this project from sending a combination write at a 1994
+instrument, and the manual confirms the exclusion was the right call.
+
+### 11.7 What this does not settle
+
+- **The record interiors.** TABLE 1–9 are the manual's parameter layouts and
+  are still unread images. §11.5's 29 bytes are laid out but not named.
+- **The write set.** 0x11, 0x1A, 0x41, 0x53 and 0x4E are now *named*, and
+  x5ded still sends none of them. Knowing a code is not a reason to send it.
+- **The record interior of 0x55** needs TABLE 3, and `parse_multi()`'s 0x68
+  interior needs TABLE 4. Both are the same kind of image as TABLE 1.
+- **`0x0F` ALL DATA DUMP REQUEST** is documented and would return global,
+  drums, both bulk banks *and* both multi messages in one go — 35311 bytes,
+  11.3 sec per the manual. Not sent. A single request that returns the
+  instrument's entire memory is the last thing to try on someone's hardware,
+  and 35 kB is also a good way to find out whether the interface can carry a
+  message that long at all.
+
+---
+
+## §12 — The markdown manual, cross-checked against both PDFs — 2026-10-06
+
+The owner supplied three copies of the Owner's Manual: the original scan
+(`X5DR_OM_E1.pdf`, 207 pp, PDFium), a re-rendered `X5DR_OM_E1_GLM.pdf`
+(207 pp, ReportLab), and a markdown transcription `X5DR_OM_E1.md`. The
+markdown is what makes §11's Appendix readable without OCR, so it was
+cross-checked page by page against both PDFs rather than trusted.
+
+**Method.** `pdftotext` returns nothing for either PDF — both are images.
+Pages were rendered with `pdftoppm` at 200 dpi and read directly, which is
+the OCR step; no local tesseract exists on this host. The markdown's
+`## Page N` markers are the *original PDF's* page numbers, which is what
+makes the two addressable against each other.
+
+| original PDF page | markdown | what is on it | agrees |
+|---|---|---|---|
+| 177 | Page 177 | Function Code List — all 24 codes | yes, all three |
+| 178 | Page 178 | items (10)–(22), incl. (17) and (18) | yes |
+| 180 | Page 180 | TABLE 1–6, incl. TABLE 3 and TABLE 4 | yes |
+
+The Function Code List matches across all three sources, code for code and
+mode-column for mode-column. The GLM PDF is the weaker copy — its page 177
+is double-printed and partly illegible — but it agrees where it is legible,
+and the original scan is clean throughout. **The markdown is reliable for
+the SysEx section.** Its errors are confined to the prose and to the
+three-column table layouts, where GLM's reading order scrambles the cells;
+the numbers survive.
+
+### 12.1 TABLE 3 and TABLE 4, which §11 could not read
+
+Both are on original PDF page 180 and both are now legible.
+
+**TABLE 3 — MULTI SETUP DATA, 29 bytes** (the `0x55` dump). One block,
+`EFFECT PARAMETERS`, bytes `00`–`28`. That is the whole of it: the 29 bytes
+are the Multi-mode effect settings, and there is nothing else in the message.
+
+**TABLE 4 — MULTI SETUP DATA (Expanded), 208 bytes** (the `0x68` dump):
+
+```
+bytes  00–11   TRACK 1 PARAMETERS
+bytes  12–191  TRACK 2–16 PARAMETERS   "SAME AS TRACK 1(00~11) x 15"
+byte  192      PITCH BEND RANGE        F4~0C : -12~12
+bytes 193–207  "SAME AS TRACK 1(192) x 15"
+```
+
+`12 + 15*12 + 1 + 15 = 208`, which is the size NOTE 7 gives and the size
+§10 measured. The layout is now fully determined, field by field.
+
+### 12.2 A bug this exposed in `parse_multi()`
+
+`parse_multi()` validates its record size by requiring byte 11 of each
+twelve-byte record to be `0,1,2,…,15` in order, and calls that byte "its
+own part number". **TABLE 4 says byte 11 is not a part number:**
+
+```
+11  MIDI CHANNEL    bit0~3 : 1~16
+    TRACK SW        bit4   =0:ON, =1:OFF
+```
+
+The low nibble is the track's MIDI receive channel and bit 4 is its on/off
+switch. On a factory-default unit — track *n* on channel *n* — that nibble
+reads `00,01,…,0F`, which is exactly the ascending sequence the check
+demands. **The check passes on a default unit and is wrong.** Assign track 5
+to channel 3 and byte 11 of its record becomes `02`; the records then "number
+themselves" `0,1,2,4,3,…` and `parse_multi()` refuses a perfectly good dump,
+reporting the record size as wrong when it is the *interpretation* that is
+wrong.
+
+The record size of 12 is confirmed by the manual and should stay. What has
+to go is the ascending-part-number validation, and with it the claim that
+byte 11 numbers the parts. The parts are numbered by position, as they are
+everywhere else in this project.
+
+Two smaller things fall out of the same table:
+
+- **The tail is the pitch-bend ranges**, one per track, `F4~0C : -12~12`.
+  `MULTI_TAIL = 16` was derived as "whatever is left over"; it is a real
+  field with a real range.
+- **MIDI CHANNEL is documented as `1~16`** while the unit holds `00`–`0F`.
+  Either the stored value is channel-minus-one or the manual describes the
+  display. Not settled here, and it does not affect the bug above.
+
+### 12.3 What is now decodable
+
+Between TABLE 3, TABLE 4 and the Notes, every field of both Multi messages
+has a name and a range. The `0x68` dump yields, per track: program number,
+output level, transpose, detune, pan, two effect-send levels, key and
+velocity windows, control filter, MIDI channel and track switch — plus a
+pitch-bend range. That is the whole of Multi mode, read-only, in one silent
+message.
+
+Still open, and now a reading job rather than a guessing job: TABLE 1
+(program parameters, 164 bytes) and TABLE 2 (combination parameters, 136
+bytes) are on the same page and would name every field of the two bulk dumps
+x5ded already decodes by name only.

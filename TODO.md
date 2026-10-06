@@ -12,6 +12,22 @@ transport, demo device, CLI, Textual browser, 64 tests, and a catalog of 200
 names built from the owner's dumps. Discovery and the read path work against
 a real X5DR.
 
+## Status, 2026-10-05
+
+**There is a System Exclusive specification for this instrument.** It is in
+the X5/X5D Owner's Manual PDF, Appendix, "MIDI Data Format", printed pages
+171–184 — including a complete function code list. Everything below that said
+the codes were undocumented was inferred from Korg's *online* manual, which
+omits exactly those pages.
+
+It was found by reading the page **images** of a manual everybody had assumed
+was unreadable because it has no text layer. It has no text layer. That was
+never the same as "there is nothing there".
+
+Both Multi dump requests are now known, documented and verified against a real
+X5DR: `06 00` returns the 0x55 dump and `33 00` returns the 0x68 expansion
+dump. See docs/RESOLUTION_NOTES.md §11.
+
 ---
 
 ## 1. The bulk dumps sometimes refuse — SOLVED 2026-09-12
@@ -67,9 +83,91 @@ names are the standard GM set. x5ded says so rather than timing out. A GM
 name table could be shipped, since those names are the MMA's standard rather
 than Korg's.
 
-## 5. Mode and multi are untouched
+## 5. Mode and multi are untouched — MOSTLY SOLVED 2026-10-05
 
-**Status:** open. The route in is now known; the SysEx code is not.
+**Status: the Multi dump is now reachable. The mode set is confirmed. What
+remains is the interior of both multi messages.**
+
+### 5.0 What changed
+
+**There was a specification and this project could not see it.** The X5/X5D
+Owner's Manual PDF carries an Appendix, "MIDI Data Format", on printed pages
+171–184, with a complete SysEx function code list. The text below claimed
+there was no function code table; that claim was drawn from Korg's online
+edition, which omits precisely those pages.
+
+Both Multi dump requests are documented there and both work:
+
+```sh
+F0 42 3n 36 06 00 F7   ->  0x55  Multi Setup Data Dump       41 bytes whole
+F0 42 3n 36 33 00 F7   ->  0x68  Multi Setup Data(exp) Dump  244 bytes whole
+```
+
+Verified on the owner's X5DR, 2026-10-05. The `0x68` runs through
+`parse_multi()` unchanged, and its 238 payload bytes are exactly the manual's
+NOTE 7 — an independently computed size agreeing with a dump derived from a
+front-panel capture.
+
+`X5Bridge.multi_setup()` asks for it. The browser does not use it: a multi
+setup is a routing table for sixteen channels, not a sound.
+
+The `Mode` numbering this file called "transcribed and never exercised" is
+confirmed by the manual's NOTE 11 — `0` COMBINATION, `1` EDIT COMBI, `2`
+PROGRAM, `3` EDIT PROG, `4` MULTI, `5` GLOBAL — including the GLOBAL mode
+that `Mode` never had.
+
+**Also named, and one of them matters:** the three "unseen" codes of §10.1 are
+0x41 PARAMETER CHANGE, 0x49 COMBINATION PARAMETER DUMP and 0x55 MULTI SETUP
+DATA DUMP. And `0x1A`, which answered "write error" during the original probe
+and was backed away from, is **COMBINATION WRITE REQUEST** — a documented
+write. Refusing to send it was correct.
+
+Full working-out, including the sizes that cross-check: §11.
+
+### 5.1 `multi_dump_request()` no longer raises — CLOSED 2026-10-05
+
+The mypy `attr-defined` suppression for `x5.messages` is **removed**. The
+function called `Function.MULTI_DUMP_REQUEST`, which did not exist, and
+pointing it at the 0x68 dump code "would be a guess" — which is why it was
+left broken on purpose for three months. The documented code is 0x33.
+
+### 5.2 What is still open
+
+- **The 0x55 interior.** 29 Korg bytes, retrieved and laid out, not named.
+  Needs the manual's TABLE 3.
+- **The 0x68 interior.** Sixteen twelve-byte part records decoded
+  structurally, not by field. Needs TABLE 4.
+- **"Multi Setup Data (exp)" as a *second* message.** §10.3 could not explain
+  the 0x55 arriving before the 0x68. It is simply the other half of the pair,
+  and both are now requestable separately, so the question is moot.
+- **The mode set** is confirmed by the manual but the 0x4E MODE CHANGE
+  *encoder* still has no caller and is still never sent.
+
+Neither table is hard, only unread: the manual is images, and reading it is
+the same job as §11, done with care rather than with a pattern.
+
+---
+
+## 5a. Superseded: the original item 5
+
+**Kept for the record.** This is what was believed until 2026-10-05, and the
+reasoning was sound given what was known.
+
+**Status: superseded by §5.0 above.** Retained unedited, because the shape of
+the mistake is the useful part.
+
+**There is no System Exclusive specification for this instrument.** The
+X5DR Owner's Manual has a MIDI Implementation Chart (p180-181) and then the
+index -- no function code table, no message formats. Korg's own download is
+the same 207-page scan. The codes this project uses were derived from dumps
+and from what the unit answers, and there is nothing to check them against.
+
+> **Wrong, and instructively so.** The chart this note read as an index was
+> the *edge* of the Appendix. Pages 171–184 are "MIDI Data Format", and
+> printed page 171 is a function code list covering every request and dump
+> on the machine. The file is 209 pages, not 207, and it has no text layer --
+> which is why the pages were never read. "No text layer" is not "no
+> content".
 
 **There is no System Exclusive specification for this instrument.** The
 X5DR Owner's Manual has a MIDI Implementation Chart (p180-181) and then the
@@ -98,6 +196,73 @@ setup.
 
 **Blocked on:** a front-panel dump to decode. Three hundred bytes is small
 enough to work out by hand once it is in a file.
+
+**The dump is captured** (2026-10-02). `tools/capture_syx.py` recorded it from
+the unit's own dump page — `4A MIDI DUMP`, `Dump Data = MULTI`, cursor to
+`OK?`, press up — and `docs/RESOLUTION_NOTES.md` §10 has the working out. The
+message is 244 bytes whole, unpacks to 208 with **no leading byte**, and
+decomposes into **sixteen part records of twelve bytes plus one trailing byte
+per part**. Each record carries its own part number in its last byte, which is
+what settles the record size: 208 is also 16 x 13, and only the twelve-byte
+reading numbers the parts.
+
+`parse_multi()` decodes it and refuses a dump that fails either the size or the
+numbering check.
+
+**What remains open:** what the columns mean, and the second message the manual
+warns about — "Multi Setup Data (exp)" — which did not arrive. The interior
+needs the manual, which is still a scan nobody can read.
+
+Also captured, and recorded in §10.1: **three function codes this project had
+never seen** (`0x41`, `0x49`, `0x55`), and **mode-change messages arriving from
+the unit for the first time**, carrying `04` (MULTI) and `05` (GLOBAL), which
+corroborates the documented numbering of a code that until now had never been
+observed on the wire.
+
+The same session would also settle §5.1 below and the `0x10` contradiction in
+`docs/RESOLUTION_NOTES.md` §9.3 — both turn on what the unit is showing, which
+is the one thing a protocol conversation cannot tell us.
+
+### 5.1 (superseded) `multi_dump_request()` called a code that did not exist
+
+Found by mypy when the check pipeline was added, 2026-10-02. `messages.py`
+line 498 reads
+
+```python
+def multi_dump_request(channel: int = 0) -> bytes:
+    return frame(Function.MULTI_DUMP_REQUEST, channel=channel)
+```
+
+and **`Function.MULTI_DUMP_REQUEST` is not defined**. The only Multi constant
+in `Function` is `MULTI_DUMP = 0x68`, which is the dump the unit *sends*, not
+a request. Calling the function raises `AttributeError` before a single byte
+goes on the wire.
+
+**Nothing calls it, which is why this has never fired.** It is exported in
+`__all__` and has no in-repo caller; `vulture` at `--min-confidence 80` does
+not report unused functions (that is 60% confidence), so it is not flagged as
+dead either.
+
+**Not fixed, deliberately.** Changing `MULTI_DUMP_REQUEST` to `MULTI_DUMP`
+would make it *work*, and would be a guess: 0x68 is the dump code, and item 5
+records exactly why a guessed request code must not be sent at a 1994
+instrument. The honest states are "raise, because we do not know the request
+code" and "return a guess", and the first is the one this project has chosen
+throughout. Deleting the function is the other option, and is the one worth
+taking if Multi never gets implemented -- it can be reconstructed from this
+note.
+
+Until then the mypy error is suppressed by `disable_error_code =
+["attr-defined"]` for `x5.messages` in `pyproject.toml`, with this note as the
+reason. **Do not read that suppression as the code being correct.**
+
+> **Closed 2026-10-05.** The suppression is removed and the function works.
+> It now sends `F0 42 3n 36 33 00 F7`, and the unit answers with the 0x68
+> expansion dump — see §5.0. Note what the deliberation above got right: it
+> refused to guess, and the guessed value that would have "made it work"
+> (0x68, the *dump* code) is not the answer either. The right code was 0x33,
+> which no amount of pattern-fitting over the known pairs would have produced.
+> Refusing to guess cost three months and cost nothing else.
 
 
 ## 6. `SEND_GAP` is a guess

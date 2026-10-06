@@ -42,10 +42,33 @@ over a DIN cable behind a U2MIDI Pro interface):
   what is known.
 - **The meaning of the leading byte** before the packed data. Zero in every
   dump seen.
-- **Everything inside a record past the name.** The manual to hand is a scan
-  with no text layer, so the parameter layout has not been read at all.
+- **Everything inside a record past the name.** The parameter layout is not
+  read in code.
 - **The mode numbering** in `messages.Mode`, transcribed and never exercised.
 - **`SEND_GAP`**, a guess inherited from the sibling projects.
+
+Corrected 2026-10-05. Three of these were consequences of one mistaken
+belief — that this instrument has **no** System Exclusive specification. It
+does. The X5/X5D Owner's Manual carries an Appendix, "MIDI Data Format", on
+printed pages 171–184, with a complete function code list, the byte layout of
+every request and dump, and the parameter tables. It has no text layer, and
+Korg's online edition omits exactly those pages, which is why it went unread
+for a year. What changed:
+
+- **Both Multi dump requests are known, and work.** `06 00` returns the `0x55`
+  Multi Setup Data dump; `33 00` returns the `0x68` expansion dump. Verified
+  against a real X5DR, 2026-10-05.
+- **The leading byte is documented** as part of each dump's format, and the
+  `0x68` dump is given as 238 packed bytes — exactly what x5ded had already
+  measured from a front-panel capture.
+- **The mode numbering** is confirmed by the manual's NOTE 11, including the
+  GLOBAL mode `messages.Mode` was missing.
+- **`0x1A`, which answered "write error" during the first probe, is
+  COMBINATION WRITE REQUEST** — a documented write. Backing away from it was
+  right, and now for a known reason.
+
+Still unverified: the **record interiors** (the manual's TABLE 1–9 are images
+nobody has read into code), and the `0x1C`/`0x1D` type byte.
 
 ### Why the test suite is not the evidence
 

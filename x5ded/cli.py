@@ -26,6 +26,7 @@ import argparse
 import sys
 from typing import Callable, Dict, List, Optional
 
+from vinsynlib import cli, midi
 from x5 import banks
 from x5 import catalog as cat
 
@@ -39,11 +40,14 @@ def _table(rows: List[List[str]], headers: List[str]) -> str:
     for row in rows:
         for index, cell in enumerate(row):
             widths[index] = max(widths[index], len(cell))
-    out = ["  ".join(h.ljust(widths[i]) for i, h in enumerate(headers)).rstrip(),
-           "  ".join("-" * widths[i] for i in range(len(headers)))]
+    out = [
+        "  ".join(h.ljust(widths[i]) for i, h in enumerate(headers)).rstrip(),
+        "  ".join("-" * widths[i] for i in range(len(headers))),
+    ]
     for row in rows:
-        out.append("  ".join(cell.ljust(widths[i])
-                             for i, cell in enumerate(row)).rstrip())
+        out.append(
+            "  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)).rstrip()
+        )
     return "\n".join(out)
 
 
@@ -58,26 +62,36 @@ def _cmd_banks(_device, args) -> None:
     catalog = _catalog(args)
     rows = []
     for entry in banks.BANKS:
-        named = sum(1 for s in banks.slots(entry.id)
-                    if catalog.name(entry.id, s.program_change))
-        rows.append([
-            entry.id, entry.label, entry.kind, str(entry.count),
-            f"{entry.first_number}-{entry.last_number}",
-            f"{named}", "writable" if entry.writable else "read-only",
-        ])
-    print(_table(rows, ["id", "label", "kind", "slots", "displayed as",
-                        "named", ""]))
+        named = sum(
+            1 for s in banks.slots(entry.id) if catalog.name(entry.id, s.program_change)
+        )
+        rows.append(
+            [
+                entry.id,
+                entry.label,
+                entry.kind,
+                str(entry.count),
+                f"{entry.first_number}-{entry.last_number}",
+                f"{named}",
+                "writable" if entry.writable else "read-only",
+            ]
+        )
+    print(
+        _table(rows, ["id", "label", "kind", "programs", "displayed as", "named", ""])
+    )
 
 
 def _cmd_list(_device, args) -> None:
     catalog = _catalog(args)
     rows = []
     for entry in banks.slots(args.bank):
-        rows.append([
-            entry.display,
-            catalog.display_name(args.bank, entry.program_change),
-            str(entry.program_change),
-        ])
+        rows.append(
+            [
+                entry.display,
+                catalog.display_name(args.bank, entry.program_change),
+                str(entry.program_change),
+            ]
+        )
     print(_table(rows, ["#", "name", "PC"]))
 
 
@@ -98,28 +112,28 @@ def _cmd_find(_device, args) -> None:
 
 
 def _cmd_ports(_device, _args) -> None:
-    from x5.bridge import MidiUnavailable, likely_korg_ports, list_ports
+    from x5.bridge import likely_korg_ports
 
     try:
-        ins, outs = list_ports()
-        likely = set(likely_korg_ports())
-    except MidiUnavailable as exc:
+        ins, outs = midi.list_ports()
+        likely = sorted(likely_korg_ports())
+    except midi.MidiUnavailable as exc:
         raise SystemExit(f"error: {exc}") from exc
-    both = set(ins) & set(outs)
-    for label, names in (("inputs", ins), ("outputs", outs)):
-        print(f"{label}:")
-        for name in names:
-            marks = []
-            if name in both:
-                marks.append("bidirectional")
-            if name in likely:
-                marks.append("name mentions Korg")
-            print(f"  {name}" + (f"   [{', '.join(marks)}]" if marks else ""))
-        if not names:
-            print("  (none)")
-    print("\nA name hint only orders the search. An X5DR on a DIN cable is")
-    print("behind an interface whose name says nothing about it; `x5cli")
-    print("status` asks every bidirectional port who is there.")
+    # The rendering is the family's, so all nine listings look alike; only the
+    # "name mentions Korg" mark and the trailing note are x5ded's.
+    print(
+        midi.render_ports(
+            ins,
+            outs,
+            likely=likely,
+            likely_label="name mentions Korg",
+            note=(
+                "A name hint only orders the search. An X5DR on a DIN cable is\n"
+                "behind an interface whose name says nothing about it; `x5cli\n"
+                "status` asks every bidirectional port who is there."
+            ),
+        )
+    )
 
 
 # --- device ------------------------------------------------------------------
@@ -130,10 +144,14 @@ def _cmd_status(device, _args) -> None:
     if fields is None:
         raise SystemExit("error: nothing answered an Identity Request.")
     print(f"port            {device.description}")
-    print(f"manufacturer    {fields['manufacturer']:#04x}"
-          f"{'  (Korg)' if fields['is_korg'] else ''}")
-    print(f"family          {fields['family']}"
-          f"{'  (X5 family)' if fields['is_x5_family'] else ''}")
+    print(
+        f"manufacturer    {fields['manufacturer']:#04x}"
+        f"{'  (Korg)' if fields['is_korg'] else ''}"
+    )
+    print(
+        f"family          {fields['family']}"
+        f"{'  (X5 family)' if fields['is_x5_family'] else ''}"
+    )
     print(f"global channel  {fields['channel'] + 1}")
     print("\nThe global channel comes from the unit itself. Every other")
     print("request is answered only on it, so this is the one number worth")
@@ -145,8 +163,7 @@ def _cmd_current(device, _args) -> None:
     from x5 import dumps
 
     record = device.current_program()
-    print(f"current program: {dumps.program_name(record)!r} "
-          f"({len(record)} bytes)")
+    print(f"current program: {dumps.program_name(record)!r} ({len(record)} bytes)")
 
 
 def _cmd_names(device, args) -> None:
@@ -158,20 +175,21 @@ def _cmd_names(device, args) -> None:
         entry = banks.slot(args.bank, program_change)
         printed = catalog.name(args.bank, program_change) or ""
         live = names[program_change]
-        rows.append([entry.display, live, printed,
-                     "*" if printed and printed != live else ""])
+        rows.append(
+            [entry.display, live, printed, "*" if printed and printed != live else ""]
+        )
     print(_table(rows, ["#", "on the unit", "in the catalog", ""]))
 
 
 def _cmd_select(device, args) -> None:
     """Select a program. **This changes what the unit is playing.**"""
     entry = banks.slot(args.bank, args.pc)
-    device.select(entry, channel=None if args.channel is None
-                  else args.channel - 1)
-    print(f"sent program change {entry.program_change} on channel "
-          f"{(args.channel or device.channel + 1)}")
-    print(f"which selects {entry} IF the unit is already on bank "
-          f"{entry.bank.label}.")
+    device.select(entry, channel=None if args.channel is None else args.channel - 1)
+    print(
+        f"sent program change {entry.program_change} on channel "
+        f"{(args.channel or device.channel + 1)}"
+    )
+    print(f"which selects {entry} IF the unit is already on bank {entry.bank.label}.")
     print("The X5D's banks are not reached by Bank Select: the bank is")
     print("chosen on the unit, and a freshly powered X5D sits in Bank G")
     print("whatever a sequencer sends. x5ded does not pretend otherwise.")
@@ -192,31 +210,38 @@ _OFFLINE = {"banks", "list", "find", "ports"}
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="x5cli", description="Browse a Korg X5D/X5DR's sounds.")
-    parser.add_argument("--port")
-    parser.add_argument("--recv-port")
-    parser.add_argument("--demo", action="store_true",
-                        help="built-in demo device; opens no MIDI ports")
-    parser.add_argument("--midi-channel", type=int, default=None,
-                        help="the unit's global channel, 1-16. Autodetect "
-                             "reads it from the unit, so this is rarely "
-                             "needed.")
-    parser.add_argument("--channel", type=int, default=None,
-                        help="channel to send a program change on, 1-16")
-    parser.add_argument("--catalog", default=None)
+    parser = cli.make_parser(
+        prog="x5cli",
+        description="Browse a Korg X5D/X5DR's sounds.",
+        distribution="x5ded",
+    )
+    # favorites=False: nothing in x5cli reads the favourites database, and a
+    # flag that is accepted and then ignored teaches the user that a flag can
+    # lie -- worse than no flag (docs/UX-SPEC.md section 2). config=True,
+    # because x5cli does read it: X5Bridge.connect() and the --port path both
+    # take the remembered port and channel from there.
+    cli.add_common_arguments(
+        parser,
+        port=True,
+        scan=True,
+        recv_port=True,
+        channel=True,
+        device_channel=True,
+        catalog=True,
+        config=True,
+        favorites=False,
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("banks", help="the bank table (no unit needed)")
-    sp = sub.add_parser("list", help="one bank's slots (no unit needed)")
+    sp = sub.add_parser("list", help="one bank's programs (no unit needed)")
     sp.add_argument("bank", choices=banks.bank_ids())
     sp = sub.add_parser("find", help="search names (no unit needed)")
     sp.add_argument("name")
     sub.add_parser("ports", help="MIDI ports on this host")
     sub.add_parser("status", help="ask the unit who it is")
     sub.add_parser("current", help="the program the unit is on (silent)")
-    sp = sub.add_parser("names",
-                        help="read a bank's names off the unit (silent)")
+    sp = sub.add_parser("names", help="read a bank's names off the unit (silent)")
     sp.add_argument("bank", choices=["A", "C"])
     sp = sub.add_parser("select", help="select a program ON THE UNIT")
     sp.add_argument("bank", choices=banks.bank_ids())
@@ -230,23 +255,38 @@ def _build_device(args):
 
         return DemoDevice()
     from x5 import bridge as b
+    from x5 import config as cfg
 
     b.install_clean_exit()
+    config_path = args.config or cfg.DEFAULT_PATH
     if args.port:
+        remembered = cfg.load_channel(config_path)
         return b.X5Bridge.open(
-            args.port, recv_port=args.recv_port,
-            channel=(args.midi_channel - 1) if args.midi_channel else 0)
-    return b.X5Bridge.autodetect(
-        on_try=lambda name: print(f"  probing {name}...", file=sys.stderr))
+            args.port,
+            recv_port=args.recv_port,
+            channel=(
+                (args.device_channel - 1)
+                if args.device_channel
+                else (remembered if remembered is not None else 0)
+            ),
+        )
+    # connect(), not autodetect(): with a port on file this is one Identity
+    # Request to it. Sweeping every port on every `x5cli status` is the
+    # thing rxved stopped doing, for the reasons in X5Bridge.connect.
+    return b.X5Bridge.connect(
+        config_path=config_path,
+        channel=(args.device_channel - 1) if args.device_channel else None,
+        scan=args.scan,
+        on_try=lambda name: print(f"  probing {name}...", file=sys.stderr),
+    )
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     handler = _COMMANDS[args.command]
-    for name in ("channel", "midi_channel"):
-        value = getattr(args, name, None)
-        if value is not None and not 1 <= value <= 16:
-            sys.exit(f"error: --{name.replace('_', '-')} is 1-16")
+    # Both channels, both named the family's way: --channel is the one a
+    # program change goes out on, --device-channel the unit's own base.
+    cli.validate_common(args)
 
     if args.command in _OFFLINE:
         try:

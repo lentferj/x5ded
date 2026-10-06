@@ -20,7 +20,7 @@
 
 """``x5ded`` -- a terminal browser for the Korg X5D / X5DR.
 
-Two panes: banks on the left, that bank's slots on the right.
+Two panes: banks on the left, that bank's programs on the right.
 
 Three rules, each about not lying to the user:
 
@@ -32,6 +32,14 @@ test enforces it.
 unit may refuse -- it sometimes answers "data format error" for reasons not
 yet understood -- and the status line says *refused*, which is different
 from silence and worth distinguishing.
+
+**Names are read at startup, and kept.** Every bank that can be dumped is
+asked for in the background once the window is up, so the common case costs
+no keypress and the browser is usable while it happens. What came back is
+cached, and the next start puts those names on screen before it has asked the
+unit anything -- rather than opening on numbers and repainting itself a
+moment later, which reads as a glitch. A refusal keeps the cached names and
+says so; it never blanks them.
 
 **A program change is not a bank change.** The X5D's banks are chosen on the
 unit, not by Bank Select, and a freshly powered X5D sits in Bank G whatever
@@ -53,12 +61,21 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Header, Input, Label, Static
 
+from vinsynlib import cli as vincli
+from vinsynlib.keys import wrap_blocks  # re-exported: it is in __all__
+from vinsynlib.ui.hints import KeyHints
 from x5 import banks
 from x5 import catalog as cat
 
-__all__ = ["X5dedApp", "main", "build_parser", "KEY_HINTS", "wrap_blocks"]
+# The legend's wrapping and the widget that draws it are the family's; see
+# src/vinsynlib/keys.py and src/vinsynlib/ui/hints.py, which carry the
+# copyright of every sibling the shared version was assembled from. The
+# library's KeyHints takes the blocks as a constructor argument where the
+# local one read this module's KEY_HINTS global, so the construction site
+# below passes KEY_HINTS explicitly. The CSS selector is unchanged -- same
+# class name, so the stylesheet rule still matches.
 
-_SEP = " · "
+__all__ = ["X5dedApp", "main", "build_parser", "KEY_HINTS", "wrap_blocks"]
 
 #: What `F` steps through. The same three the sibling rxved and p2ked use,
 #: so the key means the same thing across these projects.
@@ -67,55 +84,27 @@ VIEW_BANK_FAVOURITES = "bank-favourites"
 VIEW_ALL_FAVOURITES = "all-favourites"
 VIEW_CYCLE = (VIEW_ALL, VIEW_BANK_FAVOURITES, VIEW_ALL_FAVOURITES)
 VIEW_LABELS = {
-    VIEW_ALL: "all slots",
+    VIEW_ALL: "all programs",
     VIEW_BANK_FAVOURITES: "favourites in this bank",
     VIEW_ALL_FAVOURITES: "every favourite, all banks",
 }
 
 KEY_HINTS = (
-    "↑↓ move", "tab pane", "⏎ select on the unit", "r read names",
-    "/ search", "[ ] channel", "c set channel", "f favourite",
-    "F favourites view", "t tags", "n note", "i device", "? help",
+    "↑↓ move",
+    "tab pane",
+    "⏎ select on the unit",
+    "r read names",
+    "/ search",
+    "[ ] channel",
+    "c set channel",
+    "f favourite",
+    "F favourites view",
+    "t tags",
+    "n note",
+    "i device",
+    "? help",
     "q quit",
 )
-
-
-def wrap_blocks(blocks, width: int, sep: str = _SEP) -> str:
-    """Pack hints into lines no wider than ``width``.
-
-    Ported from the siblings. Breaks happen only between blocks, so a hint
-    is never split mid-label. The point is that the legend wraps instead of
-    truncating: a footer that silently drops its last keys teaches the user
-    those keys do not exist.
-    """
-    lines, current = [], ""
-    for block in blocks:
-        candidate = block if not current else current + sep + block
-        if width and len(candidate) > width and current:
-            lines.append(current)
-            current = block
-        else:
-            current = candidate
-    if current:
-        lines.append(current)
-    return "\n".join(lines)
-
-
-class KeyHints(Static):
-    """The legend, wrapped to the window rather than truncated."""
-
-    DEFAULT_CSS = "KeyHints { height: auto; background: $panel; padding: 0 1; }"
-
-    def on_mount(self) -> None:
-        self._render_hints()
-
-    def on_resize(self) -> None:
-        self._render_hints()
-
-    def _render_hints(self) -> None:
-        # NOT named _render: Widget._render is Textual's own, and shadowing
-        # it makes every layout pass ask a None for its height.
-        self.update(wrap_blocks(KEY_HINTS, max(self.size.width - 2, 20)))
 
 
 class ReportScreen(ModalScreen[None]):
@@ -130,8 +119,7 @@ class ReportScreen(ModalScreen[None]):
     ReportScreen .body { height: 1fr; overflow-y: auto; }
     """
 
-    BINDINGS = [Binding("escape", "close", "Close"),
-                Binding("q", "close", "Close")]
+    BINDINGS = [Binding("escape", "close", "Close"), Binding("q", "close", "Close")]
 
     def __init__(self, title: str, body: str) -> None:
         super().__init__()
@@ -218,8 +206,15 @@ class X5dedApp(App):
         Binding("q", "quit", "Quit"),
     ]
 
-    def __init__(self, device, *, catalog=None, favorites=None,
-                 config_path: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        device,
+        *,
+        catalog=None,
+        favorites=None,
+        config_path: Optional[str] = None,
+        live_path: Optional[str] = None,
+    ) -> None:
         super().__init__()
         self.device = device
         self.catalog = catalog if catalog is not None else cat.empty()
@@ -230,6 +225,11 @@ class X5dedApp(App):
         #: in tests, so a test cannot drop a config into the
         #: working directory.
         self._config_path = config_path
+        #: Where names read off the unit are cached between runs. Injected
+        #: and None in tests, so a test cannot write into the user's real
+        #: names -- and None is also what --demo runs with, because its
+        #: invented names must never overwrite the real ones.
+        self._live_path = live_path
         self.view_mode = VIEW_ALL
         self._lock = threading.RLock()
         self._bank_ids: List[str] = banks.bank_ids()
@@ -237,6 +237,14 @@ class X5dedApp(App):
         self._current: List[banks.Slot] = []
         self._busy = False
         self._filling = False
+        #: Set while the startup read is in flight, so a second one cannot
+        #: be started on top of it. Not _busy: _busy is cleared by whichever
+        #: worker finishes and means "a device call is running right now".
+        self._starting = False
+        #: Whether the last startup read got names. Reported on the status
+        #: line so "the unit refused" is never silently the same screen as
+        #: "we asked and it answered".
+        self._startup_read = "none"
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -245,36 +253,154 @@ class X5dedApp(App):
             yield DataTable(id="slot-table", cursor_type="row")
         yield Static("", id="detail")
         yield Static("", id="status")
-        yield KeyHints()
+        # The library's widget takes the blocks; the local one read this
+        # module's KEY_HINTS global, which a library cannot do.
+        yield KeyHints(KEY_HINTS)
 
     def on_mount(self) -> None:
         self.title = "x5ded"
         table = self.query_one("#bank-table", DataTable)
-        for label, key in (("bank", "bank"), ("n", "n"), ("", "rw"),
-                           ("♥", "fav")):
+        for label, key in (("bank", "bank"), ("n", "n"), ("", "rw"), ("♥", "fav")):
             table.add_column(label, key=key)
         for bank_id in self._bank_ids:
             entry = banks.bank(bank_id)
             marked = len(self._favorite_keys(bank_id))
-            table.add_row(entry.label, str(entry.count),
-                          "" if entry.writable else "ro",
-                          # blank rather than "0": a column of zeroes is
-                          # noise, and the eye wants the few that differ
-                          str(marked) if marked else "", key=bank_id)
+            table.add_row(
+                entry.label,
+                str(entry.count),
+                "" if entry.writable else "ro",
+                # blank rather than "0": a column of zeroes is
+                # noise, and the eye wants the few that differ
+                str(marked) if marked else "",
+                key=bank_id,
+            )
 
         slots = self.query_one("#slot-table", DataTable)
         # The favourite marker leads the row rather than trailing it: it is
         # a gutter mark the eye runs down, and gluing it to the name would
         # carry it into anything that sorts or searches.
-        for label, key in (("♥", "fav"), ("#", "num"), ("name", "name"),
-                           ("PC", "pc")):
+        for label, key in (("♥", "fav"), ("#", "num"), ("name", "name"), ("PC", "pc")):
             slots.add_column(label, key=key)
+        self._restore_live()
         self._fill(self._current_bank)
         table.focus()
         self.notify_status(
-            f"{len(self.catalog)} names from the catalog" if self.catalog
+            f"{len(self.catalog)} names from the catalog"
+            if self.catalog
             else "no catalog -- numbers only. Build one with "
-                 "tools/extract_catalog.py, or press r to read from the unit."
+            "tools/extract_catalog.py, or press r to read from the unit."
+        )
+        # Off the critical path: the browser is usable while this runs, and
+        # the names it brings back replace the ones on screen in place.
+        self._read_all_banks()
+
+    # --- restoring and refreshing names --------------------------------------
+
+    def _restore_live(self) -> None:
+        """Adopt the names a previous run read, before anything is drawn.
+
+        Done in ``on_mount`` and not in ``main``, so the first frame the
+        user sees already has names in it. Without this the browser would
+        open on numbers and then repaint itself a moment later, which reads
+        as a glitch rather than as a refresh.
+        """
+        if self._live_path is None:
+            return
+        self.catalog.apply_live(cat.load_live(self._live_path))
+
+    def _read_all_banks(self) -> None:
+        """Ask the unit for every bank it can be asked for, once, at startup.
+
+        **Silent**, like the `r` it is the same request as -- one bulk
+        message per bank, nothing selected. It exists so the common case
+        needs no keypress at all, and so a name that changed on the unit
+        since last time is corrected without the user thinking to check.
+        """
+        if self._live_path is None and not self.catalog.has_live("A"):
+            # Nothing to cache into and nothing cached already: this is a
+            # --demo-style run with no persistence, where an unsolicited
+            # read would be pure noise.
+            return
+        if self._starting:
+            return
+        self._starting = True
+        self._startup_read = "pending"
+        self._read_all_worker()
+
+    @work(thread=True)
+    def _read_all_worker(self) -> None:
+        """**MIDI only** -- names, tables and disk are touched on the main thread."""
+        got: List[str] = []
+        refused: List[str] = []
+        for bank_id in banks.bank_ids():
+            # G is General MIDI and has no dump; asking would draw a refusal
+            # the user cannot act on. `r` says the same thing in words.
+            if bank_id == "G":
+                continue
+            try:
+                with self._lock:
+                    names = self.device.read_bank_names(bank_id)
+            except LookupError:
+                continue
+            except Exception as exc:
+                refused.append(f"{bank_id}: {exc}")
+                continue
+            self.call_from_thread(self._adopt, bank_id, names)
+            got.append(bank_id)
+        self.call_from_thread(self._startup_done, got, refused)
+
+    def _has_cached_names(self) -> bool:
+        """Whether any bank has names to fall back on.
+
+        ``Catalog.__bool__`` is about the *printed* catalog, which is a
+        different question: a user with no generated catalog but a cache
+        from last week has something to show, and must not be told
+        "numbers only".
+        """
+        return any(self.catalog.has_live(b) for b in banks.bank_ids())
+
+    def _stale_clause(self) -> str:
+        """The catalog-mismatch explanation, appended to the startup report.
+
+        Without this the summary line overwrites what ``_adopt`` said about
+        each bank, and the one thing worth knowing after a hundred starred
+        names -- *why* they were starred -- is the thing that gets lost.
+        """
+        stale = [b for b in banks.bank_ids() if self.catalog.is_stale(b)]
+        if not stale:
+            return ""
+        return ". " + "; ".join(
+            self.catalog.check_staleness(b, bank_size=banks.bank(b).count).describe()
+            for b in stale
+        )
+
+    def _startup_done(self, got: List[str], refused: List[str]) -> None:
+        self._starting = False
+        stale = (
+            " -- showing the names saved last time"
+            if self._has_cached_names()
+            else " -- numbers only"
+        )
+        clause = self._stale_clause()
+        if got and not refused:
+            self._startup_read = "all"
+            self.notify_status(
+                f"read {len(got)} bank(s) from the unit: " + ", ".join(got) + clause
+            )
+            return
+        if got:
+            self._startup_read = "partial"
+            self.notify_status(
+                f"read {', '.join(got)}; the unit refused {'; '.join(refused)}"
+                + stale
+                + clause,
+                refused=True,
+            )
+            return
+        self._startup_read = "refused" if refused else "empty"
+        self.notify_status(
+            "the unit would not read its banks: " + "; ".join(refused) + stale,
+            refused=True,
         )
 
     # --- filling ------------------------------------------------------------
@@ -301,8 +427,9 @@ class X5dedApp(App):
             numbers = wanted.get(bank_id)
             if not numbers:
                 continue
-            out.extend(e for e in banks.slots(bank_id)
-                       if e.program_change in numbers)
+            # e.number, not e.program_change: the store is keyed on the
+            # displayed number, which differs from the wire byte on Bank G.
+            out.extend(e for e in banks.slots(bank_id) if e.number in numbers)
         return out
 
     def _visible(self, bank_id: str) -> List[banks.Slot]:
@@ -311,9 +438,8 @@ class X5dedApp(App):
         entries = banks.slots(bank_id)
         if self.view_mode == VIEW_BANK_FAVOURITES:
             marked = self._favorite_keys(bank_id)
-            entries = [e for e in entries if e.program_change in marked]
+            entries = [e for e in entries if e.number in marked]
         return entries
-
 
     def _cursor_entry(self):
         """The row under the cursor, or None."""
@@ -322,7 +448,6 @@ class X5dedApp(App):
         if not self._current or row is None or row >= len(self._current):
             return None
         return self._current[row]
-
 
     # --- the send channel ---------------------------------------------------
 
@@ -335,8 +460,7 @@ class X5dedApp(App):
         try:
             self.device.channel = channel
         except Exception:
-            self.notify_status("this device has no settable channel",
-                               refused=True)
+            self.notify_status("this device has no settable channel", refused=True)
             return
         self._remember_channel(channel)
         self.notify_status(f"sending on MIDI channel {channel + 1}")
@@ -373,8 +497,8 @@ class X5dedApp(App):
             self._set_channel(value - 1)
 
         self.push_screen(
-            PromptScreen("MIDI channel (1-16):", str(self._channel() + 1)),
-            apply)
+            PromptScreen("MIDI channel (1-16):", str(self._channel() + 1)), apply
+        )
 
     def action_toggle_favorite(self) -> None:
         """Mark or unmark the slot under the cursor. Sends no MIDI."""
@@ -397,10 +521,11 @@ class X5dedApp(App):
         # the row so a rating, tags, a note and the original date
         # survive being toggled off and on. As a delete followed by a
         # fresh add this destroyed all four, and this is one keystroke.
-        now = self.favorites.toggle(bank_id, entry.program_change, name=name)
+        # The store is keyed on the displayed number, not the wire byte:
+        # they differ on Bank G (G001 is number 1, program change 0).
+        now = self.favorites.toggle(bank_id, entry.number, name=name)
         self.notify_status(f"{'favourited' if now else 'unfavourited'} {name}")
         self._refill_keeping_place()
-
 
     def _favourite_under_cursor(self):
         """The favourite row for the slot under the cursor, if there is one.
@@ -415,8 +540,10 @@ class X5dedApp(App):
         # The row's bank, for the reason action_toggle_favorite gives: in
         # the all-favourites view a tag or a note written against the bank
         # pane's bank lands on a different slot than the one on screen.
+        # The number is the displayed one, not the wire byte (see above:
+        # they differ on Bank G).
         bank_id = entry.bank_id
-        number = entry.program_change
+        number = entry.number
         return (bank_id, number), self.favorites.get(bank_id, number)
 
     def action_edit_tags(self) -> None:
@@ -424,8 +551,7 @@ class X5dedApp(App):
         if where is None:
             return
         if existing is None:
-            self.notify_status("not a favourite yet -- press f first",
-                               refused=True)
+            self.notify_status("not a favourite yet -- press f first", refused=True)
             return
 
         def apply(value):
@@ -435,16 +561,14 @@ class X5dedApp(App):
             self._refill_keeping_place()
             self.notify_status("tags set")
 
-        self.push_screen(PromptScreen("Tags (comma separated):",
-                                  existing.tags), apply)
+        self.push_screen(PromptScreen("Tags (comma separated):", existing.tags), apply)
 
     def action_edit_note(self) -> None:
         where, existing = self._favourite_under_cursor()
         if where is None:
             return
         if existing is None:
-            self.notify_status("not a favourite yet -- press f first",
-                               refused=True)
+            self.notify_status("not a favourite yet -- press f first", refused=True)
             return
 
         def apply(value):
@@ -457,7 +581,7 @@ class X5dedApp(App):
         self.push_screen(PromptScreen("Note:", existing.note), apply)
 
     def action_cycle_favorites(self) -> None:
-        """Step: all slots -> this bank's favourites -> every favourite.
+        """Step: all programs -> this bank's favourites -> every favourite.
 
         Always exactly three steps, even when a view is empty: skipping one
         to be helpful makes a keypress land somewhere different depending on
@@ -473,11 +597,12 @@ class X5dedApp(App):
         if self.view_mode == VIEW_ALL:
             self.notify_status(VIEW_LABELS[self.view_mode])
         elif not shown:
-            where = ("this bank" if self.view_mode == VIEW_BANK_FAVOURITES
-                     else "any bank")
+            where = (
+                "this bank" if self.view_mode == VIEW_BANK_FAVOURITES else "any bank"
+            )
             self.notify_status(
-                f"{VIEW_LABELS[self.view_mode]} - nothing favourited in "
-                f"{where} yet")
+                f"{VIEW_LABELS[self.view_mode]} - nothing favourited in {where} yet"
+            )
         else:
             self.notify_status(f"{VIEW_LABELS[self.view_mode]} - {shown}")
 
@@ -492,26 +617,36 @@ class X5dedApp(App):
         table = self.query_one("#slot-table", DataTable)
         self._current_bank = bank_id
         self._current = self._visible(bank_id)
-        marked = self._favorite_keys(bank_id)
+        # Only needed outside the all-favourites view, where every row
+        # carries its own bank and the marker is looked up per row below.
+        marked = (
+            set()
+            if self.view_mode == VIEW_ALL_FAVOURITES
+            else self._favorite_keys(bank_id)
+        )
         self._filling = True
         try:
             table.clear()
             for entry in self._current:
-                name = self.catalog.display_name(entry.bank_id,
-                                                 entry.program_change)
+                name = self.catalog.display_name(entry.bank_id, entry.program_change)
                 if self.catalog.differs(entry.bank_id, entry.program_change):
                     shown = f"[b]{name}[/b] [dim]*[/dim]"
-                elif self.catalog.is_live(entry.bank_id,
-                                          entry.program_change):
+                elif self.catalog.is_live(entry.bank_id, entry.program_change):
                     shown = f"[b]{name}[/b]"
                 else:
                     shown = name
-                here = (self._favorite_keys(entry.bank_id)
-                        if self.view_mode == VIEW_ALL_FAVOURITES else marked)
+                here = (
+                    self._favorite_keys(entry.bank_id)
+                    if self.view_mode == VIEW_ALL_FAVOURITES
+                    else marked
+                )
                 table.add_row(
-                    "[b]♥[/b]" if entry.program_change in here else "",
-                    entry.display, shown, str(entry.program_change),
-                    key=entry.key)
+                    "[b]♥[/b]" if entry.number in here else "",
+                    entry.display,
+                    shown,
+                    str(entry.program_change),
+                    key=entry.key,
+                )
         finally:
             self._filling = False
         self._detail(0)
@@ -526,8 +661,10 @@ class X5dedApp(App):
         if entry.bank.id == "G":
             # The one place the two numbers differ, and the reason they are
             # separate attributes at all.
-            note = ("   [dim]Bank G is numbered from 1 on the unit; the "
-                    "program change is one lower[/dim]")
+            note = (
+                "   [dim]Bank G is numbered from 1 on the unit; the "
+                "program change is one lower[/dim]"
+            )
         self.query_one("#detail", Static).update(
             f"[b]{entry.bank.label} {entry.display}[/b]  {name}\n"
             f"Program Change [b]{entry.program_change}[/b]{note}"
@@ -585,17 +722,27 @@ class X5dedApp(App):
             with self._lock:
                 self.device.select(entry)
         except Exception as exc:
-            self.call_from_thread(
-                self.notify_status, f"select: {exc}", refused=True)
+            self.call_from_thread(self.notify_status, f"select: {exc}", refused=True)
             return
         finally:
             self._busy = False
         self.call_from_thread(
             self.notify_status,
             f"program change {entry.program_change} sent — selects "
-            f"{entry} if the unit is already on {entry.bank.label}")
+            f"{entry} if the unit is already on {entry.bank.label}",
+        )
 
     def action_read_names(self) -> None:
+        if self._starting:
+            # Not "busy": the startup read is doing exactly this, for
+            # every bank, and a second bulk request on top of it is the
+            # back-to-back traffic that draws "data format error".
+            self.notify_status(
+                "the startup read is already asking the unit (silent); "
+                "press r again once it finishes",
+                refused=True,
+            )
+            return
         if self._busy:
             self.notify_status("busy", refused=True)
             return
@@ -603,9 +750,10 @@ class X5dedApp(App):
             self.notify_status(
                 "Bank G is read-only General MIDI and the X5D offers no "
                 "dump for it; its names are the standard GM set",
-                refused=True)
+                refused=True,
+            )
             return
-        self._busy = True          # main thread; see action_select
+        self._busy = True  # main thread; see action_select
         self._read_worker(self._current_bank)
 
     @work(thread=True)
@@ -617,27 +765,61 @@ class X5dedApp(App):
         try:
             self.call_from_thread(
                 self.notify_status,
-                f"asking for all of {bank_id} in one message (silent)...")
+                f"asking for all of {bank_id} in one message (silent)...",
+            )
             with self._lock:
                 names = self.device.read_bank_names(bank_id)
         except Exception as exc:
-            self.call_from_thread(
-                self.notify_status, f"read: {exc}", refused=True)
+            self.call_from_thread(self.notify_status, f"read: {exc}", refused=True)
             return
         finally:
             self._busy = False
         self.call_from_thread(self._adopt, bank_id, names)
 
     def _adopt(self, bank_id: str, names: Dict[int, str]) -> None:
+        """Take names just read off the unit, and write them out.
+
+        The single place live names enter the app, so the startup read and
+        the `r` key cannot drift apart in what they do with them. Main
+        thread: it repaints tables and touches the disk.
+        """
         for program_change, name in names.items():
             self.catalog.set_live_name(bank_id, program_change, name)
-        differing = sum(1 for pc in names
-                        if self.catalog.differs(bank_id, pc))
+        # Before the fill, so the '*' decision is already made: check_staleness
+        # is what decides whether differs() reports anything at all, and a
+        # table filled before that would paint a hundred marks it is about to
+        # retract.
+        staleness = self.catalog.check_staleness(
+            bank_id, bank_size=banks.bank(bank_id).count
+        )
         if bank_id == self._current_bank:
             self._fill(bank_id)
+        self._save_live()
+        detail = staleness.describe() if staleness.different else ""
         self.notify_status(
             f"read {len(names)} names from {bank_id}"
-            + (f"; {differing} differ from the catalog" if differing else ""))
+            + (f"; {detail}" if detail else "")
+        )
+
+    def _save_live(self) -> None:
+        """Cache the names for next time. Best-effort, and quiet about it.
+
+        This is a cache of what the unit said, not the user's own work --
+        unlike the favourites database, which is never written from here.
+        So a failure is reported and otherwise ignored: the names are on
+        screen either way, and being unable to write them out must not
+        cost the user the names they just read.
+        """
+        if self._live_path is None:
+            return
+        try:
+            self.catalog.save_live(self._live_path)
+        except OSError as exc:
+            self.notify_status(
+                f"could not save the names to {self._live_path} "
+                f"({exc}); they are on screen all the same",
+                refused=True,
+            )
 
     def action_search(self) -> None:
         def done(text) -> None:
@@ -653,8 +835,9 @@ class X5dedApp(App):
                     entry = banks.slot(bank_id, program_change)
                 except LookupError:
                     continue
-                lines.append(f"{entry.display:<6} {name:<12} "
-                             f"PC {entry.program_change:>3}")
+                lines.append(
+                    f"{entry.display:<6} {name:<12} PC {entry.program_change:>3}"
+                )
             if len(hits) > 400:
                 lines.append(f"... and {len(hits) - 400} more")
             self.push_screen(ReportScreen("Search", "\n".join(lines)))
@@ -671,18 +854,21 @@ class X5dedApp(App):
             with self._lock:
                 fields = self.device.identify()
         except Exception as exc:
-            self.call_from_thread(
-                self.notify_status, f"device: {exc}", refused=True)
+            self.call_from_thread(self.notify_status, f"device: {exc}", refused=True)
             return
         self.call_from_thread(self._show_info, fields)
 
     def _show_info(self, fields) -> None:
         lines = [f"connection      {self.device.description}", ""]
         if fields:
-            lines.append(f"manufacturer    {fields['manufacturer']:#04x}"
-                         + ("  (Korg)" if fields["is_korg"] else ""))
-            lines.append(f"family          {fields['family']}"
-                         + ("  (X5 family)" if fields["is_x5_family"] else ""))
+            lines.append(
+                f"manufacturer    {fields['manufacturer']:#04x}"
+                + ("  (Korg)" if fields["is_korg"] else "")
+            )
+            lines.append(
+                f"family          {fields['family']}"
+                + ("  (X5 family)" if fields["is_x5_family"] else "")
+            )
             lines.append(f"global channel  {fields['channel'] + 1}")
             lines.append("")
             lines.append("The global channel comes from the unit. Every")
@@ -690,9 +876,30 @@ class X5dedApp(App):
         else:
             lines.append("nothing answered an Identity Request")
         lines.append("")
-        lines.append(f"catalog         {len(self.catalog)} names"
-                     + (f" from {self.catalog.source}"
-                        if self.catalog.source else ""))
+        lines.append(
+            f"catalog         {len(self.catalog)} names"
+            + (f" from {self.catalog.source}" if self.catalog.source else "")
+        )
+        read_banks = [b for b in banks.bank_ids() if self.catalog.has_live(b)]
+        lines.append(
+            f"names from unit {', '.join(read_banks) if read_banks else 'none yet'}"
+            f"  (startup read: {self._startup_read})"
+        )
+        stale = [b for b in banks.bank_ids() if self.catalog.is_stale(b)]
+        if stale:
+            lines.append("")
+            lines.append(f"stale catalog   {', '.join(stale)}")
+            lines.append("")
+            lines.append("The printed list disagrees with the unit about")
+            lines.append("most of that bank, so it was built from some other")
+            lines.append("dump and the per-row '*' is off there. On a user")
+            lines.append("bank the unit is the instrument; the catalog is")
+            lines.append("only a note of what it looked like once.")
+        lines.append("")
+        lines.append("Names read from a unit are cached, so the next start")
+        lines.append("has them before it has asked the unit anything. A name")
+        lines.append("that arrived from the cache is not marked as having")
+        lines.append("been read just now; the startup read says which it was.")
         self.push_screen(ReportScreen("Device", "\n".join(lines)))
 
     def action_help(self) -> None:
@@ -700,7 +907,7 @@ class X5dedApp(App):
 
 
 _HELP = """\
-Two panes. Left: the banks. Right: that bank's slots.
+Two panes. Left: the banks. Right: that bank's programs.
 
   Bank A   100 programs, A00-A99. Yours; a soundset overwrites these.
   Bank G   136 General MIDI programs, G001-G136. Read-only.
@@ -719,6 +926,10 @@ survives casual testing. x5ded keeps them apart everywhere.
   /   search names
   i   device identity and the unit's global channel
 
+x5ded reads every bank it can be asked for as it starts, in the background
+and silently, and keeps what it read for next time — so the names are usually
+already on screen when you arrive. `r` re-reads one bank now.
+
 **A program change is not a bank change.** The X5D's banks are chosen on the
 unit, not over MIDI, and a freshly powered X5D sits in Bank G whatever a
 sequencer sends. So "my sequencer only plays GM sounds" is the expected
@@ -730,35 +941,48 @@ Moving the cursor sends nothing at all.
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="x5ded", description="Browse a Korg X5D/X5DR's sounds.")
-    parser.add_argument("--port")
-    parser.add_argument("--recv-port")
-    parser.add_argument("--demo", action="store_true",
-                        help="built-in demo device; opens no MIDI ports")
-    parser.add_argument("--midi-channel", type=int, default=None,
-                        help="the unit's global channel, 1-16")
-    parser.add_argument("--catalog", default=None)
-    parser.add_argument("--config", default=None,
-                        help="settings cache (default: ./config.toml)")
-    parser.add_argument("--favorites", default=None,
-                        help="favourites database (default: "
-                             "the per-platform data directory)")
+    parser = vincli.make_parser(
+        prog="x5ded", description="Browse a Korg X5D/X5DR's sounds."
+    )
+    # channel=False: the number this tool wants is the unit's own global
+    # channel (--device-channel), and on this instrument that number is also
+    # the channel a program change goes out on -- they are not two numbers.
+    vincli.add_common_arguments(
+        parser,
+        port=True,
+        scan=True,
+        recv_port=True,
+        channel=False,
+        device_channel=True,
+        catalog=True,
+        config=True,
+        favorites=True,
+    )
+    parser.add_argument(
+        "--live",
+        dest="live",
+        default=None,
+        help="cache of names read off the unit (default: x5/data/live.json)",
+    )
     return parser
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    vincli.validate_common(args)
     from x5 import config as cfg
 
     config_path = getattr(args, "config", None) or cfg.DEFAULT_PATH
-    if args.midi_channel is not None and not 1 <= args.midi_channel <= 16:
-        sys.exit("error: --midi-channel is 1-16")
 
     if args.demo:
         from x5ded.demo import DemoDevice
 
         device = DemoDevice()
+        # Deliberately None even when --live was given: the demo's names are
+        # invented, and writing them over the cache would destroy the real
+        # ones the next real run reads back. The demo still reads and shows
+        # names -- they just never leave the process.
+        live_path = None
     else:
         from x5 import bridge as b
 
@@ -769,23 +993,46 @@ def main(argv: Optional[List[str]] = None) -> int:
         try:
             if args.port:
                 device = b.X5Bridge.open(
-                    args.port, recv_port=args.recv_port,
-                    channel=((args.midi_channel - 1) if args.midi_channel
-                             else (remembered if remembered is not None
-                                   else 0)))
+                    args.port,
+                    recv_port=args.recv_port,
+                    # --midi-channel is now --device-channel, with the old spelling
+                    # still accepted: the number has always been this unit's own
+                    # global channel rather than the channel a program change goes
+                    # out on, and the spec says those must not share a word.
+                    channel=(
+                        (args.device_channel - 1)
+                        if args.device_channel
+                        else (remembered if remembered is not None else 0)
+                    ),
+                )
             else:
-                device = b.X5Bridge.autodetect(
-                    on_try=lambda n: print(f"  probing {n}...",
-                                           file=sys.stderr))
+                # connect(), not autodetect(): with a port on file this is a
+                # single Identity Request to it, not a sweep of every port
+                # on the machine on every launch. --scan forces the sweep,
+                # which is what is needed after the unit moves to a port
+                # USB re-enumeration has renumbered.
+                device = b.X5Bridge.connect(
+                    config_path=config_path,
+                    channel=(args.device_channel - 1) if args.device_channel else None,
+                    scan=args.scan,
+                    on_try=lambda n: print(f"  probing {n}...", file=sys.stderr),
+                )
         except Exception as exc:
             sys.exit(f"error: {exc}")
 
-        # Remember whatever channel is actually in use -- which after an
-        # autodetect is the one the unit reported, not the one asked for.
-        try:
-            cfg.save_channel(getattr(device, "channel", 0), config_path)
-        except OSError:
-            pass
+        live_path = args.live or cat.LIVE_PATH
+
+        # Remember whatever channel is actually in use -- which after a
+        # connect() is the one the unit reported, not the one asked for.
+        # Only when it differs: the remembered path has just been asked to
+        # trust this file, and rewriting it unchanged on every launch is
+        # the kind of mutation that makes a cache hard to reason about.
+        in_use = getattr(device, "channel", 0)
+        if remembered != in_use:
+            try:
+                cfg.save_channel(in_use, config_path)
+            except OSError:
+                pass
 
     from x5.favorites import Favorites
 
@@ -797,8 +1044,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         # at all. Every other startup failure here leaves by sys.exit; these
         # two used to print a traceback.
         raise SystemExit(f"error: {exc}")
-    app = X5dedApp(device, catalog=cat.load(args.catalog),
-                   favorites=store, config_path=config_path)
+    app = X5dedApp(
+        device,
+        catalog=cat.load(args.catalog),
+        favorites=store,
+        config_path=config_path,
+        live_path=live_path,
+    )
     try:
         app.run()
     finally:

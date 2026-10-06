@@ -47,16 +47,19 @@ perfectly usable — see [Names are not included](#names-are-not-included).
 ```sh
 git clone <this repository>      # or download and unpack it
 cd x5ded
+git clone https://github.com/lentferj/vinsynlib.git ../vinsynlib
 
 python3 -m venv --system-site-packages .venv
+.venv/bin/pip install --no-deps -e ../vinsynlib
 .venv/bin/pip install -e .
 ```
 
-That is the whole install. It puts two commands in the venv: `x5ded`, the
+That is the whole install, and it takes **two** checkouts: this one, and
+vinsynlib one level up. It puts two commands in the venv: `x5ded`, the
 browser, and `x5cli`, which does the same jobs in a pipe.
 
 To work on x5ded rather than just run it, use `make venv` instead — the same
-three steps plus the development tools and the git hook.
+steps plus the development tools and the git hook.
 
 From then on, either **activate the venv** so you can type `x5ded` and `x5cli`
 bare:
@@ -312,31 +315,30 @@ than sending a bank select that would do nothing and reporting success.
 
 ## Install
 
-The two lines, in full, with `git clone` and activation around them:
-[Quick start step 1](#1-get-the-code-and-install-it).
-
 ```sh
+git clone <this repository>      # wherever these live
+cd x5ded
+git clone https://github.com/lentferj/vinsynlib.git ../vinsynlib
 python3 -m venv --system-site-packages .venv
+.venv/bin/pip install --no-deps -e ../vinsynlib
 .venv/bin/pip install -e .
 ```
 
 Needs Python 3.11+, `python-rtmidi` and `textual`, plus **vinsynlib** — the
-shared base of this family of terminal instrument browsers. vinsynlib is not
-on PyPI; it lives in a sibling checkout and is installed from the working
-tree by `[tool.uv.sources]` in `pyproject.toml`, so the nine projects sit side
-by side:
-
-```sh
-git clone <x5ded>          # wherever these nine live
-git clone <vinsynlib>      # one level up, as a sibling
-python3 -m venv --system-site-packages .venv
-.venv/bin/pip install -e . ../vinsynlib
-```
+shared base of this family of terminal instrument tools: the settings cache,
+the favourites database, the keymap and legend, the command line and the port
+listing. vinsynlib is **not on PyPI**, so it is installed from the sibling
+checkout above, and installed *first* so that the second command finds the
+requirement already satisfied. `--no-deps` because its dependencies are this
+project's too, and a second copy of `textual` in the same venv is a version
+skew to diagnose somewhere else. `uv sync` reads the path from
+`[tool.uv.sources]` in `pyproject.toml` instead: the checkout has to exist,
+but neither `pip` line is needed.
 
 x5ded keeps the settings cache, the favourites database, the legend, the
 command-line conventions and the conformance checks in that library, so a
-change to any of them happens once rather than nine times. What stays here is
-the wire format, the bank table and the meaning of a byte. See
+change to any of them happens once rather than in all ten projects. What
+stays here is the wire format, the bank table and the meaning of a byte. See
 [docs/UX-SPEC.md](../vinsynlib/docs/UX-SPEC.md) for the contract.
 
 To work on x5ded itself, add the pinned development tools and the git hook:
@@ -345,7 +347,7 @@ To work on x5ded itself, add the pinned development tools and the git hook:
 make venv
 ```
 
-which is the three lines above plus `-r requirements-dev.txt` and
+which is the same commands plus `-r requirements-dev.txt` and
 `pre-commit install`.
 
 ## Development checks
@@ -588,7 +590,8 @@ reachable from Python:
 
 ```python
 from x5.bridge import X5Bridge
-setup = X5Bridge.connect().multi_setup()   # read-only, silent
+
+setup = X5Bridge.connect().multi_setup()  # read-only, silent
 ```
 
 Two further dumps are documented but not implemented: **global** (`0E 00`)

@@ -54,11 +54,13 @@ from __future__ import annotations
 import signal
 import sys
 import time
-from typing import Callable, Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import rtmidi  # noqa: E402
 
 from x5 import banks
+from x5 import config as cfg
 from x5 import dumps
 from x5 import messages as m
 
@@ -66,9 +68,13 @@ __all__ = [
     "SEND_GAP",
     "DEFAULT_TIMEOUT",
     "DUMP_TIMEOUT",
+    "PROBE_TIMEOUT",
     "MidiUnavailable",
     "DeviceError",
     "DeviceRefused",
+    "DeviceNotFound",
+    "AmbiguousDevice",
+    "DeviceIdentity",
     "list_ports",
     "bidirectional_ports",
     "likely_korg_ports",
@@ -87,6 +93,13 @@ DEFAULT_TIMEOUT = 2.0
 #: dump is ~19 kB of System Exclusive, which takes a real fraction of a
 #: second on a 31250-baud wire and longer through a slow interface.
 DUMP_TIMEOUT = 15.0
+
+#: What one port is worth during a sweep. Short on purpose: twenty ports
+#: that are not the instrument should not cost forty seconds between them.
+#: It is the wrong value for a deliberate "who is there", which is why
+#: identify() does not default to it -- discovery passes it, and everyone
+#: else gets the session's timeout.
+PROBE_TIMEOUT = 0.5
 
 _HINTS = ("x5d", "x5dr", "x5 ", "05r", "korg")
 
@@ -112,7 +125,46 @@ class DeviceRefused(DeviceError):
         super().__init__(
             f"the unit replied {m.Function.name(function)!r}. It is "
             f"connected and refused the request -- check the global channel "
-            f"and that System Exclusive reception is enabled.")
+            f"and that System Exclusive reception is enabled."
+        )
+
+
+class DeviceNotFound(DeviceError):
+    """Nothing answered an Identity Request on any port tried.
+
+    Distinct from :class:`DeviceRefused` for the same reason that is: a
+    refusal is proof the cable and the unit are fine.
+    """
+
+
+class AmbiguousDevice(DeviceError):
+    """More than one X5-family unit answered, and none was pinned.
+
+    Refused rather than resolved. Picking one of two units that both
+    answered would send the user a program change to an instrument they did
+    not choose, which is the one thing this project will not do quietly.
+    """
+
+    def __init__(self, found: List["DeviceIdentity"]) -> None:
+        self.found = list(found)
+        detail = "; ".join(
+            f"{i.port} (global channel {i.fields['channel'] + 1})" for i in self.found
+        )
+        super().__init__(
+            f"{len(self.found)} X5-family units answered: {detail}. Pass "
+            f"--port to choose one, or --scan to look again."
+        )
+
+
+@dataclass(frozen=True)
+class DeviceIdentity:
+    """What an Identity Reply said, and which port produced it."""
+
+    port: str
+    #: The reply fields, which carry the global channel. Kept whole rather
+    #: than flattened, because :meth:`X5Bridge.identify` hands the same dict
+    #: to the ``i`` screen and two shapes would drift.
+    fields: Dict[str, Any]
 
 
 def _client(kind: str):
@@ -165,9 +217,15 @@ def install_clean_exit(on_exit: Optional[Callable[[], None]] = None) -> None:
 class X5Bridge:
     """One open conversation with one X5D."""
 
-    def __init__(self, midi_in, midi_out, *, channel: int = 0,
-                 description: str = "",
-                 timeout: float = DEFAULT_TIMEOUT) -> None:
+    def __init__(
+        self,
+        midi_in,
+        midi_out,
+        *,
+        channel: int = 0,
+        description: str = "",
+        timeout: float = DEFAULT_TIMEOUT,
+    ) -> None:
         self._in = midi_in
         self._out = midi_out
         #: 0-based global channel. The unit answers only on its own.
@@ -177,9 +235,14 @@ class X5Bridge:
         self._in.ignore_types(sysex=False, timing=True, active_sense=True)
 
     @classmethod
-    def open(cls, port: str, *, recv_port: Optional[str] = None,
-             channel: int = 0,
-             timeout: float = DEFAULT_TIMEOUT) -> "X5Bridge":
+    def open(
+        cls,
+        port: str,
+        *,
+        recv_port: Optional[str] = None,
+        channel: int = 0,
+        timeout: float = DEFAULT_TIMEOUT,
+    ) -> "X5Bridge":
         ins, outs = list_ports()
         listen = recv_port or port
         if port not in outs:
@@ -202,8 +265,13 @@ class X5Bridge:
                 except Exception:
                     pass
             raise
-        return cls(midi_in, midi_out, channel=channel,
-                   description=f"{port} -> {listen}", timeout=timeout)
+        return cls(
+            midi_in,
+            midi_out,
+            channel=channel,
+            description=f"{port} -> {listen}",
+            timeout=timeout,
+        )
 
     def close(self) -> None:
         for client in (self._in, self._out):
@@ -223,8 +291,9 @@ class X5Bridge:
         self._out.send_message(list(data))
         time.sleep(SEND_GAP)
 
-    def request(self, outgoing: bytes, wanted: int, *,
-                timeout: Optional[float] = None) -> m.Packet:
+    def request(
+        self, outgoing: bytes, wanted: int, *, timeout: Optional[float] = None
+    ) -> m.Packet:
         """Send a request and wait for function ``wanted``.
 
         An error reply raises :class:`DeviceRefused` immediately rather than
@@ -242,7 +311,7 @@ class X5Bridge:
                 continue
             packet = m.parse(message[0])
             if packet is None:
-                continue          # someone else's traffic on a shared port
+                continue  # someone else's traffic on a shared port
             if packet.channel != self.channel:
                 continue
             if packet.is_error:
@@ -261,12 +330,9 @@ class X5Bridge:
 
     # --- discovery -----------------------------------------------------------
 
-    #: What one port is worth during a sweep. Short on purpose: twenty
-    #: ports that are not the instrument should not cost forty seconds
-    #: between them. It is the wrong value for a deliberate "who is
-    #: there", which is why identify() no longer defaults to it --
-    #: autodetect passes it, and everyone else gets the session's timeout.
-    PROBE_TIMEOUT = 0.5
+    #: Kept as a class attribute for callers that reach for it here; the
+    #: value itself lives at module level so a default argument can use it.
+    PROBE_TIMEOUT = PROBE_TIMEOUT
 
     def identify(self, *, timeout: Optional[float] = None) -> Optional[dict]:
         """Ask who is there. Costs one small message and makes no sound.
@@ -290,46 +356,227 @@ class X5Bridge:
         return None
 
     @classmethod
-    def autodetect(cls, *, timeout: float = PROBE_TIMEOUT,
-                   on_try: Optional[Callable[[str], None]] = None
-                   ) -> "X5Bridge":
-        """Find an X5-family unit and adopt the channel it reports.
+    def connect(
+        cls,
+        *,
+        config_path: str = cfg.DEFAULT_PATH,
+        channel: Optional[int] = None,
+        scan: bool = False,
+        on_try: Optional[Callable[[str], None]] = None,
+    ) -> "X5Bridge":
+        """Open the unit, sweeping every port only when that is necessary.
 
-        Name hints only order the sweep; the Identity Reply decides. An
-        X5DR on a DIN cable sits behind an interface whose name says
-        nothing about it, which is how the one this was written against is
-        connected.
+        The normal path is **one** Identity Request, to the port remembered
+        in ``config_path``. That is not only an optimisation. A sweep sends
+        an Identity Request to *every* bidirectional port on the machine,
+        which on a studio box with thirty of them takes seconds, prints
+        thirty lines, and pings every piece of hardware on the chain once
+        per launch -- and once the answer is known there is nothing left to
+        learn from asking again.
+
+        So: use the remembered port if there is one, sweep if there is not,
+        and sweep on request. ``scan=True`` is what ``--scan`` reaches,
+        which is what is needed after the unit moves to another port --
+        USB re-enumeration renumbers ALSA clients out from under a saved
+        name.
+
+        A remembered port that does not answer is an **error**, not a
+        licence to sweep. The guess is gone, but sweeping anyway would make
+        a launch silently take the slow path for a reason the user did not
+        ask about, and would then quietly overwrite the file it was asked to
+        trust. Naming ``--scan`` says what happened and what to do about it.
+
+        Ported from the sibling rxved's ``XvBridge.connect``, which was
+        written the hard way: its first version called the sweep on every
+        launch and its docstring claimed otherwise.
         """
-        hinted = likely_korg_ports()
-        candidates = hinted + [p for p in bidirectional_ports()
-                               if p not in hinted]
-        for port in candidates:
-            if "Midi Through" in port:
-                continue
-            if on_try is not None:
-                on_try(port)
+        if not scan:
+            remembered = cfg.load_last_port(config_path)
+            if remembered:
+                return cls._open_remembered(
+                    remembered,
+                    config_path=config_path,
+                    channel=channel,
+                    on_try=on_try,
+                )
+        return cls.autodetect(config_path=config_path, channel=channel, on_try=on_try)
+
+    @classmethod
+    def _open_remembered(
+        cls,
+        remembered: str,
+        *,
+        config_path: str,
+        channel: Optional[int],
+        on_try: Optional[Callable[[str], None]],
+    ) -> "X5Bridge":
+        """One round trip to the saved port. Never writes to the config.
+
+        It does not re-save what is already there. The file is this
+        function's *input*, so writing to it would make a plain launch
+        mutate the thing it is being asked to trust.
+        """
+        if on_try is not None:
+            on_try(remembered)
+        try:
+            bridge = cls.open(remembered, timeout=PROBE_TIMEOUT)
+        except Exception:
+            bridge = None
+        if bridge is not None:
             try:
-                bridge = cls.open(port, timeout=timeout)
-            except Exception:
-                continue
-            try:
-                fields = bridge.identify(timeout=timeout)
+                fields = bridge.identify(timeout=PROBE_TIMEOUT)
             except Exception:
                 fields = None
             if fields is not None and fields.get("is_x5_family"):
-                bridge.channel = fields["channel"]
-                # The discovery timeout is short on purpose -- a port
-                # that is not the instrument should cost as little as
-                # possible -- but it must not become the session's. Every
-                # later request that does not name its own would run at
-                # the probe's timeout rather than the working one.
-                bridge.timeout = DEFAULT_TIMEOUT
-                return bridge
+                return cls._finish(bridge, fields, channel)
             bridge.close()
-        raise DeviceError(
-            "no X5-family unit answered an Identity Request on any port. "
-            "Check the cable, that the unit is on, and that its System "
-            "Exclusive reception is enabled.")
+        raise DeviceNotFound(
+            f"nothing answered an Identity Request on the remembered port\n"
+            f"  {remembered}\n"
+            f"which {config_path} says is the X5. It may be powered off, on "
+            f"a different port now (USB renumbers MIDI ports), or busy. "
+            f"Re-run with --scan to probe every port and update {config_path}."
+        )
+
+    @classmethod
+    def autodetect(
+        cls,
+        *,
+        config_path: str = cfg.DEFAULT_PATH,
+        channel: Optional[int] = None,
+        on_try: Optional[Callable[[str], None]] = None,
+    ) -> "X5Bridge":
+        """Find an X5-family unit by asking every port, and remember it.
+
+        Ports are tried best bet first: the one remembered from last time,
+        then ports whose name mentions Korg or an X5, then the rest. Name
+        hints only *order* the sweep -- the Identity Reply decides, because
+        an X5DR on a DIN cable sits behind an interface whose name says
+        nothing about it, which is how the one this was written against is
+        connected.
+
+        Every port is tried **even after one answers**, because two X5s on
+        one chain is worth refusing over rather than picking one silently.
+
+        This is what :meth:`connect` falls back to and what ``--scan``
+        forces. The answer is saved, so the next launch need not repeat it.
+        """
+        found = cls._sweep(config_path=config_path, on_try=on_try)
+        try:
+            if not found:
+                raise DeviceNotFound(
+                    "no X5-family unit answered an Identity Request on any "
+                    "port. Check the cable, that the unit is on, and that its "
+                    "System Exclusive reception is enabled."
+                )
+            if len(found) > 1:
+                raise AmbiguousDevice([identity for identity, _ in found])
+            identity, bridge = found[0]
+            found = []  # ownership of this one passes to the caller
+            connected = cls._finish(bridge, identity.fields, channel)
+        finally:
+            # Every bridge still in `found` is a loser, or the winner on an
+            # error path. Closing them here rather than at each raise is what
+            # keeps a refusal from leaving MIDI ports open on the way out.
+            for _identity, leftover in found:
+                leftover.close()
+        cfg.save_last_port(identity.port, config_path)
+        return connected
+
+    @classmethod
+    def _sweep(
+        cls,
+        *,
+        config_path: str,
+        on_try: Optional[Callable[[str], None]],
+    ) -> List[Tuple["DeviceIdentity", "X5Bridge"]]:
+        """Ask every port, best bet first, and return what answered."""
+        found: List[Tuple[DeviceIdentity, X5Bridge]] = []
+        for port in cls._probe_order(config_path):
+            if on_try is not None:
+                on_try(port)
+            hit = cls._try_port(port)
+            if hit is not None:
+                found.append(hit)
+        return found
+
+    @staticmethod
+    def _probe_order(config_path: str) -> List[str]:
+        """Ports to try, best bet first.
+
+        One enumeration, not three: ``bidirectional_ports`` and
+        ``likely_korg_ports`` each open their own pair of clients, and a
+        sweep that enumerated the ALSA ports once per candidate would make
+        the slow path slower still.
+        """
+        ins, outs = list_ports()
+        both = set(ins) & set(outs)
+        order: List[str] = []
+
+        def add(name: str) -> None:
+            if name in both and name not in order:
+                order.append(name)
+
+        remembered = cfg.load_last_port(config_path)
+        if remembered:
+            add(remembered)
+        for name in outs:
+            if any(hint in name.lower() for hint in _HINTS):
+                add(name)
+        for name in outs:
+            add(name)
+        return order
+
+    @classmethod
+    def _try_port(cls, port: str) -> Optional[Tuple["DeviceIdentity", "X5Bridge"]]:
+        """One Identity Request on one port.
+
+        Every failure becomes "nothing here", because during a sweep that
+        is right: ports get taken by other applications, vanish between
+        enumeration and open, or belong to hardware that dislikes being
+        written to, and none of that should stop the search.
+        """
+        if "Midi Through" in port:
+            # A MIDI-Thru port hands our own bytes back. Matching an
+            # Identity *Reply* already rejects that, and skipping it here
+            # saves opening it at all.
+            return None
+        try:
+            bridge = cls.open(port, timeout=PROBE_TIMEOUT)
+        except Exception:
+            return None
+        try:
+            fields = bridge.identify(timeout=PROBE_TIMEOUT)
+        except Exception:
+            fields = None
+        if fields is None or not fields.get("is_x5_family"):
+            bridge.close()
+            return None
+        # Left open: the caller needs a working bridge, and reopening the
+        # port it just proved is the instrument would be a second round of
+        # open/close for nothing.
+        return DeviceIdentity(port=port, fields=fields), bridge
+
+    @staticmethod
+    def _finish(bridge: "X5Bridge", fields: dict, channel: Optional[int]) -> "X5Bridge":
+        """A bridge aimed at the unit that just identified itself.
+
+        The global channel is set here rather than only when the caller
+        gave none: an explicit ``--midi-channel`` has to be applied on the
+        remembered path too, where ``open()`` was called without one and
+        the bridge is still sitting on its default of channel 0. Leaving
+        it to ``open``'s argument dropped the override on exactly the path
+        that does not sweep.
+
+        The discovery timeout is short on purpose -- a port that is not the
+        instrument should cost as little as possible -- but it must not
+        become the session's. Every later request that does not name its own
+        would otherwise run at the probe's timeout rather than the working
+        one.
+        """
+        bridge.timeout = DEFAULT_TIMEOUT
+        bridge.channel = fields["channel"] if channel is None else channel
+        return bridge
 
     def current_program(self, *, timeout: Optional[float] = None) -> bytes:
         """The 164 bytes of the program the unit is on. Silent.
@@ -339,13 +586,36 @@ class X5Bridge:
         """
         packet = self.request(
             m.current_program_dump_request(self.channel),
-            m.Function.PROGRAM_DUMP, timeout=timeout)
+            m.Function.PROGRAM_DUMP,
+            timeout=timeout,
+        )
         return dumps.parse_program_dump(packet)
 
     # --- operations ----------------------------------------------------------
 
-    def read_bank_names(self, bank_id: str, *,
-                        timeout: Optional[float] = None) -> Dict[int, str]:
+    def multi_setup(self, *, timeout: Optional[float] = None) -> "dumps.MultiDump":
+        """The 16-part multi setup. Read-only, and **makes no sound**.
+
+        Asked for with function 0x33, which the X5/X5D Owner's Manual
+        documents and which a real X5DR answered on 2026-10-05 -- so this
+        is no longer the thing TODO item 5 said was unreachable without
+        knowing the request code. See ``docs/RESOLUTION_NOTES.md``.
+
+        Not offered by the browser: a multi setup is a routing table for
+        sixteen MIDI channels, not a sound, and x5ded's two panes are
+        banks and slots. It is here because it is now reachable and
+        somebody will want it.
+        """
+        packet = self.request(
+            m.multi_dump_request(self.channel),
+            m.Function.MULTI_DUMP,
+            timeout=timeout,
+        )
+        return dumps.parse_multi(packet)
+
+    def read_bank_names(
+        self, bank_id: str, *, timeout: Optional[float] = None
+    ) -> Dict[int, str]:
         """Every name in a bank. Read-only, and **makes no sound**.
 
         One message for the whole bank; there is no way to ask for a single
@@ -368,10 +638,11 @@ class X5Bridge:
             raise LookupError(
                 f"{entry.label} cannot be dumped: it is read-only General "
                 f"MIDI, and the X5D offers no request for it. Its names are "
-                f"the standard GM set.")
+                f"the standard GM set."
+            )
         packet = self.request(
-            outgoing, wanted,
-            timeout=DUMP_TIMEOUT if timeout is None else timeout)
+            outgoing, wanted, timeout=DUMP_TIMEOUT if timeout is None else timeout
+        )
         _bank, names = dumps.names_from_dump(packet)
         return names
 

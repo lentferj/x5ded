@@ -64,7 +64,7 @@ reading produces.
 
 from __future__ import annotations
 
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 __all__ = [
     "SYSEX_START",
@@ -92,10 +92,12 @@ __all__ = [
     "DUMP_REQUEST_ARG",
     "PROGRAM_DUMP_ARG",
     "COMBINATION_DUMP_ARG",
+    "GLOBAL_DUMP_ARG",
     "program_dump_priming_request",
     "combination_dump_request",
     "global_dump_request",
     "multi_dump_request",
+    "multi_setup_request",
     "mode_change",
     "Mode",
 ]
@@ -141,12 +143,19 @@ class Function:
     GLOBAL_DUMP_REQUEST = 0x0E
     MODE_CHANGE = 0x4E
 
+    # The two Multi requests. Both documented, both verified on a real X5DR
+    # 2026-10-05; the 0x68 expansion dump is the one this project can
+    # already decode. See docs/RESOLUTION_NOTES.md.
+    MULTI_SETUP_DUMP_REQUEST = 0x06
+    MULTI_SETUP_EXP_DUMP_REQUEST = 0x33
+
     # Dumps
     PROGRAM_DUMP = 0x40
     ALL_PROGRAM_DUMP = 0x4C
     ALL_COMBINATION_DUMP = 0x4D
     GLOBAL_DUMP = 0x51
     DRUM_DUMP = 0x52
+    MULTI_SETUP_DUMP = 0x55
     MULTI_DUMP = 0x68
 
     # Status replies
@@ -157,11 +166,18 @@ class Function:
     DATA_FORMAT_ERROR = 0x26
 
     NAMES = {
+        0x06: "multi setup data dump request",
+        0x0E: "global dump request",
+        0x10: "current program dump request",
+        0x1C: "program dump request",
+        0x1D: "combination dump request",
+        0x33: "multi setup data (exp) dump request",
         0x40: "program dump",
         0x4C: "all program dump",
         0x4D: "all combination dump",
         0x51: "global dump",
         0x52: "drum dump",
+        0x55: "multi setup data dump",
         0x68: "multi dump",
         0x21: "write completed",
         0x22: "write error",
@@ -196,9 +212,14 @@ class Mode:
     MULTI = 4
     GLOBAL = 5
 
-    NAMES = {COMBINATION: "combination", COMBINATION_EDIT: "combination edit",
-             PROGRAM: "program", PROGRAM_EDIT: "program edit",
-             MULTI: "multi", GLOBAL: "global"}
+    NAMES = {
+        COMBINATION: "combination",
+        COMBINATION_EDIT: "combination edit",
+        PROGRAM: "program",
+        PROGRAM_EDIT: "program edit",
+        MULTI: "multi",
+        GLOBAL: "global",
+    }
 
     @classmethod
     def name(cls, value: int) -> str:
@@ -219,8 +240,7 @@ def channel_byte(channel: int) -> int:
     """
     value = int(channel)
     if not 0 <= value <= 15:
-        raise ProtocolError(
-            f"MIDI channel {value} is outside 0-15 (0-based)")
+        raise ProtocolError(f"MIDI channel {value} is outside 0-15 (0-based)")
     return FORMAT_NIBBLE | value
 
 
@@ -228,8 +248,8 @@ def channel_of(byte: int) -> int:
     """The 0-based channel a frame's third byte carries."""
     if byte & 0xF0 != FORMAT_NIBBLE:
         raise ProtocolError(
-            f"{byte:#04x} is not a format-3 byte; x5ded speaks format 3 "
-            f"only")
+            f"{byte:#04x} is not a format-3 byte; x5ded speaks format 3 only"
+        )
     return byte & 0x0F
 
 
@@ -249,7 +269,7 @@ def unpack7(data: Sequence[int]) -> bytes:
     """
     out = bytearray()
     for start in range(0, len(data), 8):
-        group = data[start:start + 8]
+        group = data[start : start + 8]
         if not group:
             break
         high = group[0]
@@ -259,12 +279,10 @@ def unpack7(data: Sequence[int]) -> bytes:
         # it silently decides the top bit of the next seven bytes, which
         # produces names that are almost right rather than an error.
         if not 0 <= high <= 0x7F:
-            raise ProtocolError(
-                f"{high:#04x} has bit 7 set; a high-bits byte must not")
+            raise ProtocolError(f"{high:#04x} has bit 7 set; a high-bits byte must not")
         for index, byte in enumerate(group[1:]):
             if not 0 <= byte <= 0x7F:
-                raise ProtocolError(
-                    f"{byte:#04x} has bit 7 set; packed data must not")
+                raise ProtocolError(f"{byte:#04x} has bit 7 set; packed data must not")
             out.append(byte | (0x80 if high & (1 << index) else 0))
     return bytes(out)
 
@@ -273,7 +291,7 @@ def pack7(data: Sequence[int]) -> bytes:
     """Plain bytes to Korg's packed form. The inverse of :func:`unpack7`."""
     out = bytearray()
     for start in range(0, len(data), 7):
-        chunk = bytes(data[start:start + 7])
+        chunk = bytes(data[start : start + 7])
         high = 0
         for index, byte in enumerate(chunk):
             if byte & 0x80:
@@ -305,28 +323,42 @@ class Packet:
         return Function.name(self.function)
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
-        return (f"Packet(channel={self.channel}, "
-                f"function={self.function:#04x} {self.function_name!r}, "
-                f"{len(self.payload)} bytes)")
+        return (
+            f"Packet(channel={self.channel}, "
+            f"function={self.function:#04x} {self.function_name!r}, "
+            f"{len(self.payload)} bytes)"
+        )
 
     def __eq__(self, other) -> bool:
-        return (isinstance(other, Packet) and other.channel == self.channel
-                and other.function == self.function
-                and other.payload == self.payload)
+        return (
+            isinstance(other, Packet)
+            and other.channel == self.channel
+            and other.function == self.function
+            and other.payload == self.payload
+        )
 
 
-def frame(function: int, payload: Sequence[int] = (), *,
-          channel: int = 0) -> bytes:
+def frame(function: int, payload: Sequence[int] = (), *, channel: int = 0) -> bytes:
     """Build an X5 System Exclusive message."""
     for byte in payload:
         if not 0 <= byte <= 0x7F:
             raise ProtocolError(
                 f"{byte:#04x} is not a 7-bit data byte; every byte between "
-                f"F0 and F7 must have bit 7 clear")
+                f"F0 and F7 must have bit 7 clear"
+            )
     if not 0 <= function <= 0x7F:
         raise ProtocolError(f"function {function:#04x} is not a 7-bit value")
-    return bytes([SYSEX_START, KORG_ID, channel_byte(channel), X5_ID,
-                  function, *payload, SYSEX_END])
+    return bytes(
+        [
+            SYSEX_START,
+            KORG_ID,
+            channel_byte(channel),
+            X5_ID,
+            function,
+            *payload,
+            SYSEX_END,
+        ]
+    )
 
 
 def parse(message: Sequence[int]) -> Optional[Packet]:
@@ -345,8 +377,7 @@ def parse(message: Sequence[int]) -> Optional[Packet]:
         return None
     if data[2] & 0xF0 != FORMAT_NIBBLE:
         return None
-    return Packet(channel=data[2] & 0x0F, function=data[4],
-                  payload=data[5:-1])
+    return Packet(channel=data[2] & 0x0F, function=data[4], payload=data[5:-1])
 
 
 def split_bulk(payload: Sequence[int]) -> Tuple[int, bytes]:
@@ -376,9 +407,7 @@ def decode_name(data: Sequence[int]) -> str:
     Only trailing: a name may begin with a space, and stripping both ends
     would silently change it.
     """
-    return "".join(
-        chr(byte) if 32 <= byte <= 126 else " " for byte in data
-    ).rstrip()
+    return "".join(chr(byte) if 32 <= byte <= 126 else " " for byte in data).rstrip()
 
 
 def encode_name(name: str) -> List[int]:
@@ -398,6 +427,15 @@ PROGRAM_DUMP_ARG = 0x01
 
 #: The type byte the combination dump request carries.
 COMBINATION_DUMP_ARG = 0x00
+
+#: The type byte the global dump request carries. **It is required.** Sent bare,
+# ``0x0E`` draws "data format error" on a real X5DR, every time; sent with this
+# byte it returns the global dump. Measured 2026-10-02: ``0x0E`` and
+# ``0x0E 0x01``/``0x02`` all refuse, ``0x0E 0x00`` answers, three times out of
+# three, with a 39-byte message -- the size manual p154 documents for Global.
+# Same shape as the combination type byte in docs/RESOLUTION_NOTES.md §8: a
+# request that takes an argument, sent without it.
+GLOBAL_DUMP_ARG = 0x00
 
 #: Kept for callers that used the old single constant. It is the program
 #: value, which is what it always was in practice.
@@ -426,8 +464,7 @@ def program_dump_request(channel: int = 0) -> bytes:
 
     Must be preceded by :func:`program_dump_priming_request`.
     """
-    return frame(Function.PROGRAM_DUMP_REQUEST, [PROGRAM_DUMP_ARG],
-                 channel=channel)
+    return frame(Function.PROGRAM_DUMP_REQUEST, [PROGRAM_DUMP_ARG], channel=channel)
 
 
 def combination_dump_request(channel: int = 0) -> bytes:
@@ -436,8 +473,9 @@ def combination_dump_request(channel: int = 0) -> bytes:
     Needs no priming request, and takes a **different** type byte from the
     program request.
     """
-    return frame(Function.COMBINATION_DUMP_REQUEST, [COMBINATION_DUMP_ARG],
-                 channel=channel)
+    return frame(
+        Function.COMBINATION_DUMP_REQUEST, [COMBINATION_DUMP_ARG], channel=channel
+    )
 
 
 def current_program_dump_request(channel: int = 0) -> bytes:
@@ -485,13 +523,44 @@ def identity_reply_fields(message: Sequence[int]) -> Optional[dict]:
 
 
 def global_dump_request(channel: int = 0) -> bytes:
-    """Ask for the global settings."""
-    return frame(Function.GLOBAL_DUMP_REQUEST, channel=channel)
+    """Ask for the global settings. Read-only, makes no sound.
+
+    Takes the type byte, which is not optional: sent bare the unit answers
+    "data format error" and never dumps. See :data:`GLOBAL_DUMP_ARG`.
+    """
+    return frame(Function.GLOBAL_DUMP_REQUEST, [GLOBAL_DUMP_ARG], channel=channel)
 
 
 def multi_dump_request(channel: int = 0) -> bytes:
-    """Ask for the 16-part multi setup."""
-    return frame(Function.MULTI_DUMP_REQUEST, channel=channel)
+    """Ask for the 16-part multi setup, as function 0x68. Read-only.
+
+    The **expansion** dump -- the one carrying the sixteen twelve-byte part
+    records and the sixteen pitch-bend ranges that
+    :func:`x5.dumps.parse_multi` reads.
+
+    The request code is 0x33 and it is documented, not guessed: the X5/X5D
+    Owner's Manual, Appendix, "MIDI Data Format", lists
+    ``33 00`` MULTI SETUP DATA(exp) DUMP REQUEST. Sending it on a real
+    X5DR returns the 0x68 dump, 244 bytes whole.
+
+    Takes the ``00`` argument the manual prints. Unlike the 0x1C and 0x1D
+    bulk requests, ``01`` here draws "data format error" -- so the type
+    byte's meaning is per-message, and the manual is right for this one
+    where it was wrong for those.
+    """
+    return frame(Function.MULTI_SETUP_EXP_DUMP_REQUEST, [0x00], channel=channel)
+
+
+def multi_setup_request(channel: int = 0) -> bytes:
+    """Ask for the 0x55 "Multi Setup Data" dump. Read-only, **undecoded**.
+
+    The other half of what the front panel's DATA DUMP sends. 29 bytes of
+    Korg data in 34 packed bytes plus one leading byte, per the manual's
+    NOTE 6; the field layout needs that manual's TABLE 3, which is still
+    unread. Not used by the browser: there is nothing to show for a multi
+    setup, only to send.
+    """
+    return frame(Function.MULTI_SETUP_DUMP_REQUEST, [0x00], channel=channel)
 
 
 def mode_change(mode: int, channel: int = 0) -> bytes:

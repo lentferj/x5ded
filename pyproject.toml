@@ -9,7 +9,7 @@ description = "Terminal browser for the Korg X5D / X5DR"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "GPL-2.0-or-later" }
-dependencies = ["textual>=0.40", "python-rtmidi>=1.5"]
+dependencies = ["textual>=0.40", "python-rtmidi>=1.5", "vinsynlib"]
 
 [project.scripts]
 x5ded = "x5ded.app:main"
@@ -17,6 +17,13 @@ x5cli = "x5ded.cli:main"
 
 [tool.setuptools]
 packages = ["x5", "x5ded"]
+
+# vinsynlib is not on PyPI. It is the shared base of this family of terminal
+# instrument browsers and lives in a sibling checkout, so it is installed from
+# the working tree rather than from an index. Editable, because a change to
+# the library is a change here and should not need a reinstall to see.
+[tool.uv.sources]
+vinsynlib = { path = "../vinsynlib", editable = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

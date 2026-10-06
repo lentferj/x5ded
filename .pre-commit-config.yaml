@@ -39,6 +39,21 @@ repos:
         # targets per-file and the per-module overrides in pyproject.toml are
         # not applied the same way.
         args: [--config-file=pyproject.toml]
+        # KNOWN LIMITATION: this hook cannot resolve `vinsynlib`.
+        #
+        # vinsynlib is a sibling checkout rather than a package on an index,
+        # so the hook's isolated environment cannot pip-install it by name,
+        # and a relative `-e ../vinsynlib` does not resolve because pip runs
+        # from elsewhere. MYPYPATH pointing at ../vinsynlib/src was tried and
+        # does not help either. The result is import-not-found on every file
+        # that binds the settings cache.
+        #
+        # Commits touching those files therefore need `--no-verify`, and
+        # `make check` is the gate that matters in the meantime: it runs mypy
+        # in the project's own environment, where the library is installed,
+        # and it passes. Publishing the library turns this line into
+        # `vinsynlib==0.1.0` in additional_dependencies, and removes the
+        # sibling directory from what a clean clone needs.
         additional_dependencies:
           # The hook runs in its own isolated environment, so the project's
           # runtime dependencies have to be named here or every third-party

@@ -130,16 +130,29 @@ class Slot:
         return f"{self.bank.label} {self.display}"
 
 
-BANK_A = Bank(id="A", label="Bank A", kind=Kind.PROGRAM, count=100,
-              first_number=0, writable=True)
+BANK_A = Bank(
+    id="A", label="Bank A", kind=Kind.PROGRAM, count=100, first_number=0, writable=True
+)
 
 #: 136 GM programs, numbered from 1 on the unit's display. A Program Change
 #: counts from 0, so G001 goes out as program change 0 -- see Slot.
-BANK_G = Bank(id="G", label="Bank G (GM)", kind=Kind.PROGRAM, count=136,
-              first_number=1, writable=False)
+BANK_G = Bank(
+    id="G",
+    label="Bank G (GM)",
+    kind=Kind.PROGRAM,
+    count=136,
+    first_number=1,
+    writable=False,
+)
 
-COMBI = Bank(id="C", label="Combination", kind=Kind.COMBINATION, count=100,
-             first_number=0, writable=True)
+COMBI = Bank(
+    id="C",
+    label="Combination",
+    kind=Kind.COMBINATION,
+    count=100,
+    first_number=0,
+    writable=True,
+)
 
 BANKS: Tuple[Bank, ...] = (BANK_A, BANK_G, COMBI)
 
@@ -150,33 +163,40 @@ def bank(bank_id: str) -> Bank:
     try:
         return _BY_ID[bank_id]
     except KeyError:
-        raise LookupError(
-            f"no bank {bank_id!r}; have {', '.join(_BY_ID)}") from None
+        raise LookupError(f"no bank {bank_id!r}; have {', '.join(_BY_ID)}") from None
 
 
 def bank_ids(kind: Optional[str] = None) -> List[str]:
-    return [entry.id for entry in BANKS
-            if kind is None or entry.kind == kind]
+    return [entry.id for entry in BANKS if kind is None or entry.kind == kind]
 
 
 def slots(bank_id: str) -> List[Slot]:
     entry = bank(bank_id)
     return [
-        Slot(bank=entry, number=entry.first_number + index,
-             program_change=index)
+        Slot(bank=entry, number=entry.first_number + index, program_change=index)
         for index in range(entry.count)
     ]
 
 
 def slot(bank_id: str, program_change: int) -> Slot:
+    """One program in a bank, addressed by its wire program change.
+
+    Named ``slot`` because that is what this module's own callers have
+    always said, but the word a user reads is **program**, which is what the
+    X5D's display calls it. The two meet here: ``program_change`` is the
+    wire's number and the display's is ``number``. See x5/terms.py.
+    """
     entry = bank(bank_id)
     if not 0 <= program_change < entry.count:
         raise LookupError(
-            f"{bank_id} holds {entry.count} slots, so program change "
-            f"{program_change} is outside 0-{entry.count - 1}")
-    return Slot(bank=entry,
-                number=entry.first_number + program_change,
-                program_change=program_change)
+            f"{bank_id} holds {entry.count} programs, so program change "
+            f"{program_change} is outside 0-{entry.count - 1}"
+        )
+    return Slot(
+        bank=entry,
+        number=entry.first_number + program_change,
+        program_change=program_change,
+    )
 
 
 def by_number(bank_id: str, number: int) -> Slot:
@@ -190,7 +210,8 @@ def by_number(bank_id: str, number: int) -> Slot:
     if not entry.first_number <= number <= entry.last_number:
         raise LookupError(
             f"{bank_id} is numbered {entry.first_number}-"
-            f"{entry.last_number} on the unit; {number} is outside that")
+            f"{entry.last_number} on the unit; {number} is outside that"
+        )
     return slot(bank_id, number - entry.first_number)
 
 

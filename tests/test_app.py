@@ -15,8 +15,10 @@
 
 """The browser, driven headlessly against the demo device."""
 
+import threading
+
 import pytest
-from textual.widgets import DataTable
+from textual.widgets import DataTable, Static
 
 from x5 import banks
 from x5 import catalog as cat
@@ -94,7 +96,7 @@ class TestReadingNamesIsSilent:
         async with app.run_test() as pilot:
             await pilot.pause()
             table = app.query_one("#bank-table", DataTable)
-            table.cursor_coordinate = (1, 0)     # Bank G
+            table.cursor_coordinate = (1, 0)  # Bank G
             await pilot.pause()
             await pilot.press("r")
             for _ in range(6):
@@ -118,3 +120,301 @@ class TestBankGNumbering:
             entry = app._current[0]
             assert entry.display == "G001"
             assert entry.number == 1 and entry.program_change == 0
+
+
+class _GatedDevice(DemoDevice):
+    """A device whose reads block until the test opens the gate.
+
+    Needed to test the startup read while it is still in flight: without it
+    the demo answers faster than a test can look at it.
+    """
+
+    def __init__(self, *, refuse: bool = False) -> None:
+        super().__init__()
+        self.gate = threading.Event()
+        self.refuse = refuse
+        self.reads: list = []
+
+    def read_bank_names(self, bank_id, *, timeout=None):
+        self.reads.append(bank_id)
+        self.gate.wait(10)
+        if self.refuse:
+            # The unit's own way of saying no, not silence: the two are kept
+            # apart everywhere in this project.
+            from x5.bridge import DeviceRefused
+
+            raise DeviceRefused(0x1C)
+        return super().read_bank_names(bank_id, timeout=timeout)
+
+
+async def _settle(pilot, times=25):
+    for _ in range(times):
+        await pilot.pause()
+
+
+class TestStartupReadsNames:
+    async def test_it_reads_without_a_keypress(self, tmp_path):
+        device = DemoDevice()
+        app = X5dedApp(
+            device, catalog=cat.empty(), live_path=str(tmp_path / "live.json")
+        )
+        async with app.run_test() as pilot:
+            await _settle(pilot)
+            assert app.catalog.is_live("A", 0)
+            assert app.catalog.is_live("C", 0)
+
+    async def test_it_selects_nothing(self, tmp_path):
+        """A read at startup must be as silent as one from `r`."""
+        device = DemoDevice()
+        app = X5dedApp(
+            device, catalog=cat.empty(), live_path=str(tmp_path / "live.json")
+        )
+        async with app.run_test() as pilot:
+            await _settle(pilot)
+            assert device.selected_log == []
+
+    async def test_it_never_asks_for_bank_g(self, tmp_path):
+        """Read-only GM has no dump; asking would draw a refusal."""
+        device = _GatedDevice()
+        app = X5dedApp(
+            device, catalog=cat.empty(), live_path=str(tmp_path / "live.json")
+        )
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            device.gate.set()
+            await _settle(pilot)
+            assert "G" not in device.reads
+
+    async def test_it_writes_the_names_out(self, tmp_path):
+        path = tmp_path / "live.json"
+        app = X5dedApp(DemoDevice(), catalog=cat.empty(), live_path=str(path))
+        async with app.run_test() as pilot:
+            await _settle(pilot)
+        saved = cat.load_live(str(path))
+        assert saved["A"][0] == app.catalog.live_name("A", 0)
+        assert len(saved["A"]) == 100
+        assert len(saved["C"]) == 100
+
+
+class TestNamesComeBackOnTheNextStart:
+    async def test_a_second_run_has_them_before_it_asks(self, tmp_path):
+        """The point of the cache: names on the first frame, not after.
+
+        The device is gated shut throughout the assertion, so a name on
+        screen cannot have come from it -- it could only have come from the
+        file the first run wrote.
+        """
+        path = str(tmp_path / "live.json")
+        first = X5dedApp(DemoDevice(), catalog=cat.empty(), live_path=path)
+        async with first.run_test() as pilot:
+            await _settle(pilot)
+
+        second = X5dedApp(_GatedDevice(), catalog=cat.empty(), live_path=path)
+        async with second.run_test() as pilot:
+            await pilot.pause()
+            assert second.catalog.is_live("A", 0)
+            # The refresh is under way and has not answered yet; the names
+            # on screen are the previous run's.
+            assert second.device.reads == ["A"]
+            second.device.gate.set()
+            await _settle(pilot)
+
+    async def test_it_reads_the_cache_not_the_catalog_file(self, tmp_path):
+        """The two sources stay separate across a restart."""
+        path = str(tmp_path / "live.json")
+        cached = cat.empty()
+        cached.set_live_name("A", 0, "From The Unit")
+        cached.save_live(path)
+
+        app = X5dedApp(
+            _GatedDevice(),
+            catalog=cat.Catalog([cat.Entry("A", 0, "Printed")]),
+            live_path=path,
+        )
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert app.catalog.name("A", 0) == "Printed"
+            assert app.catalog.live_name("A", 0) == "From The Unit"
+            assert app.catalog.differs("A", 0)
+            app.device.gate.set()
+            await _settle(pilot)
+
+
+class TestARefusedReadKeepsTheCache:
+    async def test_the_cached_names_stay_on_screen(self, tmp_path):
+        path = str(tmp_path / "live.json")
+        cached = cat.empty()
+        cached.set_live_name("A", 0, "Still Here")
+        cached.save_live(path)
+
+        app = X5dedApp(
+            _GatedDevice(refuse=True),
+            catalog=cat.empty(),
+            live_path=path,
+        )
+        async with app.run_test() as pilot:
+            app.device.gate.set()
+            await _settle(pilot)
+            assert app.catalog.live_name("A", 0) == "Still Here"
+            assert app._startup_read == "refused"
+
+    async def test_the_status_line_says_so(self, tmp_path):
+        path = tmp_path / "live.json"
+        cached = cat.empty()
+        cached.set_live_name("A", 0, "Still Here")
+        cached.save_live(str(path))
+
+        app = X5dedApp(
+            _GatedDevice(refuse=True), catalog=cat.empty(), live_path=str(path)
+        )
+        async with app.run_test() as pilot:
+            app.device.gate.set()
+            await _settle(pilot)
+            status = str(app.query_one("#status", Static).content)
+            assert "refused" in status
+            assert "saved last time" in status
+
+    async def test_with_nothing_cached_it_says_numbers_only(self, tmp_path):
+        """The opposite case, so the message cannot claim a fallback that
+        is not there."""
+        app = X5dedApp(
+            _GatedDevice(refuse=True),
+            catalog=cat.empty(),
+            live_path=str(tmp_path / "live.json"),
+        )
+        async with app.run_test() as pilot:
+            app.device.gate.set()
+            await _settle(pilot)
+            status = str(app.query_one("#status", Static).content)
+            assert "numbers only" in status
+            assert "saved last time" not in status
+
+    async def test_a_refusal_does_not_overwrite_the_cache(self, tmp_path):
+        """The worst outcome would be caching the failure as emptiness."""
+        path = tmp_path / "live.json"
+        cached = cat.empty()
+        cached.set_live_name("A", 0, "Still Here")
+        cached.save_live(str(path))
+
+        app = X5dedApp(
+            _GatedDevice(refuse=True), catalog=cat.empty(), live_path=str(path)
+        )
+        async with app.run_test() as pilot:
+            app.device.gate.set()
+            await _settle(pilot)
+        assert cat.load_live(str(path))["A"][0] == "Still Here"
+
+
+class TestTheStartupReadDoesNotStackRequests:
+    async def test_r_does_not_add_a_second_bulk_request(self, tmp_path):
+        """Back-to-back bulk requests are the traffic that draws
+        'data format error' from this unit, so `r` waits its turn."""
+        device = _GatedDevice()
+        app = X5dedApp(
+            device, catalog=cat.empty(), live_path=str(tmp_path / "live.json")
+        )
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert device.reads == ["A"]
+            await pilot.press("r")
+            await _settle(pilot, 5)
+            assert device.reads == ["A"]
+            device.gate.set()
+            await _settle(pilot)
+            # One read per bank, from the startup pass. `r` added none.
+            assert device.reads == ["A", "C"]
+
+
+class TestDemoNamesNeverReachTheCache:
+    async def test_no_cache_means_no_startup_read(self):
+        """--demo runs with no cache path, so it neither reads on startup
+        nor writes: its invented names must never overwrite real ones."""
+        device = DemoDevice()
+        app = X5dedApp(device, catalog=cat.empty(), live_path=None)
+        async with app.run_test() as pilot:
+            await _settle(pilot)
+            assert not app.catalog.is_live("A", 0)
+
+    async def test_a_demo_read_leaves_no_file(self, tmp_path):
+        path = tmp_path / "live.json"
+        app = X5dedApp(DemoDevice(), catalog=cat.empty(), live_path=None)
+        async with app.run_test() as pilot:
+            await pilot.press("r")
+            await _settle(pilot)
+            assert app.catalog.is_live("A", 0)
+        assert not path.exists()
+
+
+class TestAStaleCatalogIsNotAMassOfStars:
+    """The report the owner saw on 2026-10-05.
+
+    Every one of Bank A's hundred names carried a `*`, and `r` said "100
+    differ from the catalog". The read was correct -- the unit's Bank A
+    matched a different dump, byte for byte, all hundred -- so the screen
+    was truthful and still wrong to read: a `*` per row says "you changed
+    this patch", about a hundred patches the catalog never knew.
+    """
+
+    async def test_a_wholesale_mismatch_is_reported_as_such(self, tmp_path):
+        from textual.widgets import Static
+
+        catalog = cat.Catalog(
+            [cat.Entry("A", pc, f"Printed{pc:03d}") for pc in range(100)]
+        )
+        app = X5dedApp(
+            DemoDevice(), catalog=catalog, live_path=str(tmp_path / "live.json")
+        )
+        async with app.run_test() as pilot:
+            await _settle(pilot)
+            status = str(app.query_one("#status", Static).content)
+            assert "different soundset" in status
+            assert "'*' marks are off" in status
+
+    async def test_no_row_is_marked(self, tmp_path):
+        catalog = cat.Catalog(
+            [cat.Entry("A", pc, f"Printed{pc:03d}") for pc in range(100)]
+        )
+        app = X5dedApp(
+            DemoDevice(), catalog=catalog, live_path=str(tmp_path / "live.json")
+        )
+        async with app.run_test() as pilot:
+            await _settle(pilot)
+            assert app.catalog.is_stale("A")
+            assert not any(app.catalog.differs("A", pc) for pc in range(100))
+
+    async def test_the_unit_names_are_still_shown(self, tmp_path):
+        """Dropping the marks must not drop the names. The unit is the
+        baseline; it is what the screen is for."""
+        catalog = cat.Catalog(
+            [cat.Entry("A", pc, f"Printed{pc:03d}") for pc in range(100)]
+        )
+        app = X5dedApp(
+            DemoDevice(), catalog=catalog, live_path=str(tmp_path / "live.json")
+        )
+        async with app.run_test() as pilot:
+            await _settle(pilot)
+            assert app.catalog.display_name("A", 0) == app.catalog.live_name("A", 0)
+            assert app.catalog.display_name("A", 0) != ""
+
+    async def test_a_single_renamed_patch_still_gets_its_mark(self, tmp_path):
+        """The feature the `*` exists for must survive all of this."""
+        device = DemoDevice()
+
+        class OneRenamed(DemoDevice):
+            def read_bank_names(self, bank_id, *, timeout=None):
+                names = dict(super().read_bank_names(bank_id, timeout=timeout))
+                names[3] = "Renamed"
+                return names
+
+        printed = {pc: device.read_bank_names("A")[pc] for pc in range(100)}
+        catalog = cat.Catalog(
+            [cat.Entry("A", pc, name) for pc, name in printed.items()]
+        )
+        app = X5dedApp(
+            OneRenamed(), catalog=catalog, live_path=str(tmp_path / "live.json")
+        )
+        async with app.run_test() as pilot:
+            await _settle(pilot)
+            assert not app.catalog.is_stale("A")
+            assert app.catalog.differs("A", 3)
+            assert sum(app.catalog.differs("A", pc) for pc in range(100)) == 1

@@ -56,17 +56,17 @@ class TestTheRowsOwnBank:
         async with app.run_test() as pilot:
             await pilot.pause()
             app.view_mode = VIEW_ALL_FAVOURITES
-            app._fill("A")                     # bank pane on A, row is C5
+            app._fill("A")  # bank pane on A, row is C5
             await pilot.pause()
-            assert [(e.bank_id, e.program_change) for e in app._current] == [
-                ("C", 5)]
+            assert [(e.bank_id, e.program_change) for e in app._current] == [("C", 5)]
             app.query_one("#slot-table").focus()
             await pilot.press("f")
             for _ in range(4):
                 await pilot.pause()
 
             assert store.get("A", 5) is None, (
-                "pressing f on a C row favourited a slot in A")
+                "pressing f on a C row favourited a slot in A"
+            )
             assert store.get("C", 5) is None, "C5 should have been unfavourited"
         store.close()
 
@@ -81,7 +81,8 @@ class TestTheRowsOwnBank:
             await pilot.pause()
             where, existing = app._favourite_under_cursor()
             assert where == ("C", 5), (
-                "a tag or note would have been written against the wrong bank")
+                "a tag or note would have been written against the wrong bank"
+            )
             assert existing is not None
         store.close()
 
@@ -110,33 +111,44 @@ class TestTheBusyGuardIsSetWhereItIsChecked:
                 await pilot.pause()
             assert len(app.device.selected_log) == 1, (
                 f"{len(app.device.selected_log)} program changes from two "
-                f"selections; the second should have been refused as busy")
+                f"selections; the second should have been refused as busy"
+            )
 
     def test_no_worker_sets_the_flag_itself(self):
         """Structural: the flag belongs to the thread that checks it."""
         import ast
-        path = os.path.join(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))), "x5ded", "app.py")
+
+        path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "x5ded",
+            "app.py",
+        )
         with open(path, encoding="utf-8") as handle:
             tree = ast.parse(handle.read())
         offenders = []
         for node in ast.walk(tree):
             if not isinstance(node, ast.FunctionDef):
                 continue
-            if not any((isinstance(x, ast.Call)
-                        and getattr(x.func, "id", "") == "work")
-                       or getattr(x, "id", "") == "work"
-                       for x in node.decorator_list):
+            if not any(
+                (isinstance(x, ast.Call) and getattr(x.func, "id", "") == "work")
+                or getattr(x, "id", "") == "work"
+                for x in node.decorator_list
+            ):
                 continue
             for inner in ast.walk(node):
-                if (isinstance(inner, ast.Assign)
-                        and any(isinstance(t, ast.Attribute)
-                                and t.attr == "_busy" for t in inner.targets)
-                        and getattr(inner.value, "value", None) is True):
+                if (
+                    isinstance(inner, ast.Assign)
+                    and any(
+                        isinstance(t, ast.Attribute) and t.attr == "_busy"
+                        for t in inner.targets
+                    )
+                    and getattr(inner.value, "value", None) is True
+                ):
                     offenders.append(node.name)
         assert not offenders, (
             f"worker(s) {offenders} set _busy themselves; by the time they "
-            f"run, a second keypress has already passed the check")
+            f"run, a second keypress has already passed the check"
+        )
 
 
 class TestTheDemoAnswersWhatTheCliAsks:
@@ -145,8 +157,14 @@ class TestTheDemoAnswersWhatTheCliAsks:
     def test_identify_has_the_shape_the_parser_returns(self):
         fields = DemoDevice().identify()
         assert fields is not None
-        for key in ("channel", "manufacturer", "family", "member",
-                    "is_korg", "is_x5_family"):
+        for key in (
+            "channel",
+            "manufacturer",
+            "family",
+            "member",
+            "is_korg",
+            "is_x5_family",
+        ):
             assert key in fields, f"{key} missing; autodetect reads these"
         assert fields["is_x5_family"] is True
 
@@ -164,7 +182,8 @@ class TestTheDemoAnswersWhatTheCliAsks:
         device.select(slot)
         record = device.current_program()
         assert dumps.program_name(record) == dumps.program_name(
-            device.current_program())
+            device.current_program()
+        )
         assert len(record) == dumps.PROGRAM_RECORD
 
 
@@ -190,10 +209,17 @@ class TestStartupDegradesInsteadOfCrashing:
     def test_one_bad_catalog_row_does_not_cost_the_others(self, tmp_path):
         path = str(tmp_path / "cat.json")
         with open(path, "w", encoding="utf-8") as handle:
-            json.dump({"banks": {"A": [
-                {"pc": "not a number", "name": "Bad"},
-                {"pc": 1, "name": "Invented"},
-            ]}}, handle)
+            json.dump(
+                {
+                    "banks": {
+                        "A": [
+                            {"pc": "not a number", "name": "Bad"},
+                            {"pc": 1, "name": "Invented"},
+                        ]
+                    }
+                },
+                handle,
+            )
         catalog = cat.load(path)
         assert len(catalog) == 1
 
@@ -203,6 +229,19 @@ class TestStartupDegradesInsteadOfCrashing:
             handle.write(b"this is not a database, not even close")
         with pytest.raises(sqlite3.DatabaseError):
             fav.Favorites(path)
+
+    def test_a_catalog_file_holding_a_json_list_is_ignored(self, tmp_path):
+        """Valid JSON but not a catalog object: degrade, don't crash."""
+        path = str(tmp_path / "cat.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(["not", "a", "dict"], handle)
+        assert len(cat.load(path)) == 0
+
+    def test_a_catalog_file_holding_a_json_string_is_ignored(self, tmp_path):
+        path = str(tmp_path / "cat.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write('"just a string"')
+        assert len(cat.load(path)) == 0
 
 
 class TestSearchWildcardsAreLiteral:
@@ -230,3 +269,95 @@ class TestTheHighBitsByteIsChecked:
     def test_well_formed_data_still_unpacks(self):
         payload = bytes(range(164))
         assert m.unpack7(m.pack7(payload)) == payload
+
+
+class TestBankGFavouritesUseTheDisplayedNumber:
+    """Favourites are keyed on the displayed number, not the wire byte.
+
+    On Bank G those differ (G001 is number 1, program change 0), so
+    storing the program change records G:000 -- a number the unit never
+    shows -- and any later comparison against slot.number misses.
+    """
+
+    async def test_f_on_g001_stores_number_1(self, tmp_path):
+        store = fav.Favorites(str(tmp_path / "f.db"))
+        app = X5dedApp(DemoDevice(), catalog=cat.Catalog([]), favorites=store)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._fill("G")
+            await pilot.pause()
+            assert app._current[0].display == "G001"
+            app.query_one("#slot-table").focus()
+            await pilot.press("f")
+            for _ in range(4):
+                await pilot.pause()
+            assert store.get("G", 1) is not None
+            assert store.get("G", 0) is None
+        store.close()
+
+    async def test_the_all_favourites_view_finds_g001(self, tmp_path):
+        from x5ded.app import VIEW_ALL_FAVOURITES
+
+        store = fav.Favorites(str(tmp_path / "f.db"))
+        store.add("G", 1, name="Invented")
+        app = X5dedApp(DemoDevice(), catalog=cat.Catalog([]), favorites=store)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.view_mode = VIEW_ALL_FAVOURITES
+            app._fill("A")
+            await pilot.pause()
+            assert [(e.bank_id, e.display) for e in app._current] == [("G", "G001")]
+        store.close()
+
+    async def test_the_bank_favourites_view_finds_g001(self, tmp_path):
+        from x5ded.app import VIEW_BANK_FAVOURITES
+
+        store = fav.Favorites(str(tmp_path / "f.db"))
+        store.add("G", 1, name="Invented")
+        app = X5dedApp(DemoDevice(), catalog=cat.Catalog([]), favorites=store)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.view_mode = VIEW_BANK_FAVOURITES
+            app._fill("G")
+            await pilot.pause()
+            assert [e.display for e in app._current] == ["G001"]
+        store.close()
+
+
+class TestTagsIgnoreDormantRows:
+    """tags() counts favourites; an un-favourited row is not one."""
+
+    def test_an_unfavourited_slots_tags_are_not_listed(self, store):
+        store.add("A", 1, name="Invented", tags="pad, warm")
+        store.remove("A", 1)
+        assert store.tags() == {}
+
+
+class TestRequestCodesAreNamed:
+    """A timeout on a request should name it, not print a bare hex code."""
+
+    def test_the_bulk_and_single_requests_have_names(self):
+        for code in (
+            m.Function.PROGRAM_DUMP_REQUEST,
+            m.Function.COMBINATION_DUMP_REQUEST,
+            m.Function.CURRENT_PROGRAM_DUMP_REQUEST,
+            m.Function.GLOBAL_DUMP_REQUEST,
+        ):
+            assert m.Function.name(code) != f"function {code:#04x}"
+
+
+class TestTheDemoModelsThePrimingRequest:
+    """The real unit answers the 0x1C 0x00 priming request with silence."""
+
+    def test_the_priming_request_draws_silence(self):
+        device = DemoDevice()
+        assert device.handle(m.program_dump_priming_request(device.channel)) is None
+
+    def test_a_real_program_request_still_dumps(self):
+        from x5 import dumps
+
+        device = DemoDevice()
+        reply = device.handle(m.program_dump_request(device.channel))
+        assert reply is not None
+        _bank, names = dumps.names_from_dump(m.parse(reply))
+        assert len(names) == 100

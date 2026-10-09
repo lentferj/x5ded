@@ -134,16 +134,14 @@ perfectly usable — see [Names are not included](#names-are-not-included).
 ```sh
 git clone <this repository>      # or download and unpack it
 cd x5ded
-git clone https://github.com/lentferj/vinsynlib.git ../vinsynlib
 
 python3 -m venv --system-site-packages .venv
-.venv/bin/pip install --no-deps -e ../vinsynlib
 .venv/bin/pip install -e .
 ```
 
-That is the whole install, and it takes **two** checkouts: this one, and
-vinsynlib one level up. It puts two commands in the venv: `x5ded`, the
-browser, and `x5cli`, which does the same jobs in a pipe.
+That is the whole install. It puts two commands in the venv: `x5ded`, the
+browser, and `x5cli`, which does the same jobs in a pipe. `vinsynlib`, the
+shared base of this family, comes from PyPI with everything else.
 
 To work on x5ded rather than just run it, use `make venv` instead — the same
 steps plus the development tools and the git hook.
@@ -405,22 +403,14 @@ than sending a bank select that would do nothing and reporting success.
 ```sh
 git clone <this repository>      # wherever these live
 cd x5ded
-git clone https://github.com/lentferj/vinsynlib.git ../vinsynlib
 python3 -m venv --system-site-packages .venv
-.venv/bin/pip install --no-deps -e ../vinsynlib
 .venv/bin/pip install -e .
 ```
 
 Needs Python 3.11+, `python-rtmidi` and `textual`, plus **vinsynlib** — the
 shared base of this family of terminal instrument tools: the settings cache,
 the favourites database, the keymap and legend, the command line and the port
-listing. vinsynlib is **not on PyPI**, so it is installed from the sibling
-checkout above, and installed *first* so that the second command finds the
-requirement already satisfied. `--no-deps` because its dependencies are this
-project's too, and a second copy of `textual` in the same venv is a version
-skew to diagnose somewhere else. `uv sync` reads the path from
-`[tool.uv.sources]` in `pyproject.toml` instead: the checkout has to exist,
-but neither `pip` line is needed.
+listing. It comes from PyPI with the rest, so no second checkout is needed.
 
 x5ded keeps the settings cache, the favourites database, the legend, the
 command-line conventions and the conformance checks in that library, so a
@@ -482,11 +472,9 @@ dependencies (rendered to a temp file at run time, so it cannot drift) and
 `requirements-dev.txt`. It deliberately does *not* audit the whole
 environment: the venv inherits the host's site-packages, which reports
 vulnerabilities in unrelated system packages and buries the project's own.
-`vinsynlib` is filtered out of the runtime list: it is a sibling checkout
-rather than a package on an index, so `pip` cannot resolve it and the audit
-would fail resolving rather than audit anything. It is this family's own
-source, reviewed in this repository, and it carries no third-party dependency
-of its own at this layer.
+`vinsynlib` is in that runtime list now: it comes from PyPI (0.2.0) like the
+rest, so `pip` resolves it and it audits normally. It used to be filtered out
+when it was a sibling checkout that `pip` could not resolve.
 
 **No coverage threshold.** There is one, of zero percent enforced — the point
 is the `term-missing` table, so you can see what is untested. A floor should be

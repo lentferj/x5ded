@@ -9,7 +9,7 @@ description = "Terminal browser for the Korg X5D / X5DR"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "GPL-2.0-or-later" }
-dependencies = ["textual>=0.40", "python-rtmidi>=1.5", "vinsynlib>=0.3.1"]
+dependencies = ["textual>=0.40", "python-rtmidi>=1.5", "vinsynlib>=0.4.2"]
 
 [project.scripts]
 x5ded = "x5ded.entry:app"

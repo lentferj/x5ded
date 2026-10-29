@@ -27,7 +27,7 @@ import sys
 from typing import Callable, Dict, List, Optional
 
 from vinsynlib import cli, midi
-from x5 import banks
+from x5 import banks, livenames
 from x5 import catalog as cat
 
 __all__ = ["main", "build_parser"]
@@ -52,7 +52,9 @@ def _table(rows: List[List[str]], headers: List[str]) -> str:
 
 
 def _catalog(args) -> cat.Catalog:
-    return cat.load(getattr(args, "catalog", None))
+    catalog = cat.load(getattr(args, "catalog", None))
+    livenames.apply_to(catalog, getattr(args, "live_names", None))
+    return catalog
 
 
 # --- offline -----------------------------------------------------------------
@@ -238,6 +240,16 @@ def build_parser() -> argparse.ArgumentParser:
         if action.dest == "config":
             action.help = cfg.config_help("x5ded")
             break
+    parser.add_argument(
+        "--live-names",
+        "--live",
+        dest="live_names",
+        default=None,
+        help=(
+            "cache of names read off the unit "
+            f"(default: {livenames.default_path()}; safe to delete)"
+        ),
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("banks", help="the bank table (no unit needed)")

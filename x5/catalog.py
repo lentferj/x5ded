@@ -36,7 +36,6 @@ does not.
 
 from __future__ import annotations
 
-import datetime
 import json
 import sys
 import os
@@ -50,24 +49,12 @@ __all__ = [
     "Staleness",
     "Catalog",
     "load",
-    "load_live",
     "empty",
     "DEFAULT_PATH",
-    "LIVE_PATH",
 ]
 
 DEFAULT_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "data", "catalog.json"
-)
-
-#: Where names read off a unit are cached, so a new start has them before it
-#: has asked the unit anything. Same rule as DEFAULT_PATH above and the same
-#: reason: these names are Korg's, read off the user's own instrument, and
-#: ``x5/data/`` is gitignored so they are never redistributed. Unlike the
-#: generated catalog this is written by x5ded itself, at runtime, from a read
-#: that makes no sound.
-LIVE_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "data", "live.json"
 )
 
 
@@ -206,7 +193,7 @@ class Catalog:
         return any(key.startswith(prefix) for key in self._live)
 
     def live_snapshot(self) -> Dict[str, Dict[int, str]]:
-        """The live names, grouped by bank -- what :meth:`save_live` writes.
+        """The live names, grouped by bank -- what the sidecar writes.
 
         Keyed on ``program_change``, not on the displayed number, because
         that is what :meth:`set_live_name` is given and the two differ on
@@ -236,37 +223,6 @@ class Catalog:
                 self.set_live_name(bank_id, program_change, name)
                 count += 1
         return count
-
-    def save_live(self, path: Optional[str] = None) -> str:
-        """Write the live names out; returns the path written.
-
-        **Atomic**, via a temporary file in the same directory: this is
-        rewritten every time a bank is read, and a half-written JSON file
-        would leave the next start with no names at all -- which is the one
-        thing worse than stale names.
-        """
-        target = path or LIVE_PATH
-        payload = {
-            "note": (
-                "Names read from the user's own instrument over System "
-                "Exclusive, by x5ded at runtime. Not distributed with x5ded."
-            ),
-            "saved": datetime.datetime.now().isoformat(timespec="seconds"),
-            "banks": {
-                bank_id: [
-                    {"pc": pc, "name": name} for pc, name in sorted(names.items())
-                ]
-                for bank_id, names in sorted(self.live_snapshot().items())
-            },
-        }
-        directory = os.path.dirname(os.path.abspath(target))
-        os.makedirs(directory, exist_ok=True)
-        tmp = target + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=1, ensure_ascii=False)
-            handle.write("\n")
-        os.replace(tmp, target)
-        return target
 
     def live_name(self, bank_id: str, program_change: int) -> Optional[str]:
         # program_change is the wire value (Bank G: 0 -> display G001)
@@ -424,55 +380,6 @@ class Catalog:
 
 def empty() -> Catalog:
     return Catalog()
-
-
-def load_live(path: Optional[str] = None) -> Dict[str, Dict[int, str]]:
-    """The live names saved by a previous run, grouped by bank.
-
-    A missing file is the normal case on a first run and is not an error --
-    it returns an empty mapping and the caller asks the unit instead. A
-    damaged one is reported and also treated as empty, for the reason
-    :func:`load` gives: the program runs on numbers alone, so a corrupt
-    cache must not be what stops it opening.
-    """
-    target = path or LIVE_PATH
-    if not os.path.exists(target):
-        return {}
-    try:
-        with open(target, encoding="utf-8") as handle:
-            payload = json.load(handle)
-    except (OSError, json.JSONDecodeError) as exc:
-        print(
-            f"warning: {target} could not be read ({exc}); ignoring it. "
-            f"Delete it, or read the names from the unit again.",
-            file=sys.stderr,
-        )
-        return {}
-    if not isinstance(payload, dict):
-        print(
-            f"warning: {target} does not hold a names cache, ignoring it",
-            file=sys.stderr,
-        )
-        return {}
-    out: Dict[str, Dict[int, str]] = {}
-    skipped = 0
-    for bank_id, rows in payload.get("banks", {}).items():
-        if not isinstance(rows, list):
-            skipped += 1
-            continue
-        for row in rows:
-            # Same reasoning as load(): one bad row costs one name, not
-            # the whole cache.
-            try:
-                out.setdefault(bank_id, {})[int(row["pc"])] = row["name"]
-            except (KeyError, TypeError, ValueError):
-                skipped += 1
-    if skipped:
-        print(
-            f"warning: {target} has {skipped} unreadable row(s), skipped",
-            file=sys.stderr,
-        )
-    return out
 
 
 def load(path: Optional[str] = None) -> Catalog:

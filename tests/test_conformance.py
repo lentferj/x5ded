@@ -22,6 +22,7 @@ nobody had a second copy to compare against.
 """
 
 from vinsynlib import conformance
+from vinsynlib.config import config_help
 from x5.terms import TERMS
 from x5ded.app import KEY_HINTS, X5dedApp, build_parser
 
@@ -31,6 +32,11 @@ def test_flags_match_the_family() -> None:
     # right that a set is not one. --scan IS required here, unlike the other
     # three browsers: an X5 is often on a USB port that re-enumeration
     # renumbers, so re-probing every port is a real remedy.
+    #
+    # --config is checked separately below. The family's spec still spells
+    # the old relative default (./config.toml); this tool binds the per-tool
+    # platform path (delta item 3), so the family's literal is the one thing
+    # that must differ. Everything else about the flag is still checked.
     assert not conformance.check_flags(
         build_parser(),
         required=(
@@ -40,10 +46,17 @@ def test_flags_match_the_family() -> None:
             "demo",
             "device-channel",
             "catalog",
-            "config",
             "favorites",
         ),
     )
+
+
+def test_the_config_flag_names_this_tools_own_cache() -> None:
+    """The one deliberate difference from the family's flag text."""
+    parser = build_parser()
+    action = next(a for a in parser._actions if a.dest == "config")
+    assert action.help == config_help("x5ded")
+    assert "--config" in action.option_strings
 
 
 def test_keys_match_the_family() -> None:

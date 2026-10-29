@@ -20,7 +20,7 @@ import threading
 import pytest
 from textual.widgets import DataTable, Static
 
-from x5 import banks
+from x5 import banks, livenames
 from x5 import catalog as cat
 from x5ded.app import X5dedApp
 from x5ded.demo import DemoDevice
@@ -156,7 +156,7 @@ class TestStartupReadsNames:
     async def test_it_reads_without_a_keypress(self, tmp_path):
         device = DemoDevice()
         app = X5dedApp(
-            device, catalog=cat.empty(), live_path=str(tmp_path / "live.json")
+            device, catalog=cat.empty(), live_path=str(tmp_path / "live-names.json")
         )
         async with app.run_test() as pilot:
             await _settle(pilot)
@@ -167,7 +167,7 @@ class TestStartupReadsNames:
         """A read at startup must be as silent as one from `r`."""
         device = DemoDevice()
         app = X5dedApp(
-            device, catalog=cat.empty(), live_path=str(tmp_path / "live.json")
+            device, catalog=cat.empty(), live_path=str(tmp_path / "live-names.json")
         )
         async with app.run_test() as pilot:
             await _settle(pilot)
@@ -177,7 +177,7 @@ class TestStartupReadsNames:
         """Read-only GM has no dump; asking would draw a refusal."""
         device = _GatedDevice()
         app = X5dedApp(
-            device, catalog=cat.empty(), live_path=str(tmp_path / "live.json")
+            device, catalog=cat.empty(), live_path=str(tmp_path / "live-names.json")
         )
         async with app.run_test() as pilot:
             await pilot.pause()
@@ -186,14 +186,14 @@ class TestStartupReadsNames:
             assert "G" not in device.reads
 
     async def test_it_writes_the_names_out(self, tmp_path):
-        path = tmp_path / "live.json"
+        path = tmp_path / "live-names.json"
         app = X5dedApp(DemoDevice(), catalog=cat.empty(), live_path=str(path))
         async with app.run_test() as pilot:
             await _settle(pilot)
-        saved = cat.load_live(str(path))
-        assert saved["A"][0] == app.catalog.live_name("A", 0)
-        assert len(saved["A"]) == 100
-        assert len(saved["C"]) == 100
+        saved = livenames.load(str(path))
+        assert saved[livenames.key("A", 0)] == app.catalog.live_name("A", 0)
+        assert len([k for k in saved if k.startswith("A:")]) == 100
+        assert len([k for k in saved if k.startswith("C:")]) == 100
 
 
 class TestNamesComeBackOnTheNextStart:
@@ -204,7 +204,7 @@ class TestNamesComeBackOnTheNextStart:
         screen cannot have come from it -- it could only have come from the
         file the first run wrote.
         """
-        path = str(tmp_path / "live.json")
+        path = str(tmp_path / "live-names.json")
         first = X5dedApp(DemoDevice(), catalog=cat.empty(), live_path=path)
         async with first.run_test() as pilot:
             await _settle(pilot)
@@ -221,10 +221,8 @@ class TestNamesComeBackOnTheNextStart:
 
     async def test_it_reads_the_cache_not_the_catalog_file(self, tmp_path):
         """The two sources stay separate across a restart."""
-        path = str(tmp_path / "live.json")
-        cached = cat.empty()
-        cached.set_live_name("A", 0, "From The Unit")
-        cached.save_live(path)
+        path = str(tmp_path / "live-names.json")
+        livenames.save({livenames.key("A", 0): "From The Unit"}, path)
 
         app = X5dedApp(
             _GatedDevice(),
@@ -242,10 +240,8 @@ class TestNamesComeBackOnTheNextStart:
 
 class TestARefusedReadKeepsTheCache:
     async def test_the_cached_names_stay_on_screen(self, tmp_path):
-        path = str(tmp_path / "live.json")
-        cached = cat.empty()
-        cached.set_live_name("A", 0, "Still Here")
-        cached.save_live(path)
+        path = str(tmp_path / "live-names.json")
+        livenames.save({livenames.key("A", 0): "Still Here"}, path)
 
         app = X5dedApp(
             _GatedDevice(refuse=True),
@@ -259,10 +255,8 @@ class TestARefusedReadKeepsTheCache:
             assert app._startup_read == "refused"
 
     async def test_the_status_line_says_so(self, tmp_path):
-        path = tmp_path / "live.json"
-        cached = cat.empty()
-        cached.set_live_name("A", 0, "Still Here")
-        cached.save_live(str(path))
+        path = tmp_path / "live-names.json"
+        livenames.save({livenames.key("A", 0): "Still Here"}, str(path))
 
         app = X5dedApp(
             _GatedDevice(refuse=True), catalog=cat.empty(), live_path=str(path)
@@ -280,7 +274,7 @@ class TestARefusedReadKeepsTheCache:
         app = X5dedApp(
             _GatedDevice(refuse=True),
             catalog=cat.empty(),
-            live_path=str(tmp_path / "live.json"),
+            live_path=str(tmp_path / "live-names.json"),
         )
         async with app.run_test() as pilot:
             app.device.gate.set()
@@ -291,10 +285,8 @@ class TestARefusedReadKeepsTheCache:
 
     async def test_a_refusal_does_not_overwrite_the_cache(self, tmp_path):
         """The worst outcome would be caching the failure as emptiness."""
-        path = tmp_path / "live.json"
-        cached = cat.empty()
-        cached.set_live_name("A", 0, "Still Here")
-        cached.save_live(str(path))
+        path = tmp_path / "live-names.json"
+        livenames.save({livenames.key("A", 0): "Still Here"}, str(path))
 
         app = X5dedApp(
             _GatedDevice(refuse=True), catalog=cat.empty(), live_path=str(path)
@@ -302,7 +294,7 @@ class TestARefusedReadKeepsTheCache:
         async with app.run_test() as pilot:
             app.device.gate.set()
             await _settle(pilot)
-        assert cat.load_live(str(path))["A"][0] == "Still Here"
+        assert livenames.load(str(path))[livenames.key("A", 0)] == "Still Here"
 
 
 class TestTheStartupReadDoesNotStackRequests:
@@ -311,7 +303,7 @@ class TestTheStartupReadDoesNotStackRequests:
         'data format error' from this unit, so `r` waits its turn."""
         device = _GatedDevice()
         app = X5dedApp(
-            device, catalog=cat.empty(), live_path=str(tmp_path / "live.json")
+            device, catalog=cat.empty(), live_path=str(tmp_path / "live-names.json")
         )
         async with app.run_test() as pilot:
             await pilot.pause()
@@ -336,7 +328,7 @@ class TestDemoNamesNeverReachTheCache:
             assert not app.catalog.is_live("A", 0)
 
     async def test_a_demo_read_leaves_no_file(self, tmp_path):
-        path = tmp_path / "live.json"
+        path = tmp_path / "live-names.json"
         app = X5dedApp(DemoDevice(), catalog=cat.empty(), live_path=None)
         async with app.run_test() as pilot:
             await pilot.press("r")
@@ -362,7 +354,7 @@ class TestAStaleCatalogIsNotAMassOfStars:
             [cat.Entry("A", pc, f"Printed{pc:03d}") for pc in range(100)]
         )
         app = X5dedApp(
-            DemoDevice(), catalog=catalog, live_path=str(tmp_path / "live.json")
+            DemoDevice(), catalog=catalog, live_path=str(tmp_path / "live-names.json")
         )
         async with app.run_test() as pilot:
             await _settle(pilot)
@@ -375,7 +367,7 @@ class TestAStaleCatalogIsNotAMassOfStars:
             [cat.Entry("A", pc, f"Printed{pc:03d}") for pc in range(100)]
         )
         app = X5dedApp(
-            DemoDevice(), catalog=catalog, live_path=str(tmp_path / "live.json")
+            DemoDevice(), catalog=catalog, live_path=str(tmp_path / "live-names.json")
         )
         async with app.run_test() as pilot:
             await _settle(pilot)
@@ -389,7 +381,7 @@ class TestAStaleCatalogIsNotAMassOfStars:
             [cat.Entry("A", pc, f"Printed{pc:03d}") for pc in range(100)]
         )
         app = X5dedApp(
-            DemoDevice(), catalog=catalog, live_path=str(tmp_path / "live.json")
+            DemoDevice(), catalog=catalog, live_path=str(tmp_path / "live-names.json")
         )
         async with app.run_test() as pilot:
             await _settle(pilot)
@@ -411,7 +403,7 @@ class TestAStaleCatalogIsNotAMassOfStars:
             [cat.Entry("A", pc, name) for pc, name in printed.items()]
         )
         app = X5dedApp(
-            OneRenamed(), catalog=catalog, live_path=str(tmp_path / "live.json")
+            OneRenamed(), catalog=catalog, live_path=str(tmp_path / "live-names.json")
         )
         async with app.run_test() as pilot:
             await _settle(pilot)

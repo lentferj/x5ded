@@ -64,7 +64,7 @@ from textual.widgets import DataTable, Header, Input, Label, Static
 from vinsynlib import cli as vincli
 from vinsynlib.keys import wrap_blocks  # re-exported: it is in __all__
 from vinsynlib.ui.hints import KeyHints
-from x5 import banks
+from x5 import banks, livenames
 from x5 import catalog as cat
 
 # The legend's wrapping and the widget that draws it are the family's; see
@@ -306,7 +306,7 @@ class X5dedApp(App):
         """
         if self._live_path is None:
             return
-        self.catalog.apply_live(cat.load_live(self._live_path))
+        livenames.apply_to(self.catalog, self._live_path)
 
     def _read_all_banks(self) -> None:
         """Ask the unit for every bank it can be asked for, once, at startup.
@@ -806,20 +806,17 @@ class X5dedApp(App):
 
         This is a cache of what the unit said, not the user's own work --
         unlike the favourites database, which is never written from here.
-        So a failure is reported and otherwise ignored: the names are on
-        screen either way, and being unable to write them out must not
-        cost the user the names they just read.
+        The shared writer swallows an unwritable path on purpose: the names
+        are on screen either way, and being unable to write them out must
+        not cost the user the names they just read.
         """
         if self._live_path is None:
             return
-        try:
-            self.catalog.save_live(self._live_path)
-        except OSError as exc:
-            self.notify_status(
-                f"could not save the names to {self._live_path} "
-                f"({exc}); they are on screen all the same",
-                refused=True,
-            )
+        flat: Dict[str, str] = {}
+        for bank_id, names in self.catalog.live_snapshot().items():
+            for pc, name in names.items():
+                flat[livenames.key(bank_id, pc)] = name
+        livenames.save(flat, self._live_path)
 
     def action_search(self) -> None:
         def done(text) -> None:
@@ -966,10 +963,14 @@ def build_parser() -> argparse.ArgumentParser:
             action.help = cfg.config_help("x5ded")
             break
     parser.add_argument(
+        "--live-names",
         "--live",
-        dest="live",
+        dest="live_names",
         default=None,
-        help="cache of names read off the unit (default: x5/data/live.json)",
+        help=(
+            "cache of names read off the unit "
+            f"(default: {livenames.default_path()}; safe to delete)"
+        ),
     )
     return parser
 
@@ -994,7 +995,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         from x5ded.demo import DemoDevice
 
         device = DemoDevice()
-        # Deliberately None even when --live was given: the demo's names are
+        # Deliberately None even when --live-names was given: the demo's names are
         # invented, and writing them over the cache would destroy the real
         # ones the next real run reads back. The demo still reads and shows
         # names -- they just never leave the process.
@@ -1036,7 +1037,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         except Exception as exc:
             sys.exit(f"error: {exc}")
 
-        live_path = args.live or cat.LIVE_PATH
+        live_path = args.live_names or livenames.default_path()
+        if args.live_names is None:
+            livenames.migrate_legacy()
 
         # Remember whatever channel is actually in use -- which after a
         # connect() is the one the unit reported, not the one asked for.

@@ -67,6 +67,8 @@ from vinsynlib.ui.hints import KeyHints
 from x5 import banks, livenames
 from x5 import catalog as cat
 
+from .buildinfo import build_line
+
 # The legend's wrapping and the widget that draws it are the family's; see
 # src/vinsynlib/keys.py and src/vinsynlib/ui/hints.py, which carry the
 # copyright of every sibling the shared version was assembled from. The
@@ -900,7 +902,7 @@ class X5dedApp(App):
         self.push_screen(ReportScreen("Device", "\n".join(lines)))
 
     def action_help(self) -> None:
-        self.push_screen(ReportScreen("x5ded", _HELP))
+        self.push_screen(ReportScreen("x5ded", f"{build_line()}\n\n{_HELP}"))
 
 
 _HELP = """\
@@ -939,7 +941,9 @@ Moving the cursor sends nothing at all.
 
 def build_parser() -> argparse.ArgumentParser:
     parser = vincli.make_parser(
-        prog="x5ded", description="Browse a Korg X5D/X5DR's sounds."
+        prog="x5ded",
+        description="Browse a Korg X5D/X5DR's sounds.",
+        epilog=build_line(),
     )
     # channel=False: the number this tool wants is the unit's own global
     # channel (--device-channel), and on this instrument that number is also

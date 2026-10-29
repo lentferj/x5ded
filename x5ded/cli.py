@@ -30,6 +30,8 @@ from vinsynlib import cli, midi
 from x5 import banks, livenames
 from x5 import catalog as cat
 
+from .buildinfo import build_line
+
 __all__ = ["main", "build_parser"]
 
 
@@ -216,6 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="x5cli",
         description="Browse a Korg X5D/X5DR's sounds.",
         distribution="x5ded",
+        epilog=build_line(),
     )
     # favorites=False: nothing in x5cli reads the favourites database, and a
     # flag that is accepted and then ignored teaches the user that a flag can

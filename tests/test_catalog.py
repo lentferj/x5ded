@@ -17,6 +17,7 @@
 
 import json
 
+from vinsynlib.catalog import make_key, split_key
 from x5 import catalog as cat
 
 
@@ -294,3 +295,56 @@ class TestStalenessWording:
         for pc in range(10):
             catalog.set_live_name("A", pc, "Changed" if pc < 2 else f"Name{pc}")
         assert "2 of 10" in catalog.check_staleness("A").describe()
+
+
+class TestKeyHelpers:
+    def test_make_key_split_key_roundtrip(self):
+        for bank_id in ("A", "C", "G"):
+            for program_change in (0, 1, 42, 99):
+                key = make_key(bank_id, program_change)
+                bank_out, kind_out, number_out = split_key(key)
+                assert bank_out == bank_id
+                assert kind_out == ""
+                assert number_out == program_change
+
+    def test_malformed_key_is_skipped(self):
+        catalog = cat.Catalog([cat.Entry("A", 0, "Good")])
+        catalog.set_live_name("A", 0, "Live")
+        # Inject a malformed key directly
+        catalog._live["BADKEY"] = "Bad"
+        catalog._live["A:"] = "Bad"
+        catalog._live["A:01:extra"] = "Bad"
+        # Malformed keys must not break snapshot/search/staleness
+        snap = catalog.live_snapshot()
+        assert snap == {"A": {0: "Live"}}
+        results = catalog.search("Live")
+        assert results == [("A", 0, "Live")]
+        results = catalog.search("Bad")
+        assert results == []
+        st = catalog.check_staleness("A", bank_size=100)
+        assert st.comparable == 1
+
+    def test_live_snapshot_apply_live_roundtrip_bank_g(self):
+        catalog = cat.empty()
+        # program change 0 is display G001
+        catalog.set_live_name("G", 0, "Acoustic Grand")
+        snap = catalog.live_snapshot()
+        assert snap == {"G": {0: "Acoustic Grand"}}
+        other = cat.empty()
+        other.apply_live(snap)
+        assert other.live_name("G", 0) == "Acoustic Grand"
+        assert other.live_name("G", 1) is None
+
+    def test_search_still_returns_same_tuples(self):
+        catalog = cat.Catalog([cat.Entry("A", 0, "Alpha")])
+        catalog.set_live_name("C", 5, "Gamma")
+        results = catalog.search("a")
+        # Should find Alpha (A,0) and Gamma contains 'a'? "Gamma" has 'a' - yes
+        assert ("A", 0, "Alpha") in results
+        assert ("C", 5, "Gamma") in results
+        # Check tuple format is (bank_id, program_change, name)
+        for r in results:
+            assert len(r) == 3
+            assert isinstance(r[0], str)
+            assert isinstance(r[1], int)
+            assert isinstance(r[2], str)

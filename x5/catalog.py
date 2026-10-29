@@ -43,6 +43,8 @@ import os
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from vinsynlib.catalog import make_key, split_key
+
 __all__ = [
     "Entry",
     "Staleness",
@@ -77,7 +79,8 @@ class Entry:
 
     @property
     def key(self) -> str:
-        return f"{self.bank_id}:{self.program_change:03d}"
+        # program_change is the wire value (Bank G: 0 -> display G001)
+        return make_key(self.bank_id, self.program_change)
 
 
 @dataclass(frozen=True)
@@ -169,7 +172,8 @@ class Catalog:
     # --- printed ------------------------------------------------------------
 
     def entry(self, bank_id: str, program_change: int) -> Optional[Entry]:
-        return self._entries.get(f"{bank_id}:{program_change:03d}")
+        # program_change is the wire value (Bank G: 0 -> display G001)
+        return self._entries.get(make_key(bank_id, program_change))
 
     def name(self, bank_id: str, program_change: int) -> Optional[str]:
         found = self.entry(bank_id, program_change)
@@ -188,7 +192,8 @@ class Catalog:
     # --- live ---------------------------------------------------------------
 
     def set_live_name(self, bank_id: str, program_change: int, name: str) -> None:
-        self._live[f"{bank_id}:{program_change:03d}"] = name
+        # program_change is the wire value (Bank G: 0 -> display G001)
+        self._live[make_key(bank_id, program_change)] = name
 
     def has_live(self, bank_id: str) -> bool:
         """Whether any name in this bank has been read off a unit.
@@ -210,7 +215,10 @@ class Catalog:
         """
         out: Dict[str, Dict[int, str]] = {}
         for key, name in self._live.items():
-            bank_id, _, number = key.rpartition(":")
+            try:
+                bank_id, _, number = split_key(key)
+            except ValueError:
+                continue
             out.setdefault(bank_id, {})[int(number)] = name
         return out
 
@@ -261,10 +269,12 @@ class Catalog:
         return target
 
     def live_name(self, bank_id: str, program_change: int) -> Optional[str]:
-        return self._live.get(f"{bank_id}:{program_change:03d}")
+        # program_change is the wire value (Bank G: 0 -> display G001)
+        return self._live.get(make_key(bank_id, program_change))
 
     def is_live(self, bank_id: str, program_change: int) -> bool:
-        return f"{bank_id}:{program_change:03d}" in self._live
+        # program_change is the wire value (Bank G: 0 -> display G001)
+        return make_key(bank_id, program_change) in self._live
 
     def differs(self, bank_id: str, program_change: int) -> bool:
         """Whether the unit and the printed list disagree about this slot.
@@ -335,7 +345,10 @@ class Catalog:
         """
         comparable = different = 0
         for key, printed in self._entries.items():
-            bank_of, _, _number = key.rpartition(":")
+            try:
+                bank_of, _, _number = split_key(key)
+            except ValueError:
+                continue
             if bank_of != bank_id:
                 continue
             live = self._live.get(key)
@@ -401,7 +414,10 @@ class Catalog:
                 seen[key] = (entry.bank_id, entry.program_change, entry.name)
         for key, name in self._live.items():
             if wanted in name.lower():
-                bank_id, _, number = key.rpartition(":")
+                try:
+                    bank_id, _, number = split_key(key)
+                except ValueError:
+                    continue
                 seen[key] = (bank_id, int(number), name)
         return [seen[key] for key in sorted(seen)]
 

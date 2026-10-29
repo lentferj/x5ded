@@ -15,9 +15,9 @@
 
 """The local settings cache: which port answered, and which channel.
 
-Now a binding of :class:`vinsynlib.config.Settings` rather than a seventh copy
-of it. The behaviour, including the traps it is written around, is the
-family's and lives in one place:
+Now a binding of :class:`vinsynlib.config.bind` rather than a seventh copy
+of :class:`vinsynlib.config.Settings`. The behaviour, including the traps it
+is written around, is the family's and lives in one place:
 
 * A TOML boolean is not a channel. ``isinstance(True, int)`` is true, so a
   hand-edited ``channel = true`` used to come back as ``True``, pass every
@@ -33,24 +33,39 @@ What is added here is the name. One string decides what the one warning
 message says, and it has to be right: several of these programs can be open
 in one session, and a user who is told a file could not be parsed has to be
 able to tell which one is unhappy.
+
+The cache is per-user/per-tool, not per-checkout: its location is the
+platform directory for the tool ``x5ded``, not the working directory.
 """
 
 from __future__ import annotations
 
-from vinsynlib.config import DEFAULT_PATH, Settings
+from vinsynlib.config import (
+    bind,
+    config_dir,
+    config_help,
+    default_config_path,
+    migrate_legacy_config,
+)
+
+DEFAULT_PATH = default_config_path("x5ded")
 
 __all__ = [
     "DEFAULT_PATH",
+    "bind",
+    "config_dir",
+    "config_help",
     "load_channel",
     "load_device_id",
     "load_last_port",
+    "migrate_legacy_config",
     "save_channel",
     "save_device_id",
     "save_last_port",
     "update",
 ]
 
-_settings = Settings("x5ded", DEFAULT_PATH)
+_settings = bind("x5ded", DEFAULT_PATH)
 
 #: Module-level aliases, so every existing call site reads the same as it did
 #: before: ``config.load_channel(path)``. The library takes the path as an

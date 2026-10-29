@@ -958,6 +958,13 @@ def build_parser() -> argparse.ArgumentParser:
         config=True,
         favorites=True,
     )
+    # Replace the --config help text to use the real default path
+    from x5 import config as cfg
+
+    for action in parser._actions:
+        if action.dest == "config":
+            action.help = cfg.config_help("x5ded")
+            break
     parser.add_argument(
         "--live",
         dest="live",
@@ -971,6 +978,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     vincli.validate_common(args)
     from x5 import config as cfg
+
+    # Only touch the per-tool cache when the user did not name a file: an
+    # explicit --config is theirs, and migrating the default behind it would
+    # be a surprise.
+    if getattr(args, "config", None) is None:
+        cfg.migrate_legacy_config("x5ded")
+        import os
+
+        os.makedirs(cfg.config_dir("x5ded"), exist_ok=True)
 
     config_path = getattr(args, "config", None) or cfg.DEFAULT_PATH
 

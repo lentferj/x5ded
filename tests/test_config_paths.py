@@ -15,15 +15,16 @@
 
 """The suite must not write the application's config into the checkout.
 
-``config.DEFAULT_PATH`` is the relative string ``"config.toml"``. That is
-the right default for the application -- it is a disposable per-checkout
-cache of which port answered last, gitignored, as distinct from the
-favourites store, which is the user's own work and lives in the platform
-data directory. It is the wrong thing for a test, which would drop the file
-into whatever directory pytest was started from.
+``config.DEFAULT_PATH`` is now the per-platform path ``~/.config/x5ded/config.toml``
+(or equivalent on Windows/macOS). That is the right default for the application
+-- it is a disposable per-tool cache of which port answered last, which is
+outside the checkout rather than in it, as distinct from the favourites store,
+which is the user's own work and lives in the platform data directory. It is
+the wrong thing for a test, which would drop the file into whatever directory
+pytest was started from.
 
-Being gitignored is what makes this worth a test rather than a habit: the
-file never appears in ``git status``, so the only evidence is somebody
+Being outside the checkout is what makes this worth a test rather than a habit:
+the file never appears in ``git status``, so the only evidence is somebody
 noticing it sitting next to the source. One was, dated during a test run.
 
 Both checks below were this file's own AST walk, copied into each project in
@@ -33,6 +34,7 @@ to the walk is a fix in all nine rather than in whichever one noticed.
 
 import ast
 import os
+from pathlib import Path
 
 from vinsynlib import devchecks
 
@@ -90,3 +92,88 @@ def test_this_project_imports_no_sibling():
                     own=("x5", "x5ded", "vinsynlib"),
                 )
     assert not offenders, offenders
+
+
+def test_default_path_is_absolute_and_ends_with_x5ded_config_toml():
+    """DEFAULT_PATH should be absolute and end with x5ded/config.toml."""
+    from x5 import config as cfg
+
+    expected_tail = os.path.join("x5ded", "config.toml")
+    assert os.path.isabs(cfg.DEFAULT_PATH), (
+        f"DEFAULT_PATH is not absolute: {cfg.DEFAULT_PATH}"
+    )
+    assert cfg.DEFAULT_PATH.endswith(expected_tail), (
+        f"DEFAULT_PATH does not end with {expected_tail}: {cfg.DEFAULT_PATH}"
+    )
+
+
+def test_app_help_mentions_per_tool_default():
+    """x5ded --help should mention the per-tool default and not say ./config.toml."""
+    from x5ded.app import build_parser
+
+    parser = build_parser()
+    help_text = parser.format_help()
+    expected = os.path.join("x5ded", "config.toml")
+    assert expected in help_text, (
+        f"Help text does not mention per-tool default {expected}: {help_text}"
+    )
+    assert "./config.toml" not in help_text, (
+        f"Help text incorrectly mentions ./config.toml: {help_text}"
+    )
+
+
+def test_cli_help_mentions_per_tool_default():
+    """x5cli --help should mention the per-tool default and not say ./config.toml."""
+    from x5ded.cli import build_parser
+
+    parser = build_parser()
+    help_text = parser.format_help()
+    expected = os.path.join("x5ded", "config.toml")
+    assert expected in help_text, (
+        f"Help text does not mention per-tool default {expected}: {help_text}"
+    )
+    assert "./config.toml" not in help_text, (
+        f"Help text incorrectly mentions ./config.toml: {help_text}"
+    )
+
+
+def test_migrate_legacy_config(tmp_path, monkeypatch):
+    """migrate_legacy_config copies a legacy ./config.toml into the target."""
+    from x5 import config as cfg
+
+    monkeypatch.chdir(tmp_path)
+    legacy_path = tmp_path / "config.toml"
+    legacy_path.write_text('# x5ded\nport = "test"\n')
+
+    test_target = tmp_path / "target_config.toml"
+    result = cfg.migrate_legacy_config(
+        "x5ded", legacy=str(legacy_path), target=str(test_target)
+    )
+    assert result is not None, "migrate_legacy_config should have returned a path"
+    assert Path(result) == test_target, f"Expected {test_target}, got {result}"
+
+    assert legacy_path.exists(), "Legacy file should still exist"
+    assert test_target.exists(), "Target should have been created"
+    assert legacy_path.read_text() == '# x5ded\nport = "test"\n'
+
+    result2 = cfg.migrate_legacy_config(
+        "x5ded", legacy=str(legacy_path), target=str(test_target)
+    )
+    assert result2 is None, (
+        "migrate_legacy_config should return None when target already exists"
+    )
+
+
+def test_explicit_config_wins_over_default():
+    """An explicit --config argument should win over the default."""
+    from x5ded.cli import build_parser
+
+    parser = build_parser()
+
+    # Test with --config argument
+    args = parser.parse_args(["--config", "/custom/path/config.toml", "banks"])
+    assert args.config == "/custom/path/config.toml"
+
+    # Test without --config argument
+    args = parser.parse_args(["banks"])
+    assert args.config is None

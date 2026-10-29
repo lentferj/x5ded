@@ -64,6 +64,7 @@ from textual.widgets import DataTable, Header, Input, Label, Static
 from vinsynlib import cli as vincli
 from vinsynlib.keys import wrap_blocks  # re-exported: it is in __all__
 from vinsynlib.ui.hints import KeyHints
+from vinsynlib.ui.report import ReportScreen
 from x5 import banks, livenames
 from x5 import catalog as cat
 
@@ -107,35 +108,6 @@ KEY_HINTS = (
     "? help",
     "q quit",
 )
-
-
-class ReportScreen(ModalScreen[None]):
-    """A scrollable block of text."""
-
-    DEFAULT_CSS = """
-    ReportScreen { align: center middle; }
-    ReportScreen > Vertical {
-        width: 84; height: 80%; border: thick $accent;
-        background: $surface; padding: 1 2;
-    }
-    ReportScreen .body { height: 1fr; overflow-y: auto; }
-    """
-
-    BINDINGS = [Binding("escape", "close", "Close"), Binding("q", "close", "Close")]
-
-    def __init__(self, title: str, body: str) -> None:
-        super().__init__()
-        self._title = title
-        self._body = body
-
-    def compose(self) -> ComposeResult:
-        with Vertical():
-            yield Label(f"[b]{self._title}[/b]")
-            yield Static(self._body, classes="body")
-            yield Static("[dim]esc / q to close[/dim]")
-
-    def action_close(self) -> None:
-        self.dismiss(None)
 
 
 class PromptScreen(ModalScreen[Optional[str]]):

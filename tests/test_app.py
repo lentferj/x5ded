@@ -20,6 +20,7 @@ import threading
 import pytest
 from textual.widgets import DataTable, Static
 
+from vinsynlib.ui import report as vinsynlib_report
 from x5 import banks, livenames
 from x5 import catalog as cat
 from x5ded.app import X5dedApp
@@ -410,3 +411,14 @@ class TestAStaleCatalogIsNotAMassOfStars:
             assert not app.catalog.is_stale("A")
             assert app.catalog.differs("A", 3)
             assert sum(app.catalog.differs("A", pc) for pc in range(100)) == 1
+
+
+class TestReportScreen:
+    async def test_help_uses_library_report_screen(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("question_mark")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, vinsynlib_report.ReportScreen)
+            assert "built from" in getattr(screen, "body", "")

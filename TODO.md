@@ -28,6 +28,15 @@ Both Multi dump requests are now known, documented and verified against a real
 X5DR: `06 00` returns the 0x55 dump and `33 00` returns the 0x68 expansion
 dump. See docs/RESOLUTION_NOTES.md §11.
 
+### Stale claims corrected, 2026-10-29
+
+- **The catalog tool exists.** `tools/extract_catalog.py` is a real tool that
+  reads the user's own `.syx` dumps. Any older note saying it "is not written"
+  is stale.
+- **`.sqs` is a shared gap, not this project's.** The MidiQuest format is
+  still unread, but decoding it would serve several siblings; it is item 9
+  below, not x5ded-specific work.
+
 ---
 
 ## 1. The bulk dumps sometimes refuse — SOLVED 2026-09-12
@@ -439,7 +448,7 @@ counting what the *data* does rather than reading what the code says.
 
 ## 9. The MidiQuest `.sqs` format is unread — shared across the projects
 
-**Status:** open, and not specific to this instrument.
+**Status:** open — a shared family gap, not x5ded-specific work.
 
 The owner's instrument folders hold `.sqs` files alongside the `.syx`
 dumps. They are **MidiQuest's** own bank format, not the instrument's: an
@@ -453,3 +462,14 @@ decoding it once would serve rxved, kwsed, p2ked, x5ded and nanosyned
 alike. Worth doing as shared work rather than five times over.
 
 **Blocked on:** nothing but the decoding. Nothing here depends on it.
+
+---
+
+## Delta closure, 2026-10-29
+
+This branch closes: version gate, config_dir, catalog keys, livenames,
+build_of, ui.report, ui.work, spec, render, scan, rating filter, hardware
+suite, CI, screenshots, README.
+
+Deliberately out of scope: the P3 write path (undo, backup/restore,
+multi/FX/per-channel edit, parameter write) and `.sqs` import.

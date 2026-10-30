@@ -47,6 +47,7 @@ def test_flags_match_the_family() -> None:
             "device-channel",
             "catalog",
             "favorites",
+            "allow-write",
         ),
     )
 
@@ -77,7 +78,7 @@ def test_the_legend_matches_the_family() -> None:
     # extra is the scan key: reading every dumpable bank is a whole-device
     # action, so it belongs in the legend beside `r`.
     assert not conformance.check_legend(
-        KEY_HINTS, extras=("* rating", "V rating filter", "S scan")
+        KEY_HINTS, extras=("* rating", "V rating filter", "S scan", "w write gate")
     )
 
 

@@ -78,6 +78,7 @@ from x5 import config as cfg
 from x5ded.scan import SCAN_OFFER, ScanOfferScreen, ScanScreen
 
 from .buildinfo import build_epilog, build_line
+from .gate import EditGate
 
 # The legend's wrapping and the widget that draws it are the family's; see
 # src/vinsynlib/keys.py and src/vinsynlib/ui/hints.py, which carry the
@@ -124,6 +125,7 @@ KEY_HINTS = (
     "* rating",
     "V rating filter",
     "S scan",
+    "w write gate",
     "i device",
     "? help",
     "q quit",
@@ -197,6 +199,7 @@ class X5dedApp(App):
         Binding("V", "rating_filter", "Rating filter"),
         Binding("slash", "search", "Search"),
         Binding("i", "device_info", "Device"),
+        Binding("w", "toggle_write_gate", "Write gate"),
         Binding("question_mark", "help", "Help"),
         Binding("tab", "switch_pane", "Switch pane"),
         Binding("q", "quit", "Quit"),
@@ -211,6 +214,7 @@ class X5dedApp(App):
         favorites=None,
         config_path: Optional[str] = None,
         live_path: Optional[str] = None,
+        allow_write: bool = False,
     ) -> None:
         super().__init__()
         self.device = device
@@ -252,6 +256,7 @@ class X5dedApp(App):
             if self._config_path is not None
             else False
         )
+        self._write_gate = EditGate(armed=allow_write)
 
     @property
     def _busy(self) -> bool:
@@ -996,6 +1001,10 @@ class X5dedApp(App):
     def action_help(self) -> None:
         self.push_screen(ReportScreen("x5ded", f"{build_line()}\n\n{_HELP}"))
 
+    def action_toggle_write_gate(self) -> None:
+        self._write_gate.toggle()
+        self.notify_status(self._write_gate.describe())
+
     def action_scan_device(self) -> None:
         """Read Bank A and the Combinations in one silent pass.
 
@@ -1175,6 +1184,7 @@ def build_parser() -> argparse.ArgumentParser:
         catalog=True,
         config=True,
         favorites=True,
+        allow_write=True,
     )
     # Replace the --config help text to use the real default path
     from x5 import config as cfg
@@ -1286,6 +1296,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         favorites=store,
         config_path=config_path,
         live_path=live_path,
+        allow_write=getattr(args, "allow_write", False),
     )
     try:
         app.run()

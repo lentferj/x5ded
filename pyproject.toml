@@ -120,7 +120,13 @@ known-first-party = ["x5", "x5ded", "vinsynlib"]
     "RUF022",
 ]
 "x5/messages.py" = ["UP006", "UP035", "UP045", "PLW1641", "RUF012", "RUF022"]
-"x5ded/app.py" = ["UP006", "UP035", "UP045", "B904", "RUF012", "RUF022"]
+# PLR0913: the app's constructor takes the injected device, catalog,
+# favourites, config path, live-names path and write-gate state. They are
+# keyword-only and each is a real dependency; a bundle object would only
+# move the list.
+"x5ded/app.py" = [
+    "UP006", "UP035", "UP045", "B904", "PLR0913", "RUF012", "RUF022",
+]
 "x5ded/cli.py" = ["UP006", "UP035", "UP045", "RUF022"]
 "x5ded/demo.py" = ["UP006", "UP035", "UP045", "I001", "PLR0911", "RUF005"]
 "tools/extract_catalog.py" = ["UP006", "UP035", "UP045", "I001", "RUF100"]

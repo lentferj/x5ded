@@ -588,3 +588,50 @@ class TestRatingsAndFilter:
                 assert "press f first" in str(status.content).lower()
             fav = store.get("A", 0)
             assert fav is None
+
+
+class TestWriteGate:
+    async def test_default_app_has_a_locked_gate(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert app._write_gate.armed is False
+
+    async def test_pressing_w_arms_it_and_status_says_write_gate_ARMED(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("w")
+            await pilot.pause()
+            assert app._write_gate.armed is True
+            status = app.query_one("#status", Static)
+            try:
+                content = str(status.renderable).lower()
+            except Exception:
+                content = str(status.content).lower()
+            assert "write gate armed" in content
+
+    async def test_pressing_w_again_locks_it(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("w")
+            await pilot.pause()
+            await pilot.press("w")
+            await pilot.pause()
+            assert app._write_gate.armed is False
+
+    async def test_an_app_constructed_with_allow_write_True_starts_armed(self):
+        catalog = cat.Catalog([cat.Entry("A", 0, "Book Name")])
+        app = X5dedApp(DemoDevice(), catalog=catalog, allow_write=True)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert app._write_gate.armed is True
+
+    async def test_no_midi_is_sent_by_toggling(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert app.device.selected_log == []
+            await pilot.press("w")
+            await pilot.pause()
+            assert app.device.selected_log == []
+            await pilot.press("w")
+            await pilot.pause()
+            assert app.device.selected_log == []

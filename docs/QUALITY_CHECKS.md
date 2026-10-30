@@ -20,6 +20,7 @@ make check        # everything below, in order; stops on the first failure
 | `make test` | `pytest`, with coverage and a `term-missing` report |
 | `make audit` | `pip-audit`, `vulture`, `deptry`, `detect-secrets` |
 | `make hardware-test` | read-only tests against a real X5D/X5DR (opt-in) |
+| `make hardware-write-test` | opt-in write probe; renames A99 and restores |
 | `make screenshots` | capture the demo browser into `docs/screenshots/` |
 
 All configuration lives in `pyproject.toml` (`[tool.ruff]`, `[tool.mypy]`,
@@ -98,6 +99,17 @@ design rather than by accident.
 The unit refuses the current-program dump with `data load error` in some
 modes; that test skips with the unit's reason, and the 164-byte record is
 covered by the bulk-dump test instead.
+
+`tests/test_hardware_write.py` is the write probe. It is opt-in twice over:
+`make hardware-write-test` sets `X5DED_HW_WRITE=1` and passes `--hardware`.
+It backs up Bank A, renames A99 to an invented name, reads the record back,
+and restores the original bytes in `finally`. It also tests the family's undo
+log by re-sending the original. It is never part of `make check` or CI.
+
+The parameter tables are transcribed in `docs/PARAMETER_TABLES.md`. Only the
+name fields and the Multi part index are verified; the rest is marked
+*likely* or *unreadable*. No parameter/effect/per-channel editor is shipped
+until those rows are verified against the unit.
 
 ## Screenshots
 

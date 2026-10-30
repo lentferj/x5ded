@@ -477,6 +477,30 @@ skip is the current-program dump, which the unit refuses with `data load
 error` in its current mode; the 164-byte record is covered by the Bank A
 bulk test instead. No writes were sent.
 
-Deliberately out of scope: the P3 write path (undo, backup/restore,
-multi/FX/per-channel edit, parameter write) and `.sqs` import. The `.sqs`
-data is available in the owner's folder if that shared gap is ever taken up.
+Deliberately out of scope at the time: the P3 write path and `.sqs` import.
+The `.sqs` data is available in the owner's folder if that shared gap is ever
+taken up.
+
+## Write path, 2026-10-30
+
+The `write-path` branch adds the P3 fence:
+
+- `EditGate`, `--allow-write`, `w`; confirmation, backup-before-write,
+  read-back verification and the family's undo log (`z`/`Z`).
+- Whole-record program/combination rename (`E`, `x5cli rename`), with the
+  matching Mode Change (Program Edit / Combination Edit) and a return to the
+  play mode.
+- Bank/slot backup (`b`, `x5cli backup`) and `x5cli restore`.
+- Opt-in write probe: `make hardware-write-test` renames A99, verifies and
+  restores; it passed on the attached X5DR, including the undo path.
+- Bank G is refused before any send. Multi setups are not stored by the X5DR.
+
+Still open:
+
+- Parameter/effect/per-channel editing. `docs/PARAMETER_TABLES.md` has the
+  manual transcription, but only the name fields and the Multi part index are
+  verified. The rest is *likely* or *unreadable*; do not write those offsets
+  until a controlled front-panel change confirms them.
+- Multi editor: TABLE 3/4 fields are not verified; only a raw round-trip is
+  possible.
+- `.sqs` import: still a shared family gap.

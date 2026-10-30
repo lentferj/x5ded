@@ -9,9 +9,10 @@ A terminal browser for the **Korg X5D / X5DR**.
 
 ![The two-pane browser, in demo mode](docs/screenshots/browser.svg)
 
-> **Read-only by design.** x5ded reads names from the unit and sends a Program
-> Change when you press `enter`. It does not write banks, settings or names.
-> The read path is verified on a real X5DR; the hardware suite is opt-in.
+> **The write gate is locked by default.** x5ded reads names and sends a
+> Program Change when you press `enter`. With `--allow-write` (or `w`) it can
+> also rename a program/combination and restore a backup; every write is
+> backed up, confirmed, read back and undoable. It never writes Bank G.
 > **Read [DISCLAIMER.md](DISCLAIMER.md) first.**
 
 Two panes: banks on the left, that bank's programs on the right.
@@ -22,11 +23,13 @@ x5ded is provided **as is, with absolutely no warranty and no liability** for
 data loss or **hardware damage**. You assume all risk. Full terms:
 [DISCLAIMER.md](DISCLAIMER.md).
 
-**x5ded itself is read-only.** It reads names and sends a Program Change when
-you press `enter`; it does not write banks, settings or names. The rest of this
-family can write to hardware, and the same caution applies to those tools. A
-mistake, a bug or untested output could still overwrite or corrupt data, or be
-rejected by hardware.
+**x5ded writes only when you arm the gate.** It can rename a program or
+combination and restore a backup; the gate is locked by default and every
+write is backed up, confirmed, read back and undoable. It never writes Bank G
+(ROM), and it does not write parameters, effects or Multi fields — those
+tables are not verified yet. The rest of this family can write more, and the
+same caution applies to those tools. A mistake, a bug or untested output could
+still overwrite or corrupt data, or be rejected by hardware.
 
 Before you use any of these tools, **make good, current backups of all your
 files** — and of any existing banks on your instrument and storage media.
@@ -62,6 +65,9 @@ equipment.
   `--scan`, sweeps every port on the machine.
 - **Favourites, ratings, tags and notes**, stored locally and never sent to
   the instrument. `V` filters the list by rating.
+- **Writes when you arm the gate.** `E` renames a program or combination;
+  `b` backs up the current bank; `z`/`Z` undo. Every write is backed up,
+  confirmed, read back and recorded. `--allow-write` starts armed; `w` toggles.
 - **A CLI** (`x5cli`), most of which needs no unit at all.
 
 ## What you need
@@ -297,6 +303,39 @@ Favourites, ratings, tags and notes (`f`, `*`, `t`, `n`) are stored locally and
 are never sent to the instrument. `V` filters the list by rating.
 [Keys](#keys) has the full list.
 
+## Writing (locked by default)
+
+x5ded can write, but only when you arm it. The gate is locked at startup;
+`--allow-write` starts it armed, and `w` toggles it. The status line always
+says which state it is in.
+
+What is shipped:
+
+- **Rename a program or combination.** Press `E` on a slot, type a new name,
+  then confirm. The flow backs up the slot first, shows the target and the
+  backup path, writes, and reads the record back. If the read-back does not
+  match, it says so and does not claim success.
+- **Back up a bank.** Press `b` to save the current bank's raw records to
+  `~/temp/x5ded-backups/<timestamp>/`, or use `x5cli backup A`.
+- **Restore.** `x5cli restore <file> --allow-write` backs up the current bank
+  first, then writes the blocks back and verifies each one.
+- **Undo.** `z` re-sends the previous bytes; `Z` re-sends every recorded
+  change, newest first. A failed revert is reported and does not claim to
+  have worked.
+- **Bank G is never written.** It is ROM. The code refuses it before sending.
+
+**What is deliberately not shipped:** parameter, effect, per-channel and
+Multi-field editing. The manual's parameter tables are not verified against
+this unit yet, and writing a guessed offset is a corrupted patch. The
+research transcription is in
+[docs/PARAMETER_TABLES.md](docs/PARAMETER_TABLES.md); only the name fields and
+the Multi part index are marked verified. Multi setup writes (`0x55`/`0x68`)
+are not exposed as an editor because the X5DR does not store Multi setups and
+the part fields are not verified.
+
+The protocol reference, including the two-message write sequence and the
+mode change, is in [docs/WRITE_PROTOCOL.md](docs/WRITE_PROTOCOL.md).
+
 ## What x5ded writes on your disk
 
 | file | what it is | if you delete it |
@@ -305,10 +344,12 @@ are never sent to the instrument. `V` filters the list by rating.
 | `live-names.json` beside `favorites.db` — `~/.local/share/x5ded/live-names.json` on Linux, `~/Library/Application Support/x5ded/live-names.json` on macOS, `%LOCALAPPDATA%\x5ded\live-names.json` on Windows | the names last read off the unit, per bank | read them again; until then the browser shows numbers |
 | `x5/data/catalog.json` in this checkout | names built from your own `.syx` dumps | rebuild it, or read the names from the unit |
 | `favorites.db` in the platform data directory | your favourites, tags, notes and ratings | **your own work. Back this one up** |
+| `~/temp/x5ded-backups/<timestamp>/*.json` | backups you make with `b` or `x5cli backup` | **your own data. Keep it** |
 
-The first three are disposable caches; none of them is Korg's to
-redistribute. The port in `config.toml` is a **cache**, not a setting: if it is
-ever wrong, delete it or run with `--scan`.
+The config, live-names and catalog are disposable caches; none of them is
+Korg's to redistribute. The favourites database and the backups are your own
+work. The port in `config.toml` is a **cache**, not a setting: if it is ever
+wrong, delete it or run with `--scan`.
 
 An older x5ded kept the names in `x5/data/live.json`. If that file exists, the
 new sidecar is filled from it once and the old file is left alone.
@@ -325,6 +366,10 @@ new sidecar is filled from it once and the old file is left alone.
 | `no X5-family unit answered an Identity Request on any port` | every port was asked and none answered | cable, power, and that **System Exclusive reception is enabled** on the unit |
 | `the unit replied 'data format error'` | the unit is there, listening, and **refused** the request | check the global channel and SysEx reception. This is good news next to silence: the cable works |
 | `the unit replied 'data load error'` on `x5cli current` | the unit refuses the current-program dump in its current mode | choose Program mode on the unit, or ignore it; the bank and Multi reads are unaffected |
+| `write gate is locked` | you tried to rename or restore without arming the gate | press `w`, or start with `--allow-write` |
+| `the unit replied 'write error'` during a rename | the unit refused the store — protection, mode or a bad destination | nothing was stored; check the global channel and Memory Protect, then try again |
+| `the unit replied 'data load error'` during a rename | the unit refused the record before the store | nothing was stored; check the mode and SysEx reception |
+| `rename: ...` / `backup: ...` | the read, backup or read-back failed | the message names the step; the unit may still hold the old bytes |
 | a bulk read refuses, sometimes | a known and unexplained fault — see [DISCLAIMER.md](DISCLAIMER.md) | try again, or press `r` on that bank. Mode, recent traffic and timing are all candidates and none has been ruled in |
 | `no all program dump came back` (a timeout) | nothing came back, and nothing said no | an interface that cannot carry a message that long drops long System Exclusive, which Korg's own documentation warns about. Try another interface |
 | the unit plays a program, but not the one you picked | the bank is chosen on the unit, not over MIDI | choose Bank A on the instrument's own panel |
@@ -350,11 +395,15 @@ new sidecar is filled from it once and the old file is left alone.
 | `*` | set the favourite's star rating |
 | `V` | filter the list by rating |
 | `t` / `n` | tags and a note on a favourite; press `f` first |
+| `E` | rename the slot — **writes; gate + confirm + backup** |
+| `b` | back up the current bank — **reads only** |
+| `z` / `Z` | undo the last write / undo all — **writes** |
+| `w` | arm or lock the write gate |
 | `?` / `q` | help / quit |
 
 **Moving the cursor never sends anything**, enforced by a test. Favourites,
 ratings, tags and notes live in a local database and are never sent to the
-instrument.
+instrument. `E`, `z` and `Z` are refused while the write gate is locked.
 
 ## Command line
 
@@ -368,6 +417,10 @@ x5cli current               # the program the unit is on (silent)
 x5cli names A               # read a bank's names (silent)
 x5cli scan                  # read A and C; Bank G is skipped (silent)
 x5cli select A 12           # send a program change ON THE UNIT
+x5cli backup A              # back up Bank A (read-only)
+x5cli backup A 12           # back up one slot (read-only)
+x5cli rename A 12 --name "New Name" --allow-write  # WRITE a new name
+x5cli restore <file> --allow-write                 # WRITE the backup back
 ```
 
 `--scan` and `--config` work here as they do in `x5ded`: `x5cli status`
@@ -439,13 +492,16 @@ than sending a bank select that would do nothing and reporting success.
 make check        # ruff, mypy, pytest, pip-audit, vulture, deptry, detect-secrets
 make test         # pytest with coverage, term-missing
 make hardware-test  # read-only tests against a real X5D/X5DR (opt-in)
+make hardware-write-test  # opt-in write probe; renames A99 and restores
 make screenshots  # capture the demo browser into docs/screenshots/
 ```
 
 `git commit` runs the same lint, type and secret checks through pre-commit.
 CI runs `make check` on Linux, macOS and Windows for Python 3.11–3.13; it never
 runs the hardware tests. `make hardware-test` is read-only and silent, and
-skips with a reason when no unit is attached.
+skips with a reason when no unit is attached. `make hardware-write-test` is
+opt-in twice (`--hardware` and `X5DED_HW_WRITE=1`), writes only A99, and
+restores the original bytes in `finally`.
 
 What is suppressed and why, the optional `cairosvg` converter, and the
 detect-secrets trap are in [docs/QUALITY_CHECKS.md](docs/QUALITY_CHECKS.md).
@@ -517,6 +573,23 @@ arrives is written in order, which matters for Multi: it arrives as *two*
 messages and both are needed.
 
 Dumps captured this way are the input `tools/extract_catalog.py` reads.
+
+### Writing, and why the editor stops where it does
+
+The write sequence is documented in
+[docs/WRITE_PROTOCOL.md](docs/WRITE_PROTOCOL.md): a parameter dump loads the
+edit buffer, a write request stores it, and the unit answers with an ACK or a
+refusal. The shipped write path uses `0x40`/`0x11` for programs and
+`0x49`/`0x1A` for combinations, preceded by a Mode Change to the matching
+edit mode and followed by a read-back. The Multi `0x55`/`0x68` messages load
+the edit buffer only; the X5DR does not store Multi setups.
+
+The manual's parameter tables are transcribed in
+[docs/PARAMETER_TABLES.md](docs/PARAMETER_TABLES.md). Only the name fields and
+the Multi part index are verified against this unit. The rest is marked
+*likely* or *unreadable*, so no parameter/effect/per-channel editor is
+shipped. A guessed offset is a corrupted patch, and a backup is a safety net,
+not a substitute for knowing the byte.
 
 ## Licence
 

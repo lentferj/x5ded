@@ -84,9 +84,16 @@ cursor never sends MIDI.
 
 ## What x5ded does to the instrument
 
-**It does not write to the unit's memory.** Nothing here stores a program,
-renames anything, or erases anything. `messages.mode_change` exists as an
-encoder and nothing calls it.
+**It writes only when the gate is armed.** The gate is locked by default;
+`--allow-write` starts it armed and `w` toggles it. The shipped write path can
+rename a program or combination and restore a backup. Every write is preceded
+by a backup, shown in a confirmation, read back and recorded for undo. It
+never writes Bank G (ROM), and it does not write parameters, effects or Multi
+fields: those manual tables are not verified yet.
+
+`messages.mode_change` is part of the write fence now: a program write enters
+Program Edit, a combination write enters Combination Edit, and the play mode
+is restored afterwards. That is a mode change, not a data write.
 
 It plays the instrument in one place, and that place says so: `Enter` in the
 TUI and `x5cli select` send a Program Change.

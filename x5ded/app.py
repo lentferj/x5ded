@@ -64,7 +64,7 @@ from textual.widgets import DataTable, Header, Input, Label, Static
 from vinsynlib import cli as vincli
 from vinsynlib.keys import wrap_blocks  # re-exported: it is in __all__
 from vinsynlib.ui.hints import KeyHints
-from vinsynlib.ui.modals import SearchScreen
+from vinsynlib.ui.modals import ChoiceScreen, SearchScreen
 from vinsynlib.ui.report import ReportScreen
 from vinsynlib.ui.work import BusyGate, close_when_idle
 from x5 import banks, livenames
@@ -475,21 +475,18 @@ class X5dedApp(App):
         self._set_channel(self._channel() - 1)
 
     def action_pick_channel(self) -> None:
-        def apply(text):
-            if not text:
+        def apply(choice):
+            if choice is None:
                 return
-            try:
-                value = int(text)
-            except ValueError:
-                self.notify_status(f"{text!r} is not a number", refused=True)
-                return
-            if not 1 <= value <= 16:
-                self.notify_status("MIDI channels are 1-16", refused=True)
-                return
-            self._set_channel(value - 1)
+            self._set_channel(choice)
 
         self.push_screen(
-            PromptScreen("MIDI channel (1-16):", str(self._channel() + 1)), apply
+            ChoiceScreen(
+                "MIDI channel (1-16)",
+                [str(n) for n in range(1, 17)],
+                current=self._channel(),
+            ),
+            apply,
         )
 
     def action_toggle_favorite(self) -> None:

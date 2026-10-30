@@ -448,3 +448,36 @@ class TestSearchUsesLibraryModal:
             assert isinstance(app.screen, vinsynlib_report.ReportScreen)
             body = getattr(app.screen, "body", "")
             assert "match" in body
+
+
+class TestChannelPickerUsesChoiceScreen:
+    async def test_c_opens_choice_screen(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("c")
+            await pilot.pause()
+            assert isinstance(app.screen, vinsynlib_modals.ChoiceScreen)
+
+    async def test_choice_sets_channel_by_index(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("c")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, vinsynlib_modals.ChoiceScreen)
+            screen._current = 4
+            screen.action_confirm()
+            await pilot.pause()
+            assert app._channel() == 4
+
+    async def test_cancel_leaves_channel_unchanged(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            original = app._channel()
+            await pilot.press("c")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, vinsynlib_modals.ChoiceScreen)
+            screen.action_cancel()
+            await pilot.pause()
+            assert app._channel() == original

@@ -6,8 +6,9 @@
 # Override the interpreter/venv if yours lives elsewhere:
 #     make check PY=.venv/bin/python BIN=.venv/bin
 
-PY  ?= .venv/bin/python
-BIN ?= .venv/bin
+VENV_BIN := $(shell if [ -x .venv/Scripts/python.exe ]; then echo .venv/Scripts; else echo .venv/bin; fi)
+PY ?= $(VENV_BIN)/python
+BIN ?= $(VENV_BIN)
 
 # Tracked files PLUS untracked-but-not-ignored ones. A brand new module is
 # untracked until it is committed, and it is exactly that file the pipeline
@@ -29,11 +30,13 @@ FORMAT_DEFERRED :=
 RUFF_NONCODE := vulture_whitelist.py
 
 .DEFAULT_GOAL := help
-.PHONY: help check lint format typecheck test coverage audit audit-vulns \
-        audit-deadcode audit-deps audit-secrets venv hardware-test test-hardware
+.PHONY: help check ci lint format typecheck test coverage audit audit-vulns \
+        audit-deadcode audit-deps audit-secrets venv bootstrap hardware-test test-hardware
 
 help:
 	@echo "make check        everything below, in order; stops on first failure"
+	@echo "make ci           alias for check"
+	@echo "make bootstrap    install the project and the pinned toolchain"
 	@echo "make lint         ruff check + ruff format --check"
 	@echo "make format       rewrite every file with ruff format (the fixer)"
 	@echo "make typecheck    mypy"
@@ -105,11 +108,18 @@ audit-deps:
 # and poisons the baseline with them. The hook does the comparison and exits 1.
 audit-secrets:
 	@echo "== detect-secrets =="
-	$(BIN)/detect-secrets-hook --baseline .secrets.baseline $(PYFILES) \
+	$(PY) -m detect_secrets.pre_commit_hook --baseline .secrets.baseline $(PYFILES) \
 		Makefile README.md pyproject.toml requirements-dev.txt  # pragma: allowlist secret
 
 venv:
 	python3 -m venv --system-site-packages .venv
 	$(PY) -m pip install --upgrade pip
 	$(PY) -m pip install -e . -r requirements-dev.txt
-	pre-commit install
+	$(PY) -m pre_commit install
+
+bootstrap:
+	$(PY) -m pip install --upgrade pip
+	$(PY) -m pip install -e . -r requirements-dev.txt
+	$(PY) -m pre_commit install
+
+ci: check

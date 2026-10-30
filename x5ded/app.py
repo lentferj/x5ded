@@ -65,6 +65,7 @@ from vinsynlib import cli as vincli
 from vinsynlib.keys import wrap_blocks  # re-exported: it is in __all__
 from vinsynlib.ui.hints import KeyHints
 from vinsynlib.ui.report import ReportScreen
+from vinsynlib.ui.work import BusyGate, close_when_idle
 from x5 import banks, livenames
 from x5 import catalog as cat
 
@@ -206,10 +207,11 @@ class X5dedApp(App):
         self._live_path = live_path
         self.view_mode = VIEW_ALL
         self._lock = threading.RLock()
+        self._busy_gate = BusyGate()
+        self._exchange = threading.Lock()
         self._bank_ids: List[str] = banks.bank_ids()
         self._current_bank = self._bank_ids[0]
         self._current: List[banks.Slot] = []
-        self._busy = False
         self._filling = False
         #: Set while the startup read is in flight, so a second one cannot
         #: be started on top of it. Not _busy: _busy is cleared by whichever
@@ -219,6 +221,21 @@ class X5dedApp(App):
         #: line so "the unit refused" is never silently the same screen as
         #: "we asked and it answered".
         self._startup_read = "none"
+
+    @property
+    def _busy(self) -> bool:
+        """Whether a MIDI exchange is pending or in flight.
+
+        A property over the gate and the exchange, not a flag set beside the
+        check: a ``@work(thread=True)`` method returns at once, so a boolean
+        it set could only be set on its own thread, too late -- which is the
+        race two quick selections used to win.
+        """
+        return (
+            self._busy_gate.check() is not None
+            or self._busy_gate.is_busy()
+            or self._exchange.locked()
+        )
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -312,7 +329,7 @@ class X5dedApp(App):
             if bank_id == "G":
                 continue
             try:
-                with self._lock:
+                with self._busy_gate, self._lock:
                     names = self.device.read_bank_names(bank_id)
             except LookupError:
                 continue
@@ -680,26 +697,25 @@ class X5dedApp(App):
         if self._busy:
             self.notify_status("busy", refused=True)
             return
-        # Set here, not in the worker. A @work(thread=True) method returns
-        # at once and sets the flag on its own thread, so two quick presses
-        # both passed this check before either worker ran -- two Program
-        # Changes from one intent, and for `r` two bulk requests
-        # back-to-back, which is the traffic that draws "data format error"
-        # from this unit (item 1).
-        self._busy = True
+        # Claim the exchange before spawning the worker: the claim must be
+        # taken on the main thread before the worker is spawned to maintain
+        # the double-press race guarantee.
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
         self._select_worker(self._current[row])
 
     @work(thread=True)
     def _select_worker(self, entry: banks.Slot) -> None:
-        """**MIDI only.** The caller set ``_busy``; this clears it."""
+        """**MIDI only.** The caller claimed the exchange; this frees it."""
         try:
-            with self._lock:
+            with self._busy_gate, self._lock:
                 self.device.select(entry)
         except Exception as exc:
             self.call_from_thread(self.notify_status, f"select: {exc}", refused=True)
             return
         finally:
-            self._busy = False
+            self._exchange.release()
         self.call_from_thread(
             self.notify_status,
             f"program change {entry.program_change} sent — selects "
@@ -727,27 +743,32 @@ class X5dedApp(App):
                 refused=True,
             )
             return
-        self._busy = True  # main thread; see action_select
+        # Claim the exchange before spawning the worker: the claim must be
+        # taken on the main thread before the worker is spawned to maintain
+        # the double-press race guarantee.
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
         self._read_worker(self._current_bank)
 
     @work(thread=True)
     def _read_worker(self, bank_id: str) -> None:
         """**MIDI only** -- the catalog is updated on the main thread.
 
-        The caller set ``_busy`` before starting this; this clears it.
+        The caller claimed the exchange; this frees it.
         """
         try:
             self.call_from_thread(
                 self.notify_status,
                 f"asking for all of {bank_id} in one message (silent)...",
             )
-            with self._lock:
+            with self._busy_gate, self._lock:
                 names = self.device.read_bank_names(bank_id)
         except Exception as exc:
             self.call_from_thread(self.notify_status, f"read: {exc}", refused=True)
             return
         finally:
-            self._busy = False
+            self._exchange.release()
         self.call_from_thread(self._adopt, bank_id, names)
 
     def _adopt(self, bank_id: str, names: Dict[int, str]) -> None:
@@ -1050,7 +1071,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         app.run()
     finally:
         store.close()
-        device.close()
+        with close_when_idle(device, gate=app._busy_gate):
+            pass
     return 0
 
 

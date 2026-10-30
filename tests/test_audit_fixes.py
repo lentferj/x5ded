@@ -19,6 +19,7 @@ Every fixture here is invented. Findings that did not survive checking are
 not represented: a test for something the code does not do never fails.
 """
 
+import inspect
 import json
 import os
 import sqlite3
@@ -148,6 +149,10 @@ class TestTheBusyGuardIsSetWhereItIsChecked:
         assert not offenders, (
             f"worker(s) {offenders} set _busy themselves; by the time they "
             f"run, a second keypress has already passed the check"
+        )
+        assert isinstance(inspect.getattr_static(X5dedApp, "_busy"), property), (
+            "_busy must be a property over the gate and the exchange, not a "
+            "flag a worker could set on its own thread"
         )
 
 

@@ -91,7 +91,14 @@ def test_cmd_list_shows_headers_and_rows(capsys, tmp_path) -> None:
     assert out.strip() != ""
 
 
-def test_cmd_names_uses_printed_catalog_not_live(capsys, tmp_path) -> None:
+def test_cmd_names_uses_printed_catalog_not_live(capsys, tmp_path, monkeypatch) -> None:
+    # The old path went through _catalog(), which applies the live overlay.
+    # Fail loudly if that overlay is used here again.
+    def refuse_overlay(*_args, **_kwargs):
+        raise AssertionError("x5cli names must not apply the live overlay")
+
+    monkeypatch.setattr(livenames, "apply_to", refuse_overlay)
+
     printed = tmp_path / "printed.json"
     printed.write_text(
         json.dumps({"banks": {"A": [{"pc": 0, "name": "Printed"}]}}),

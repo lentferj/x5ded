@@ -40,6 +40,8 @@ platform directory for the tool ``x5ded``, not the working directory.
 
 from __future__ import annotations
 
+import argparse
+
 from vinsynlib.config import (
     bind,
     config_dir,
@@ -52,6 +54,7 @@ DEFAULT_PATH = default_config_path("x5ded")
 
 __all__ = [
     "DEFAULT_PATH",
+    "apply_config_help",
     "bind",
     "config_dir",
     "config_help",
@@ -85,6 +88,18 @@ save_device_id = _settings.save_device_id
 #: this module has no named accessor for. Private meant "do not call"; it is
 #: called, so it is spelled in public.
 update = _settings.update
+
+
+def apply_config_help(parser: argparse.ArgumentParser, tool: str = "x5ded") -> None:
+    """Set the help text for the --config argument in the parser.
+
+    This is used to ensure the help text mentions the per-tool default path
+    rather than always being ./config.toml.
+    """
+    for action in parser._actions:
+        if action.dest == "config":
+            action.help = config_help(tool)
+            break
 
 
 def load_scan_offer_dismissed(path: str | None = None) -> bool:

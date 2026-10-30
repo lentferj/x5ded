@@ -45,6 +45,7 @@ __all__ = [
     "key",
     "load",
     "migrate_legacy",
+    "names_from_snapshot",
     "save",
 ]
 
@@ -75,6 +76,22 @@ def apply_to(catalog, path: str | None = None) -> int:
         catalog.set_live_name(bank_id, number, name)
         applied += 1
     return applied
+
+
+def names_from_snapshot(snapshot: dict[str, dict[int, str]]) -> dict[str, str]:
+    """Convert a live snapshot to the flat key: name format.
+
+    The input is the dict returned by Catalog.live_snapshot():
+    {bank_id: {program_change: name}}
+
+    The output is the flat {key(bank_id, pc): name} dict that the library
+    writes to disk.
+    """
+    flat: dict[str, str] = {}
+    for bank_id, names in snapshot.items():
+        for program_change, name in names.items():
+            flat[key(bank_id, program_change)] = name
+    return flat
 
 
 def _legacy_path(legacy: str | None) -> str:

@@ -8,12 +8,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 
 import pytest
 
 from vinsynlib import render, spec
+from x5 import livenames
 from x5ded.app import build_parser as app_build_parser
-from x5ded.cli import _cmd_banks, _cmd_list
+from x5ded.cli import _cmd_banks, _cmd_list, _cmd_names
 from x5ded.cli import build_parser as cli_build_parser
 
 
@@ -87,3 +89,27 @@ def test_cmd_list_shows_headers_and_rows(capsys, tmp_path) -> None:
     # header + separator + 100 rows
     assert len(lines) >= 102
     assert out.strip() != ""
+
+
+def test_cmd_names_uses_printed_catalog_not_live(capsys, tmp_path) -> None:
+    printed = tmp_path / "printed.json"
+    printed.write_text(
+        json.dumps({"banks": {"A": [{"pc": 0, "name": "Printed"}]}}),
+        encoding="utf-8",
+    )
+    live = tmp_path / "live.json"
+    livenames.save({"A:000": "Cached"}, str(live))
+
+    class FakeDevice:
+        def read_bank_names(self, bank):
+            assert bank == "A"
+            return {0: "Unit"}
+
+    _cmd_names(
+        FakeDevice(),
+        argparse.Namespace(bank="A", catalog=str(printed), live_names=str(live)),
+    )
+    out = capsys.readouterr().out
+    assert "Printed" in out
+    assert "Cached" not in out
+    assert "*" in out

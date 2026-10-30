@@ -11,8 +11,6 @@ import pytest
 
 from tools import capture_screenshots as cs
 
-pytestmark = pytest.mark.asyncio
-
 
 def test_screen_names_helper() -> None:
     assert cs.screen_names() == [
@@ -37,6 +35,7 @@ def test_cairosvg_availability_is_bool() -> None:
     assert isinstance(cs.cairosvg_available(), bool)
 
 
+@pytest.mark.asyncio
 async def test_smoke_writes_svg(tmp_path) -> None:
     app = cs.make_app(cs.invented_catalog())
     output = cs.Output(

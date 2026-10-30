@@ -158,7 +158,7 @@ def _cmd_current(device, _args) -> None:
 def _cmd_names(device, args) -> None:
     """Read a bank's names off the unit. Read-only, **makes no sound**."""
     names = device.read_bank_names(args.bank)
-    catalog = _catalog(args)
+    catalog = cat.load(getattr(args, "catalog", None))
     rows = []
     for program_change in sorted(names):
         entry = banks.slot(args.bank, program_change)
@@ -204,10 +204,7 @@ def _cmd_scan(device, args) -> None:
             catalog.set_live_name(bank_id, program_change, name)
 
     if live_path:
-        flat: dict[str, str] = {}
-        for bank_id, names in catalog.live_snapshot().items():
-            for pc, name in names.items():
-                flat[livenames.key(bank_id, pc)] = name
+        flat = livenames.names_from_snapshot(catalog.live_snapshot())
         livenames.save(flat, live_path)
     print("Bank G is read-only General MIDI and was skipped.")
 
@@ -253,10 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
     # Replace the --config help text to use the real default path
     from x5 import config as cfg
 
-    for action in parser._actions:
-        if action.dest == "config":
-            action.help = cfg.config_help("x5ded")
-            break
+    cfg.apply_config_help(parser, tool="x5ded")
     parser.add_argument(
         "--live-names",
         "--live",
@@ -294,6 +288,8 @@ def _build_device(args):
     from x5 import bridge as b
     from x5 import config as cfg
 
+    b.install_clean_exit()
+    config_path = args.config or cfg.DEFAULT_PATH
     # Only touch the per-tool cache when the user did not name a file: an
     # explicit --config is theirs, and migrating the default behind it would
     # be a surprise.
@@ -302,9 +298,6 @@ def _build_device(args):
         import os
 
         os.makedirs(cfg.config_dir("x5ded"), exist_ok=True)
-
-    b.install_clean_exit()
-    config_path = args.config or cfg.DEFAULT_PATH
     if args.port:
         remembered = cfg.load_channel(config_path)
         return b.X5Bridge.open(

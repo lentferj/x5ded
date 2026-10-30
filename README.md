@@ -153,7 +153,7 @@ You should see the two panes from the screenshot at the top. Try:
 | `tab` | move focus between the banks (left) and the programs (right) |
 | `↑` `↓` | move the cursor — **this sends nothing**, ever |
 | `r` | read that whole bank's names off the stand-in — silent |
-| `S` | read every dumpable bank in one run — silent |
+| `S` | read every dumpable bank in one run — silent (the demo refuses it: its names are invented) |
 | `/` | search the names |
 | `V` | filter the list by rating |
 | `?` | the help screen |

@@ -906,10 +906,7 @@ class X5dedApp(App):
         """
         if self._live_path is None:
             return
-        flat: Dict[str, str] = {}
-        for bank_id, names in self.catalog.live_snapshot().items():
-            for pc, name in names.items():
-                flat[livenames.key(bank_id, pc)] = name
+        flat = livenames.names_from_snapshot(self.catalog.live_snapshot())
         livenames.save(flat, self._live_path)
 
     def action_search(self) -> None:
@@ -1182,10 +1179,7 @@ def build_parser() -> argparse.ArgumentParser:
     # Replace the --config help text to use the real default path
     from x5 import config as cfg
 
-    for action in parser._actions:
-        if action.dest == "config":
-            action.help = cfg.config_help("x5ded")
-            break
+    cfg.apply_config_help(parser, tool="x5ded")
     parser.add_argument(
         "--live-names",
         "--live",
@@ -1204,15 +1198,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     vincli.validate_common(args)
     from x5 import config as cfg
 
-    # Only touch the per-tool cache when the user did not name a file: an
-    # explicit --config is theirs, and migrating the default behind it would
-    # be a surprise.
-    if getattr(args, "config", None) is None:
-        cfg.migrate_legacy_config("x5ded")
-        import os
-
-        os.makedirs(cfg.config_dir("x5ded"), exist_ok=True)
-
     config_path = getattr(args, "config", None) or cfg.DEFAULT_PATH
 
     if args.demo:
@@ -1228,6 +1213,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         from x5 import bridge as b
 
         b.install_clean_exit()
+        # Only touch the per-tool cache when the user did not name a file: an
+        # explicit --config is theirs, and migrating the default behind it would
+        # be a surprise.
+        if args.config is None:
+            cfg.migrate_legacy_config("x5ded")
+            import os
+
+            os.makedirs(cfg.config_dir("x5ded"), exist_ok=True)
         # The channel on the command line wins; otherwise the one used last
         # time, so it does not have to be given again every run.
         remembered = cfg.load_channel(config_path)

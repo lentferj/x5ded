@@ -481,3 +481,110 @@ class TestChannelPickerUsesChoiceScreen:
             screen.action_cancel()
             await pilot.pause()
             assert app._channel() == original
+
+
+class TestRatingsAndFilter:
+    async def test_rating_filter_at_least(self, tmp_path):
+        from x5.favorites import Favorites
+
+        store = Favorites(str(tmp_path / "f.db"))
+        store.add("A", 1, name="One", rating=4)
+        store.add("A", 2, name="Two", rating=2)
+        store.add("A", 3, name="Three", rating=5)
+        app = X5dedApp(DemoDevice(), catalog=cat.empty(), favorites=store)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.rating_filter = vinsynlib_modals.RatingFilter(stars=4, at_least=True)
+            app._refill_keeping_place()
+            await pilot.pause()
+            assert len(app._current) == 2
+            nums = {e.number for e in app._current}
+            assert nums == {1, 3}
+
+    async def test_rating_filter_exact(self, tmp_path):
+        from x5.favorites import Favorites
+
+        store = Favorites(str(tmp_path / "f.db"))
+        store.add("A", 1, name="One", rating=3)
+        store.add("A", 2, name="Two", rating=3)
+        store.add("A", 3, name="Three", rating=4)
+        app = X5dedApp(DemoDevice(), catalog=cat.empty(), favorites=store)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.rating_filter = vinsynlib_modals.RatingFilter(stars=3, at_least=False)
+            app._refill_keeping_place()
+            await pilot.pause()
+            assert len(app._current) == 2
+            nums = {e.number for e in app._current}
+            assert nums == {1, 2}
+
+    async def test_rating_filter_cleared_restores(self, tmp_path):
+        from x5.favorites import Favorites
+
+        store = Favorites(str(tmp_path / "f.db"))
+        store.add("A", 1, name="One", rating=4)
+        store.add("A", 2, name="Two", rating=1)
+        app = X5dedApp(DemoDevice(), catalog=cat.empty(), favorites=store)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.rating_filter = vinsynlib_modals.RatingFilter(stars=4, at_least=True)
+            app._refill_keeping_place()
+            await pilot.pause()
+            assert len(app._current) == 1
+            app.rating_filter = None
+            app._refill_keeping_place()
+            await pilot.pause()
+            assert len(app._current) == 100
+
+    async def test_v_opens_rating_filter_screen(self, tmp_path):
+        from x5.favorites import Favorites
+
+        store = Favorites(str(tmp_path / "f.db"))
+        app = X5dedApp(DemoDevice(), catalog=cat.empty(), favorites=store)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("V")
+            await pilot.pause()
+            assert isinstance(app.screen, vinsynlib_modals.RatingFilterScreen)
+
+    async def test_asterisk_opens_choice_screen_and_stores(self, tmp_path):
+        from x5.favorites import Favorites
+
+        store = Favorites(str(tmp_path / "f.db"))
+        store.add("A", 0, name="One")
+        app = X5dedApp(DemoDevice(), catalog=cat.empty(), favorites=store)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            table = app.query_one("#slot-table", DataTable)
+            table.move_cursor(row=0)
+            await pilot.pause()
+            await pilot.press("asterisk")
+            await pilot.pause()
+            assert isinstance(app.screen, vinsynlib_modals.ChoiceScreen)
+            screen = app.screen
+            screen._current = 4
+            screen.action_confirm()
+            await pilot.pause()
+            fav = store.get("A", 0)
+            assert fav is not None
+            assert fav.rating == 4
+
+    async def test_asterisk_on_non_favourite_says_press_f_first(self, tmp_path):
+        from x5.favorites import Favorites
+
+        store = Favorites(str(tmp_path / "f.db"))
+        app = X5dedApp(DemoDevice(), catalog=cat.empty(), favorites=store)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            table = app.query_one("#slot-table", DataTable)
+            table.move_cursor(row=0)
+            await pilot.pause()
+            await pilot.press("asterisk")
+            await pilot.pause()
+            status = app.query_one("#status", Static)
+            try:
+                assert "press f first" in str(status.renderable).lower()
+            except Exception:
+                assert "press f first" in str(status.content).lower()
+            fav = store.get("A", 0)
+            assert fav is None

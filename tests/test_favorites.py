@@ -118,6 +118,7 @@ class TestTheLegendIsComplete:
         "right_square_bracket": "]",
         "slash": "/",
         "question_mark": "?",
+        "asterisk": "*",
     }
     IMPLIED = {"enter", "tab"}
 

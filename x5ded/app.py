@@ -64,7 +64,12 @@ from textual.widgets import DataTable, Header, Input, Label, Static
 from vinsynlib import cli as vincli
 from vinsynlib.keys import wrap_blocks  # re-exported: it is in __all__
 from vinsynlib.ui.hints import KeyHints
-from vinsynlib.ui.modals import ChoiceScreen, SearchScreen
+from vinsynlib.ui.modals import (
+    ChoiceScreen,
+    RatingFilter,
+    RatingFilterScreen,
+    SearchScreen,
+)
 from vinsynlib.ui.report import ReportScreen
 from vinsynlib.ui.work import BusyGate, close_when_idle
 from x5 import banks, livenames
@@ -116,6 +121,8 @@ KEY_HINTS = (
     "F favourites view",
     "t tags",
     "n note",
+    "* rating",
+    "V rating filter",
     "S scan",
     "i device",
     "? help",
@@ -186,6 +193,8 @@ class X5dedApp(App):
         Binding("F", "cycle_favorites", "Favourites view"),
         Binding("t", "edit_tags", "Tags"),
         Binding("n", "edit_note", "Note"),
+        Binding("asterisk", "edit_rating", "Rating"),
+        Binding("V", "rating_filter", "Rating filter"),
         Binding("slash", "search", "Search"),
         Binding("i", "device_info", "Device"),
         Binding("question_mark", "help", "Help"),
@@ -219,6 +228,7 @@ class X5dedApp(App):
         #: invented names must never overwrite the real ones.
         self._live_path = live_path
         self.view_mode = VIEW_ALL
+        self.rating_filter: RatingFilter | None = None
         self._lock = threading.RLock()
         self._busy_gate = BusyGate()
         self._exchange = threading.Lock()
@@ -446,14 +456,33 @@ class X5dedApp(App):
             out.extend(e for e in banks.slots(bank_id) if e.number in numbers)
         return out
 
+    def _by_rating(self, entries: List[banks.Slot]) -> List[banks.Slot]:
+        """Keep the slots whose stored rating matches the filter."""
+        if self.rating_filter is None:
+            return entries
+        out: List[banks.Slot] = []
+        for entry in entries:
+            if self.favorites is None:
+                rating = 0
+            else:
+                fav = self.favorites.get(entry.bank_id, entry.number)
+                rating = fav.rating if fav is not None else 0
+            if self.rating_filter.at_least:
+                if rating >= self.rating_filter.stars:
+                    out.append(entry)
+            elif rating == self.rating_filter.stars:
+                out.append(entry)
+        return out
+
     def _visible(self, bank_id: str) -> List[banks.Slot]:
         if self.view_mode == VIEW_ALL_FAVOURITES:
-            return self._all_favourites()
-        entries = banks.slots(bank_id)
-        if self.view_mode == VIEW_BANK_FAVOURITES:
-            marked = self._favorite_keys(bank_id)
-            entries = [e for e in entries if e.number in marked]
-        return entries
+            entries = self._all_favourites()
+        else:
+            entries = banks.slots(bank_id)
+            if self.view_mode == VIEW_BANK_FAVOURITES:
+                marked = self._favorite_keys(bank_id)
+                entries = [e for e in entries if e.number in marked]
+        return self._by_rating(entries)
 
     def _cursor_entry(self):
         """The row under the cursor, or None."""
@@ -590,6 +619,56 @@ class X5dedApp(App):
             self.notify_status("note set")
 
         self.push_screen(PromptScreen("Note:", existing.note), apply)
+
+    def action_edit_rating(self) -> None:
+        """Set the favourite's star rating. Sends no MIDI."""
+        where, existing = self._favourite_under_cursor()
+        if where is None or self.favorites is None:
+            return
+        if existing is None:
+            self.notify_status("not a favourite yet -- press f first", refused=True)
+            return
+
+        current = existing.rating if existing.rating is not None else 0
+
+        def apply(choice):
+            if choice is None:
+                return
+            self.favorites.set_rating(where[0], where[1], choice)
+            self._refill_keeping_place()
+            self.notify_status(f"rating {choice}")
+
+        self.push_screen(
+            ChoiceScreen(
+                "Rating (0-5)",
+                ["0 (none)", "1 ★", "2 ★★", "3 ★★★", "4 ★★★★", "5 ★★★★★"],
+                current=current,
+            ),
+            apply,
+        )
+
+    def action_rating_filter(self) -> None:
+        """Choose which star ratings the slot pane shows. Sends no MIDI."""
+        if self.favorites is None:
+            self.notify_status("no favourites database")
+            return
+        current = self.rating_filter or RatingFilter(stars=0, at_least=False)
+
+        def apply(value):
+            if value is None:
+                return
+            if value.stars == 0 and value.at_least:
+                self.rating_filter = None
+                self.notify_status("rating filter cleared")
+            else:
+                self.rating_filter = value
+                if value.at_least:
+                    self.notify_status(f"rating filter: at least {value.stars} star(s)")
+                else:
+                    self.notify_status(f"rating filter: exactly {value.stars} star(s)")
+            self._refill_keeping_place()
+
+        self.push_screen(RatingFilterScreen(current), apply)
 
     def action_cycle_favorites(self) -> None:
         """Step: all programs -> this bank's favourites -> every favourite.

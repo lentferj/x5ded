@@ -76,7 +76,9 @@ def test_the_legend_matches_the_family() -> None:
     # legend is a promise about which keys work, and this one does. The one
     # extra is the scan key: reading every dumpable bank is a whole-device
     # action, so it belongs in the legend beside `r`.
-    assert not conformance.check_legend(KEY_HINTS, extras=("S scan",))
+    assert not conformance.check_legend(
+        KEY_HINTS, extras=("* rating", "V rating filter", "S scan")
+    )
 
 
 def test_the_vocabulary_is_declared() -> None:

@@ -1,0 +1,220 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  x5ded contributors
+#
+# This file is part of x5ded.
+
+"""The real X5Bridge write methods, driven through a fake MIDI layer.
+
+No real port is opened: ``request`` and ``read_bank_dump`` are replaced with
+a small simulator that records frames and keeps a bank in memory.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from x5 import bridge as b
+from x5 import dumps
+from x5 import messages as m
+from x5.dumps import BulkDump
+
+
+class FakeIO:
+    """Records outgoing frames and answers the write sequence."""
+
+    def __init__(self, *, nak: bool = False, corrupt: bool = False) -> None:
+        self.channel = 0
+        self.timeout = 0.01
+        self.sent: list[bytes] = []
+        self.nak = nak
+        self.corrupt = corrupt
+        self.pending_a: bytes | None = None
+        self.pending_c: bytes | None = None
+        self.pending_55: bytes | None = None
+        self.pending_68: bytes | None = None
+        self.bank_a = [bytes(dumps.PROGRAM_RECORD)] * 100
+        self.bank_c = [bytes(dumps.COMBINATION_RECORD)] * 100
+
+    def _reply(self, ack: int) -> m.Packet:
+        if self.nak:
+            raise b.DeviceRefused(m.Function.DATA_LOAD_ERROR)
+        return m.Packet(channel=0, function=ack, payload=b"")
+
+    def request(  # noqa: PLR0911 - one return per simulated message
+        self, outgoing: bytes, wanted: int, *, timeout=None
+    ) -> m.Packet:
+        self.sent.append(outgoing)
+        packet = m.parse(outgoing)
+        if packet is None:
+            raise ValueError("fake cannot parse the outgoing frame")
+
+        if packet.function == m.Function.PROGRAM_DUMP:
+            self.pending_a = m.unpack7(packet.payload)
+            return self._reply(m.Function.DATA_LOAD_COMPLETED)
+        if packet.function == m.Function.PROGRAM_WRITE_REQUEST:
+            destination = packet.payload[1]
+            assert self.pending_a is not None
+            self.bank_a[destination] = (
+                bytes(dumps.PROGRAM_RECORD) if self.corrupt else self.pending_a
+            )
+            return self._reply(m.Function.WRITE_COMPLETED)
+        if packet.function == m.Function.COMBINATION_PARAMETER_DUMP:
+            self.pending_c = m.unpack7(packet.payload)
+            return self._reply(m.Function.DATA_LOAD_COMPLETED)
+        if packet.function == m.Function.COMBINATION_WRITE_REQUEST:
+            destination = packet.payload[1]
+            assert self.pending_c is not None
+            self.bank_c[destination] = (
+                bytes(dumps.COMBINATION_RECORD) if self.corrupt else self.pending_c
+            )
+            return self._reply(m.Function.WRITE_COMPLETED)
+        if packet.function == m.Function.MULTI_SETUP_DUMP:
+            self.pending_55 = packet.payload
+            return self._reply(m.Function.DATA_LOAD_COMPLETED)
+        if packet.function == m.Function.MULTI_DUMP:
+            self.pending_68 = m.unpack7(packet.payload)
+            return self._reply(m.Function.DATA_LOAD_COMPLETED)
+        if packet.function == m.Function.MULTI_SETUP_DUMP_REQUEST:
+            return m.Packet(
+                channel=0,
+                function=m.Function.MULTI_SETUP_DUMP,
+                payload=self.pending_55 or bytes(35),
+            )
+        if packet.function == m.Function.MULTI_SETUP_EXP_DUMP_REQUEST:
+            body = self.pending_68 or bytes(208)
+            return m.Packet(
+                channel=0,
+                function=m.Function.MULTI_DUMP,
+                payload=m.pack7(body),
+            )
+        raise AssertionError(f"unexpected function {packet.function:#04x}")
+
+    def read_bank_dump(self, bank_id: str, *, timeout=None) -> BulkDump:
+        if bank_id == "A":
+            return BulkDump(
+                function=m.Function.ALL_PROGRAM_DUMP,
+                bank_id="A",
+                leading=0,
+                record_size=dumps.PROGRAM_RECORD,
+                records=tuple(self.bank_a),
+            )
+        if bank_id == "C":
+            return BulkDump(
+                function=m.Function.ALL_COMBINATION_DUMP,
+                bank_id="C",
+                leading=0,
+                record_size=dumps.COMBINATION_RECORD,
+                records=tuple(self.bank_c),
+            )
+        raise LookupError(bank_id)
+
+
+def make_bridge(io: FakeIO) -> b.X5Bridge:
+    bridge = b.X5Bridge.__new__(b.X5Bridge)
+    bridge.channel = 0
+    bridge.timeout = 0.01
+    bridge.request = io.request  # type: ignore[method-assign]
+    bridge.read_bank_dump = io.read_bank_dump  # type: ignore[method-assign]
+    return bridge
+
+
+def program_record(name: str = "Book Name") -> bytes:
+    record = bytearray((index * 3) % 128 for index in range(dumps.PROGRAM_RECORD))
+    record[:10] = name.ljust(10)[:10].encode("ascii")
+    return bytes(record)
+
+
+def combination_record(name: str = "Amber Keys") -> bytes:
+    record = bytearray((index * 5) % 128 for index in range(dumps.COMBINATION_RECORD))
+    record[:10] = name.ljust(10)[:10].encode("ascii")
+    return bytes(record)
+
+
+class TestProgramWrite:
+    def test_success_order_and_read_back(self) -> None:
+        io = FakeIO()
+        bridge = make_bridge(io)
+        record = program_record()
+        bridge.write_program_record(record, 7)
+        assert len(io.sent) == 2
+        assert m.parse(io.sent[0]).function == m.Function.PROGRAM_DUMP
+        assert m.parse(io.sent[1]).function == m.Function.PROGRAM_WRITE_REQUEST
+        assert io.bank_a[7] == record
+
+    def test_nak_stops_before_the_write_request(self) -> None:
+        io = FakeIO(nak=True)
+        bridge = make_bridge(io)
+        with pytest.raises(b.DeviceRefused):
+            bridge.write_program_record(program_record(), 7)
+        assert len(io.sent) == 1
+        assert m.parse(io.sent[0]).function == m.Function.PROGRAM_DUMP
+
+    def test_read_back_mismatch_is_reported(self) -> None:
+        io = FakeIO(corrupt=True)
+        bridge = make_bridge(io)
+        with pytest.raises(b.WriteVerificationError):
+            bridge.write_program_record(program_record(), 7)
+
+    def test_bad_size_and_destination(self) -> None:
+        bridge = make_bridge(FakeIO())
+        with pytest.raises(ValueError):
+            bridge.write_program_record(bytes(163), 0)
+        with pytest.raises(ValueError):
+            bridge.write_program_record(program_record(), 100)
+
+
+class TestCombinationWrite:
+    def test_success_order_and_read_back(self) -> None:
+        io = FakeIO()
+        bridge = make_bridge(io)
+        record = combination_record()
+        bridge.write_combination_record(record, 12)
+        assert len(io.sent) == 2
+        assert m.parse(io.sent[0]).function == m.Function.COMBINATION_PARAMETER_DUMP
+        assert m.parse(io.sent[1]).function == m.Function.COMBINATION_WRITE_REQUEST
+        assert io.bank_c[12] == record
+
+    def test_nak_stops_before_the_write_request(self) -> None:
+        io = FakeIO(nak=True)
+        bridge = make_bridge(io)
+        with pytest.raises(b.DeviceRefused):
+            bridge.write_combination_record(combination_record(), 12)
+        assert len(io.sent) == 1
+
+    def test_read_back_mismatch_is_reported(self) -> None:
+        io = FakeIO(corrupt=True)
+        bridge = make_bridge(io)
+        with pytest.raises(b.WriteVerificationError):
+            bridge.write_combination_record(combination_record(), 12)
+
+    def test_bad_size_and_destination(self) -> None:
+        bridge = make_bridge(FakeIO())
+        with pytest.raises(ValueError):
+            bridge.write_combination_record(bytes(135), 0)
+        with pytest.raises(ValueError):
+            bridge.write_combination_record(combination_record(), 100)
+
+
+class TestMultiWrite:
+    def test_multi_setup_round_trip(self) -> None:
+        io = FakeIO()
+        bridge = make_bridge(io)
+        payload = bytes(range(35))
+        bridge.write_multi_setup(payload)
+        assert io.pending_55 == payload
+        assert m.parse(io.sent[0]).function == m.Function.MULTI_SETUP_DUMP
+
+    def test_multi_exp_round_trip(self) -> None:
+        io = FakeIO()
+        bridge = make_bridge(io)
+        body = bytes((index * 7) % 128 for index in range(208))
+        bridge.write_multi_exp(body)
+        assert io.pending_68 == body
+        assert m.parse(io.sent[0]).function == m.Function.MULTI_DUMP
+
+    def test_multi_sizes_are_checked(self) -> None:
+        bridge = make_bridge(FakeIO())
+        with pytest.raises(ValueError):
+            bridge.write_multi_setup(bytes(34))
+        with pytest.raises(ValueError):
+            bridge.write_multi_exp(bytes(207))

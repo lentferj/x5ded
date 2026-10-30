@@ -63,6 +63,7 @@ from x5 import banks
 from x5 import config as cfg
 from x5 import dumps
 from x5 import messages as m
+from x5 import write
 
 __all__ = [
     "SEND_GAP",
@@ -75,6 +76,7 @@ __all__ = [
     "DeviceNotFound",
     "AmbiguousDevice",
     "DeviceIdentity",
+    "WriteVerificationError",
     "list_ports",
     "bidirectional_ports",
     "likely_korg_ports",
@@ -135,6 +137,10 @@ class DeviceNotFound(DeviceError):
     Distinct from :class:`DeviceRefused` for the same reason that is: a
     refusal is proof the cable and the unit are fine.
     """
+
+
+class WriteVerificationError(DeviceError):
+    """The write was acknowledged but the read-back does not match."""
 
 
 class AmbiguousDevice(DeviceError):
@@ -675,3 +681,160 @@ class X5Bridge:
             raise ValueError(f"channel {target} is outside 0-15")
         self._out.send_message([0xC0 | target, entry.program_change])
         time.sleep(SEND_GAP)
+
+    # --- write-side operations -------------------------------------------------
+
+    def write_program_record(
+        self, record: bytes, destination: int, *, timeout: Optional[float] = None
+    ) -> None:
+        """Write a program record to internal memory at ``destination`` (0-99).
+
+        The two-message write sequence:
+
+        1. PROGRAM PARAMETER DUMP (0x40) → DATA LOAD COMPLETED (0x23) / ERROR (0x24)
+        2. PROGRAM WRITE REQUEST (0x11) → WRITE COMPLETED (0x21) / ERROR (0x22)
+
+        Then read back and verify the write.
+        """
+        if not 0 <= destination <= 99:
+            raise ValueError(f"program destination must be 0-99, got {destination}")
+        if len(record) != dumps.PROGRAM_RECORD:
+            raise ValueError(
+                f"program record must be {dumps.PROGRAM_RECORD} bytes, "
+                f"got {len(record)}"
+            )
+
+        # Message 1: dump into edit buffer
+        dump_frame = write.program_parameter_dump(record, self.channel)
+        self.request(dump_frame, m.Function.DATA_LOAD_COMPLETED, timeout=timeout)
+
+        # Message 2: write to internal memory
+        write_frame = write.program_write_request(destination, self.channel)
+        self.request(write_frame, m.Function.WRITE_COMPLETED, timeout=timeout)
+
+        # Read back and verify
+        bulk = self.read_bank_dump("A", timeout=timeout)
+        if bulk.record_size != dumps.PROGRAM_RECORD:
+            raise WriteVerificationError("read-back bank has wrong record size")
+        if destination >= len(bulk.records):
+            raise WriteVerificationError(
+                f"read-back bank has only {len(bulk.records)} records"
+            )
+
+        read_record = bulk.records[destination]
+        if len(read_record) != len(record):
+            raise WriteVerificationError(
+                f"record[{destination}] length mismatch: "
+                f"sent {len(record)} bytes, read {len(read_record)}"
+            )
+        if read_record != record:
+            # Find first differing byte
+            for i, (a, b) in enumerate(zip(record, read_record, strict=True)):
+                if a != b:
+                    raise WriteVerificationError(
+                        f"record[{destination}] byte {i} differs: "
+                        f"sent {a:#04x} != read {b:#04x}"
+                    )
+            # If all bytes match but lengths differ
+            raise WriteVerificationError(f"record[{destination}] length mismatch")
+
+    def write_combination_record(
+        self, record: bytes, destination: int, *, timeout: Optional[float] = None
+    ) -> None:
+        """Write a combination record to internal memory at ``destination`` (0-99).
+
+        Similar to :meth:`write_program_record` but for combination data.
+        """
+        if not 0 <= destination <= 99:
+            raise ValueError(f"combination destination must be 0-99, got {destination}")
+        if len(record) != dumps.COMBINATION_RECORD:
+            raise ValueError(
+                f"combination record must be {dumps.COMBINATION_RECORD} bytes, "
+                f"got {len(record)}"
+            )
+
+        # Message 1: dump into edit buffer
+        dump_frame = write.combination_parameter_dump(record, self.channel)
+        self.request(dump_frame, m.Function.DATA_LOAD_COMPLETED, timeout=timeout)
+
+        # Message 2: write to internal memory
+        write_frame = write.combination_write_request(destination, self.channel)
+        self.request(write_frame, m.Function.WRITE_COMPLETED, timeout=timeout)
+
+        # Read back and verify
+        bulk = self.read_bank_dump("C", timeout=timeout)
+        if bulk.record_size != dumps.COMBINATION_RECORD:
+            raise WriteVerificationError("read-back bank has wrong record size")
+        if destination >= len(bulk.records):
+            raise WriteVerificationError(
+                f"read-back bank has only {len(bulk.records)} records"
+            )
+
+        read_record = bulk.records[destination]
+        if len(read_record) != len(record):
+            raise WriteVerificationError(
+                f"combination record[{destination}] length mismatch: "
+                f"sent {len(record)} bytes, read {len(read_record)}"
+            )
+        if read_record != record:
+            for i, (a, b) in enumerate(zip(record, read_record, strict=True)):
+                if a != b:
+                    raise WriteVerificationError(
+                        f"combination record[{destination}] byte {i} differs: "
+                        f"sent {a:#04x} != read {b:#04x}"
+                    )
+            raise WriteVerificationError(
+                f"combination record[{destination}] length mismatch"
+            )
+
+    def write_multi_setup(
+        self, payload: bytes, *, timeout: Optional[float] = None
+    ) -> None:
+        """Write a Multi Setup payload (35 bytes) into the edit buffer.
+
+        **No internal storage:** the X5DR does not write Multi setups to memory.
+        This loads the data into the edit buffer for later upload via the unit.
+        """
+        if len(payload) != 35:
+            raise ValueError(
+                f"multi setup payload must be 35 bytes, got {len(payload)}"
+            )
+
+        # Message 1: dump into edit buffer
+        dump_frame = write.multi_setup_dump(payload, self.channel)
+        self.request(dump_frame, m.Function.DATA_LOAD_COMPLETED, timeout=timeout)
+
+        # Read back and verify
+        packet = self.request(
+            m.multi_setup_request(self.channel),
+            m.Function.MULTI_SETUP_DUMP,
+            timeout=timeout,
+        )
+        read_payload = packet.payload
+        if read_payload != payload:
+            raise WriteVerificationError("multi setup read-back mismatch")
+
+    def write_multi_exp(self, body: bytes, *, timeout: Optional[float] = None) -> None:
+        """Write a Multi Expansion payload (208 bytes) into the edit buffer.
+
+        **No internal storage:** the X5DR does not write Multi setups to memory.
+        This loads the data into the edit buffer for later upload via the unit.
+        """
+        if len(body) != 208:
+            raise ValueError(f"multi exp body must be 208 bytes, got {len(body)}")
+
+        # Message 1: dump into edit buffer
+        dump_frame = write.multi_exp_dump(body, self.channel)
+        self.request(dump_frame, m.Function.DATA_LOAD_COMPLETED, timeout=timeout)
+
+        # Read back and verify
+        packet = self.request(
+            m.multi_dump_request(self.channel), m.Function.MULTI_DUMP, timeout=timeout
+        )
+        read_data = m.unpack7(packet.payload)
+        if len(read_data) != 208:
+            raise WriteVerificationError(
+                f"multi exp read-back has wrong size: {len(read_data)}"
+            )
+        if read_data != body:
+            raise WriteVerificationError("multi exp read-back mismatch")

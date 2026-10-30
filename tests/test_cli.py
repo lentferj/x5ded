@@ -270,3 +270,193 @@ def test_rename_backup_failure_aborts(tmp_path, monkeypatch) -> None:
     with pytest.raises(RuntimeError):
         cli._cmd_rename(FakeDevice(), args)
     assert len(written) == 0  # no write happened
+
+
+def test_cmd_backup_bank_prints_path_and_creates_json(tmp_path, capsys, monkeypatch):
+    from x5 import backup
+
+    written_paths = []
+
+    class FakeDevice:
+        description = "fake"
+
+        def read_bank_dump(self, bank_id):
+            from x5 import banks, dumps
+            from x5 import messages as m
+
+            if bank_id == "A":
+                record_size = dumps.PROGRAM_RECORD
+                records = tuple(
+                    bytes([i % 256] + [0] * (record_size - 1))
+                    for i in range(banks.bank("A").count)
+                )
+                return dumps.BulkDump(
+                    function=m.Function.ALL_PROGRAM_DUMP,
+                    bank_id="A",
+                    leading=0,
+                    record_size=record_size,
+                    records=records,
+                )
+            raise LookupError
+
+    backup_dir = tmp_path / "bd"
+    backup_dir.mkdir()
+
+    def fake_save(  # noqa: PLR0913
+        *,
+        kind,
+        slot,
+        name,
+        device_id,
+        source,
+        blocks,
+        directory=None,
+    ):
+        p = backup_dir / "out.json"
+        # Write a valid backup json
+        import json
+
+        from vinsynlib import backup as vbackup
+
+        payload = {
+            "format": 1,
+            "kind": kind,
+            "slot": slot,
+            "name": name,
+            "saved": 123456.0,
+            "device_id": device_id,
+            "source": source,
+            "blocks": vbackup._encode_blocks(blocks),
+        }
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+        written_paths.append(str(p))
+        return str(p)
+
+    monkeypatch.setattr(backup, "save", fake_save)
+
+    args = argparse.Namespace(bank="A", number=None)
+    cli._cmd_backup(FakeDevice(), args)
+    out = capsys.readouterr().out.strip()
+    assert out
+    assert len(written_paths) == 1
+    # Created a JSON
+    import os
+
+    assert os.path.exists(written_paths[0])
+    assert written_paths[0].endswith(".json")
+
+
+def test_cmd_restore_without_allow_write_exits_gate(capsys):
+    class FakeDevice:
+        pass
+
+    with pytest.raises(SystemExit) as exc:
+        cli._cmd_restore(
+            FakeDevice(), argparse.Namespace(allow_write=False, path="/x/y.json")
+        )
+    assert (
+        str(exc.value)
+        == "error: the write gate is locked; pass --allow-write to restore"
+    )
+
+
+def test_cmd_restore_with_allow_write_writes_blocks_and_backs_up_first(
+    tmp_path, capsys, monkeypatch
+):
+    from x5 import writeflow
+
+    backups_made = []
+
+    def fake_backup_bank(dev, bank_id, directory=None):
+        backups_made.append(bank_id)
+        return str(tmp_path / f"pre_{bank_id}.json")
+
+    monkeypatch.setattr(writeflow, "backup_bank", fake_backup_bank)
+
+    written = []
+
+    class FakeDevice:
+        description = "fake"
+
+        def write_program_record(self, rec, pc):
+            written.append(("prog", bytes(rec), pc))
+
+        def write_combination_record(self, rec, pc):
+            written.append(("comb", bytes(rec), pc))
+
+    # Create a backup file
+    from vinsynlib.backup import Backup
+
+    b = Backup(
+        kind="bank",
+        slot="A",
+        name="Bank A",
+        saved=1.0,
+        device_id="x",
+        source="y",
+        blocks={"A:000": bytes([9, 9, 9]), "A:005": bytes([1, 2, 3])},
+    )
+    p = tmp_path / "b.json"
+    import json
+
+    from vinsynlib import backup as vbackup
+
+    payload = {
+        "format": 1,
+        "kind": b.kind,
+        "slot": b.slot,
+        "name": b.name,
+        "saved": b.saved,
+        "device_id": b.device_id,
+        "source": b.source,
+        "blocks": vbackup._encode_blocks(b.blocks),
+    }
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(payload, f)
+
+    args = argparse.Namespace(allow_write=True, path=str(p))
+    cli._cmd_restore(FakeDevice(), args)
+    out = capsys.readouterr().out
+    assert "restored 2 block(s)" in out
+    assert len(backups_made) == 1  # backed up current bank first
+    assert backups_made[0] == "A"
+    assert len(written) == 2
+
+
+def test_cmd_restore_bank_g_refused(tmp_path):
+    from vinsynlib.backup import Backup
+
+    class FakeDevice:
+        description = "fake"
+
+    b = Backup(
+        kind="bank",
+        slot="G",
+        name="Bank G",
+        saved=1.0,
+        device_id="x",
+        source="y",
+        blocks={"G:000": bytes([1, 2, 3])},
+    )
+    p = tmp_path / "g.json"
+    import json
+
+    from vinsynlib import backup as vbackup
+
+    payload = {
+        "format": 1,
+        "kind": b.kind,
+        "slot": b.slot,
+        "name": b.name,
+        "saved": b.saved,
+        "device_id": b.device_id,
+        "source": b.source,
+        "blocks": vbackup._encode_blocks(b.blocks),
+    }
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(payload, f)
+
+    args = argparse.Namespace(allow_write=True, path=str(p))
+    with pytest.raises(LookupError, match="cannot be dumped"):
+        cli._cmd_restore(FakeDevice(), args)

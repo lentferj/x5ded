@@ -26,7 +26,7 @@ import os
 
 import pytest
 
-from x5 import dumps, writeflow
+from x5 import dumps, undo, writeflow
 from x5 import messages as m
 
 pytestmark = pytest.mark.skipif(
@@ -58,3 +58,33 @@ def test_rename_a99_and_restore(device) -> None:
         device.write_program_record(original, 99)
         bank3 = device.read_bank_dump("A")
         assert bank3.records[99] == original
+
+
+def test_rename_then_undo(device) -> None:
+    """Rename A99, undo through the family's log, verify the original."""
+    bank = device.read_bank_dump("A")
+    original = bank.records[99]
+    assert len(original) == dumps.PROGRAM_RECORD
+    writeflow.backup_bank(device, "A")
+
+    new = bytearray(original)
+    new[: m.NAME_LEN] = bytes(m.encode_name("Undo Test"))
+
+    def apply(record: undo.Record) -> bool:
+        device.write_program_record(record.payload, 99)
+        return True
+
+    log = undo.make_log(apply_hook=apply)
+    log.push(undo.Record(label="rename A99", payload=original))
+
+    try:
+        device.write_program_record(bytes(new), 99)
+        assert device.read_bank_dump("A").records[99][: m.NAME_LEN] == bytes(
+            m.encode_name("Undo Test")
+        )
+        result = log.undo()
+        assert "undid 1" in result
+        assert device.read_bank_dump("A").records[99] == original
+    finally:
+        device.write_program_record(original, 99)
+        assert device.read_bank_dump("A").records[99] == original

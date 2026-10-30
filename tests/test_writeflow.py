@@ -185,3 +185,65 @@ class TestBackupSlot:
             pytest.raises(RuntimeError, match="Simulated save failure"),
         ):
             backup_slot(device, "A", 5)
+
+
+class TestRestoreBackup:
+    def test_restore_backup_writes_each_block_and_backs_up_first(
+        self, tmp_path, monkeypatch
+    ):
+        from vinsynlib.backup import Backup
+        from x5 import writeflow
+
+        device = FakeDevice("A")
+        written = []
+        backups_made = []
+
+        def fake_backup_bank(dev, bank_id, directory=None):
+            backups_made.append((dev, bank_id))
+            return str(tmp_path / f"pre_{bank_id}.json")
+
+        monkeypatch.setattr(writeflow, "backup_bank", fake_backup_bank)
+
+        def fake_write_program(rec, pc):
+            written.append(("prog", bytes(rec), pc))
+
+        device.write_program_record = fake_write_program  # type: ignore
+
+        b = Backup(
+            kind="bank",
+            slot="A",
+            name="Bank A",
+            saved=123456,
+            device_id="x",
+            source="y",
+            blocks={
+                "A:000": bytes([1, 2, 3, 4]),
+                "A:001": bytes([5, 6, 7, 8]),
+            },
+        )
+        count = writeflow.restore_backup(device, b)
+        assert count == 2
+        assert len(backups_made) == 1
+        assert backups_made[0][1] == "A"
+        assert len(written) == 2
+
+    def test_bank_g_block_refused_before_any_write(self):
+        from vinsynlib.backup import Backup
+        from x5 import writeflow
+
+        device = FakeDevice("A")
+        written = []
+        device.write_program_record = lambda rec, pc: written.append((rec, pc))  # type: ignore
+
+        b = Backup(
+            kind="bank",
+            slot="G",
+            name="Bank G",
+            saved=123456,
+            device_id="x",
+            source="y",
+            blocks={"G:000": bytes([1, 2, 3, 4])},
+        )
+        with pytest.raises(LookupError, match="cannot be dumped"):
+            writeflow.restore_backup(device, b)
+        assert written == []

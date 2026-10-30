@@ -27,7 +27,7 @@ import sys
 from typing import Callable, Dict, List, Optional
 
 from vinsynlib import cli, midi, render
-from x5 import banks, livenames, writeflow
+from x5 import backup, banks, livenames, writeflow
 from x5 import catalog as cat
 from x5 import messages as m
 
@@ -196,12 +196,30 @@ def _cmd_rename(device, args) -> None:
     dump = device.read_bank_dump(args.bank)
     record = bytearray(dump.records[entry.program_change])
     record[: m.NAME_LEN] = m.encode_name(args.name)
-    backup = writeflow.backup_slot(device, args.bank, entry.number)
+    backup_path = writeflow.backup_slot(device, args.bank, entry.number)
     if entry.bank.kind == "program":
         device.write_program_record(bytes(record), entry.program_change)
     else:
         device.write_combination_record(bytes(record), entry.program_change)
-    print(f"renamed {entry.display} to {args.name!r}; backup {backup}")
+    print(f"renamed {entry.display} to {args.name!r}; backup {backup_path}")
+
+
+def _cmd_backup(device, args) -> None:
+    if args.number is None:
+        path = writeflow.backup_bank(device, args.bank)
+    else:
+        path = writeflow.backup_slot(device, args.bank, args.number)
+    print(path)
+
+
+def _cmd_restore(device, args) -> None:
+    if not getattr(args, "allow_write", False):
+        raise SystemExit(
+            "error: the write gate is locked; pass --allow-write to restore"
+        )
+    backup_obj = backup.load(args.path)
+    count = writeflow.restore_backup(device, backup_obj)
+    print(f"restored {count} block(s) from {args.path}")
 
 
 def _cmd_scan(device, args) -> None:
@@ -240,6 +258,8 @@ _COMMANDS: Dict[str, Callable] = {
     "select": _cmd_select,
     "scan": _cmd_scan,
     "rename": _cmd_rename,
+    "backup": _cmd_backup,
+    "restore": _cmd_restore,
 }
 
 _OFFLINE = {"banks", "list", "find", "ports"}
@@ -303,6 +323,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("bank", choices=banks.bank_ids())
     sp.add_argument("number", type=int)
     sp.add_argument("--name", required=True)
+    sp = sub.add_parser("backup", help="backup a bank or slot")
+    sp.add_argument("bank", choices=banks.bank_ids())
+    sp.add_argument("number", nargs="?", type=int)
+    sp = sub.add_parser("restore", help="restore from backup")
+    sp.add_argument("path")
     return parser
 
 

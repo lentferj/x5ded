@@ -467,9 +467,16 @@ alike. Worth doing as shared work rather than five times over.
 
 ## Delta closure, 2026-10-29
 
-This branch closes: version gate, config_dir, catalog keys, livenames,
-build_of, ui.report, ui.work, spec, render, scan, rating filter, hardware
-suite, CI, screenshots, README.
+The `delta-closure` branch closed: version gate at vinsynlib 0.4.2,
+config_dir, catalog keys, livenames, build_of, ui.report, ui.work, spec,
+render, scan, rating filter and setter, the read-only hardware suite, CI,
+screenshots, and the README/docs pass.
+
+The hardware suite ran against the attached X5DR: 7 passed, 1 skipped. The
+skip is the current-program dump, which the unit refuses with `data load
+error` in its current mode; the 164-byte record is covered by the Bank A
+bulk test instead. No writes were sent.
 
 Deliberately out of scope: the P3 write path (undo, backup/restore,
-multi/FX/per-channel edit, parameter write) and `.sqs` import.
+multi/FX/per-channel edit, parameter write) and `.sqs` import. The `.sqs`
+data is available in the owner's folder if that shared gap is ever taken up.

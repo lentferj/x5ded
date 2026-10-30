@@ -50,6 +50,12 @@ class TestLiveRoundTrip:
         assert "ignoring" in capsys.readouterr().err
 
 
+class TestSnapshot:
+    def test_names_from_snapshot_flattens(self):
+        flat = livenames.names_from_snapshot({"A": {0: "One"}, "G": {1: "Two"}})
+        assert flat == {"A:000": "One", "G:001": "Two"}
+
+
 class TestDefaultPath:
     def test_default_path_ends_with_live_names_json(self, tmp_path, monkeypatch):
         monkeypatch.setattr(favorites, "data_dir", lambda: str(tmp_path))

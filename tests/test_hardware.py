@@ -101,15 +101,23 @@ def test_current_program_size(device) -> None:
 
     The X5DR refuses this request with "data load error" in some modes --
     notably when it is not sitting in Program mode -- so a refusal is a
-    skip with the unit's own reason, not a failure. The bulk record size is
-    covered by the test above.
+    skip with the unit's own reason, not a failure. A timeout is a different
+    outcome: nothing came back and nothing said no, which points at the
+    cable, the channel or SysEx reception. The bulk record size is covered
+    by the test above.
     """
     try:
         data = device.current_program()
-    except (bridge.DeviceRefused, TimeoutError) as exc:
+    except bridge.DeviceRefused as exc:
         pytest.skip(
             f"the unit refused the current-program dump ({exc}); this is "
             "mode-dependent, not a fault in the read path"
+        )
+    except TimeoutError as exc:
+        pytest.skip(
+            f"nothing came back and nothing said no for the current-program "
+            f"dump ({exc}); this is silence, not a refusal -- check the "
+            "cable, the global channel and SysEx reception"
         )
     assert isinstance(data, (bytes, bytearray))
     assert len(data) == dumps.PROGRAM_RECORD

@@ -164,6 +164,19 @@ def test_migrate_legacy_config(tmp_path, monkeypatch):
     )
 
 
+def test_apply_config_help_names_the_tool_default():
+    """The shared helper sets the --config help to this tool's real path."""
+    import argparse
+
+    from x5 import config as cfg
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", default=None)
+    cfg.apply_config_help(parser, "x5ded")
+    action = next(a for a in parser._actions if a.dest == "config")
+    assert action.help == cfg.config_help("x5ded")
+
+
 def test_explicit_config_wins_over_default():
     """An explicit --config argument should win over the default."""
     from x5ded.cli import build_parser

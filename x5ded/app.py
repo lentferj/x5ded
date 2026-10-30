@@ -69,7 +69,7 @@ from vinsynlib.ui.work import BusyGate, close_when_idle
 from x5 import banks, livenames
 from x5 import catalog as cat
 
-from .buildinfo import build_line
+from .buildinfo import build_epilog, build_line
 
 # The legend's wrapping and the widget that draws it are the family's; see
 # src/vinsynlib/keys.py and src/vinsynlib/ui/hints.py, which carry the
@@ -936,7 +936,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = vincli.make_parser(
         prog="x5ded",
         description="Browse a Korg X5D/X5DR's sounds.",
-        epilog=build_line(),
+        epilog=build_epilog(),
     )
     # channel=False: the number this tool wants is the unit's own global
     # channel (--device-channel), and on this instrument that number is also

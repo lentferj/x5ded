@@ -17,9 +17,10 @@ screen cannot drift apart about which build is running. The facts come from
 
 from __future__ import annotations
 
+from vinsynlib import spec
 from vinsynlib.build import build_of
 
-__all__ = ["build_line"]
+__all__ = ["build_epilog", "build_line"]
 
 
 def build_line() -> str:
@@ -41,3 +42,18 @@ def build_line() -> str:
             where += f" ({build.commit[:7]}{tagged})"
         parts.append(f"{name} {where}")
     return "built from " + " and ".join(parts)
+
+
+def build_epilog() -> str:
+    """The shared ``--help`` epilog: the build, then the exit codes.
+
+    The numbers come from :mod:`vinsynlib.spec`, so the two front ends and
+    the family cannot drift about what an exit code means.
+    """
+    return (
+        f"{build_line()}\n\n"
+        "exit codes:\n"
+        f"  {spec.EXIT_OK}  it worked\n"
+        f"  {spec.EXIT_ERROR}  it did not work (error: ... on stderr)\n"
+        f"  {spec.EXIT_USAGE}  the command line itself was wrong"
+    )

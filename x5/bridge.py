@@ -51,6 +51,7 @@ dump that never arrives.
 
 from __future__ import annotations
 
+import contextlib
 import signal
 import sys
 import time
@@ -684,6 +685,20 @@ class X5Bridge:
 
     # --- write-side operations -------------------------------------------------
 
+    def _set_mode(self, mode: int, *, timeout: Optional[float] = None) -> None:
+        """Ask the unit to switch mode; the reply is DATA LOAD COMPLETED.
+
+        The write requests are accepted only in the matching edit mode:
+        Program Edit (3) for programs, Combination Edit (1) for combinations,
+        Multi (4) for the Multi setup. The mode change is part of the write
+        fence, not a data write.
+        """
+        self.request(
+            m.mode_change(mode, self.channel),
+            m.Function.DATA_LOAD_COMPLETED,
+            timeout=timeout,
+        )
+
     def write_program_record(
         self, record: bytes, destination: int, *, timeout: Optional[float] = None
     ) -> None:
@@ -704,13 +719,19 @@ class X5Bridge:
                 f"got {len(record)}"
             )
 
-        # Message 1: dump into edit buffer
-        dump_frame = write.program_parameter_dump(record, self.channel)
-        self.request(dump_frame, m.Function.DATA_LOAD_COMPLETED, timeout=timeout)
+        self._set_mode(m.Mode.PROGRAM_EDIT, timeout=timeout)
+        try:
+            # Message 1: dump into edit buffer
+            dump_frame = write.program_parameter_dump(record, self.channel)
+            self.request(dump_frame, m.Function.DATA_LOAD_COMPLETED, timeout=timeout)
 
-        # Message 2: write to internal memory
-        write_frame = write.program_write_request(destination, self.channel)
-        self.request(write_frame, m.Function.WRITE_COMPLETED, timeout=timeout)
+            # Message 2: write to internal memory
+            write_frame = write.program_write_request(destination, self.channel)
+            self.request(write_frame, m.Function.WRITE_COMPLETED, timeout=timeout)
+        finally:
+            # The panel's play mode is the useful state to leave behind.
+            with contextlib.suppress(Exception):
+                self._set_mode(m.Mode.PROGRAM, timeout=timeout)
 
         # Read back and verify
         bulk = self.read_bank_dump("A", timeout=timeout)
@@ -753,13 +774,18 @@ class X5Bridge:
                 f"got {len(record)}"
             )
 
-        # Message 1: dump into edit buffer
-        dump_frame = write.combination_parameter_dump(record, self.channel)
-        self.request(dump_frame, m.Function.DATA_LOAD_COMPLETED, timeout=timeout)
+        self._set_mode(m.Mode.COMBINATION_EDIT, timeout=timeout)
+        try:
+            # Message 1: dump into edit buffer
+            dump_frame = write.combination_parameter_dump(record, self.channel)
+            self.request(dump_frame, m.Function.DATA_LOAD_COMPLETED, timeout=timeout)
 
-        # Message 2: write to internal memory
-        write_frame = write.combination_write_request(destination, self.channel)
-        self.request(write_frame, m.Function.WRITE_COMPLETED, timeout=timeout)
+            # Message 2: write to internal memory
+            write_frame = write.combination_write_request(destination, self.channel)
+            self.request(write_frame, m.Function.WRITE_COMPLETED, timeout=timeout)
+        finally:
+            with contextlib.suppress(Exception):
+                self._set_mode(m.Mode.COMBINATION, timeout=timeout)
 
         # Read back and verify
         bulk = self.read_bank_dump("C", timeout=timeout)
@@ -800,6 +826,7 @@ class X5Bridge:
                 f"multi setup payload must be 35 bytes, got {len(payload)}"
             )
 
+        self._set_mode(m.Mode.MULTI, timeout=timeout)
         # Message 1: dump into edit buffer
         dump_frame = write.multi_setup_dump(payload, self.channel)
         self.request(dump_frame, m.Function.DATA_LOAD_COMPLETED, timeout=timeout)
@@ -823,6 +850,7 @@ class X5Bridge:
         if len(body) != 208:
             raise ValueError(f"multi exp body must be 208 bytes, got {len(body)}")
 
+        self._set_mode(m.Mode.MULTI, timeout=timeout)
         # Message 1: dump into edit buffer
         dump_frame = write.multi_exp_dump(body, self.channel)
         self.request(dump_frame, m.Function.DATA_LOAD_COMPLETED, timeout=timeout)

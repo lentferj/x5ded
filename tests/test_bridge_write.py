@@ -40,7 +40,7 @@ class FakeIO:
             raise b.DeviceRefused(m.Function.DATA_LOAD_ERROR)
         return m.Packet(channel=0, function=ack, payload=b"")
 
-    def request(  # noqa: PLR0911 - one return per simulated message
+    def request(  # noqa: C901, PLR0911 - one branch per simulated message
         self, outgoing: bytes, wanted: int, *, timeout=None
     ) -> m.Packet:
         self.sent.append(outgoing)
@@ -48,6 +48,10 @@ class FakeIO:
         if packet is None:
             raise ValueError("fake cannot parse the outgoing frame")
 
+        if packet.function == m.Function.MODE_CHANGE:
+            return m.Packet(
+                channel=0, function=m.Function.DATA_LOAD_COMPLETED, payload=b""
+            )
         if packet.function == m.Function.PROGRAM_DUMP:
             self.pending_a = m.unpack7(packet.payload)
             return self._reply(m.Function.DATA_LOAD_COMPLETED)
@@ -136,9 +140,12 @@ class TestProgramWrite:
         bridge = make_bridge(io)
         record = program_record()
         bridge.write_program_record(record, 7)
-        assert len(io.sent) == 2
-        assert m.parse(io.sent[0]).function == m.Function.PROGRAM_DUMP
-        assert m.parse(io.sent[1]).function == m.Function.PROGRAM_WRITE_REQUEST
+        assert [m.parse(frame).function for frame in io.sent] == [
+            m.Function.MODE_CHANGE,
+            m.Function.PROGRAM_DUMP,
+            m.Function.PROGRAM_WRITE_REQUEST,
+            m.Function.MODE_CHANGE,
+        ]
         assert io.bank_a[7] == record
 
     def test_nak_stops_before_the_write_request(self) -> None:
@@ -146,8 +153,12 @@ class TestProgramWrite:
         bridge = make_bridge(io)
         with pytest.raises(b.DeviceRefused):
             bridge.write_program_record(program_record(), 7)
-        assert len(io.sent) == 1
-        assert m.parse(io.sent[0]).function == m.Function.PROGRAM_DUMP
+        functions = [m.parse(frame).function for frame in io.sent]
+        assert functions[:2] == [
+            m.Function.MODE_CHANGE,
+            m.Function.PROGRAM_DUMP,
+        ]
+        assert m.Function.PROGRAM_WRITE_REQUEST not in functions
 
     def test_read_back_mismatch_is_reported(self) -> None:
         io = FakeIO(corrupt=True)
@@ -169,9 +180,12 @@ class TestCombinationWrite:
         bridge = make_bridge(io)
         record = combination_record()
         bridge.write_combination_record(record, 12)
-        assert len(io.sent) == 2
-        assert m.parse(io.sent[0]).function == m.Function.COMBINATION_PARAMETER_DUMP
-        assert m.parse(io.sent[1]).function == m.Function.COMBINATION_WRITE_REQUEST
+        assert [m.parse(frame).function for frame in io.sent] == [
+            m.Function.MODE_CHANGE,
+            m.Function.COMBINATION_PARAMETER_DUMP,
+            m.Function.COMBINATION_WRITE_REQUEST,
+            m.Function.MODE_CHANGE,
+        ]
         assert io.bank_c[12] == record
 
     def test_nak_stops_before_the_write_request(self) -> None:
@@ -179,7 +193,12 @@ class TestCombinationWrite:
         bridge = make_bridge(io)
         with pytest.raises(b.DeviceRefused):
             bridge.write_combination_record(combination_record(), 12)
-        assert len(io.sent) == 1
+        functions = [m.parse(frame).function for frame in io.sent]
+        assert functions[:2] == [
+            m.Function.MODE_CHANGE,
+            m.Function.COMBINATION_PARAMETER_DUMP,
+        ]
+        assert m.Function.COMBINATION_WRITE_REQUEST not in functions
 
     def test_read_back_mismatch_is_reported(self) -> None:
         io = FakeIO(corrupt=True)
@@ -202,7 +221,11 @@ class TestMultiWrite:
         payload = bytes(range(35))
         bridge.write_multi_setup(payload)
         assert io.pending_55 == payload
-        assert m.parse(io.sent[0]).function == m.Function.MULTI_SETUP_DUMP
+        assert [m.parse(frame).function for frame in io.sent] == [
+            m.Function.MODE_CHANGE,
+            m.Function.MULTI_SETUP_DUMP,
+            m.Function.MULTI_SETUP_DUMP_REQUEST,
+        ]
 
     def test_multi_exp_round_trip(self) -> None:
         io = FakeIO()
@@ -210,7 +233,11 @@ class TestMultiWrite:
         body = bytes((index * 7) % 128 for index in range(208))
         bridge.write_multi_exp(body)
         assert io.pending_68 == body
-        assert m.parse(io.sent[0]).function == m.Function.MULTI_DUMP
+        assert [m.parse(frame).function for frame in io.sent] == [
+            m.Function.MODE_CHANGE,
+            m.Function.MULTI_DUMP,
+            m.Function.MULTI_SETUP_EXP_DUMP_REQUEST,
+        ]
 
     def test_multi_sizes_are_checked(self) -> None:
         bridge = make_bridge(FakeIO())

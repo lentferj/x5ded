@@ -86,40 +86,39 @@ def backup_slot(
     )
 
 
-def restore_backup(device, backup, *, directory: str | None = None) -> int:
+def restore_backup(device, backup_obj, *, directory: str | None = None) -> int:
     """Restore blocks from a backup to the device.
 
-    A restore is a write; it backs up first.
+    A restore is a write; it validates all blocks and backs up first.
     """
 
-    # Group blocks by the bank prefix before ":" ("A:005" -> "A")
-    blocks_by_bank: dict[str, list[tuple[int, bytes]]] = {}
-    for key, record in backup.blocks.items():
+    parsed_blocks: list[tuple[str, int, bytes]] = []
+    for key, record in backup_obj.blocks.items():
         if ":" not in key:
-            continue
-        bank_prefix = key.split(":", 1)[0]
+            raise ValueError(f"malformed block key {key!r}")
+        bank_prefix, pc_str = key.split(":", 1)
+        if bank_prefix not in ("A", "C"):
+            raise LookupError(
+                f"{banks.bank(bank_prefix).label} cannot be dumped: it is read-only "
+                f"General MIDI, and the X5D offers no request for it. Its names "
+                "are the standard GM set."
+                if bank_prefix == "G"
+                else f"no bank {bank_prefix!r}; have {', '.join(banks.bank_ids())}"
+            )
         try:
-            pc_str = key.split(":", 1)[1]
             pc = int(pc_str)
-        except Exception:
-            continue
+        except Exception as exc:
+            raise ValueError(f"malformed block key {key!r}") from exc
+        if not 0 <= pc <= 99:
+            raise ValueError(f"block key {key!r} has a program change outside 0-99")
+        parsed_blocks.append((bank_prefix, pc, record))
+
+    blocks_by_bank: dict[str, list[tuple[int, bytes]]] = {}
+    for bank_prefix, pc, record in parsed_blocks:
         blocks_by_bank.setdefault(bank_prefix, []).append((pc, record))
 
     count_written = 0
     for bank_id, blocks in blocks_by_bank.items():
-        if bank_id == "G":
-            raise LookupError(
-                f"{banks.bank(bank_id).label} cannot be dumped: it is read-only "
-                f"General MIDI, and the X5D offers no request for it. Its names "
-                "are the standard GM set."
-            )
-        if bank_id not in banks.bank_ids():
-            raise LookupError(
-                f"no bank {bank_id!r}; have {', '.join(banks.bank_ids())}"
-            )
-
-        # before writing, back up the current bank with backup_bank (a restore
-        # must be undoable);
         backup_bank(device, bank_id, directory=directory)
 
         for pc, record in blocks:

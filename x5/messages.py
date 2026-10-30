@@ -570,9 +570,12 @@ def multi_setup_request(channel: int = 0) -> bytes:
 
 
 def mode_change(mode: int, channel: int = 0) -> bytes:
-    """**Changes what the unit is doing.** Not sent by x5ded's browser.
+    """**Changes what the unit is doing.**
 
-    Built here because the encoder is part of the protocol and because a
-    *received* mode change is worth recognising. Nothing in x5ded calls it.
+    Called by ``X5Bridge._set_mode`` as part of the write fence: Program
+    Edit (3) for the 0x40/0x11 program write, Combination Edit (1) for the
+    0x49/0x1A combination write, and Multi (4) for the 0x55/0x68 Multi
+    writes; the play mode is restored afterwards. A received mode change is
+    also worth recognising, which is why the encoder lives here.
     """
     return frame(Function.MODE_CHANGE, [mode, 0x00], channel=channel)

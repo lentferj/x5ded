@@ -458,5 +458,63 @@ def test_cmd_restore_bank_g_refused(tmp_path):
         json.dump(payload, f)
 
     args = argparse.Namespace(allow_write=True, path=str(p))
-    with pytest.raises(LookupError, match="cannot be dumped"):
+    with pytest.raises(SystemExit) as exc:
         cli._cmd_restore(FakeDevice(), args)
+    assert "error:" in str(exc.value)
+
+
+def test_demo_rename_refused_with_allow_write(capsys):
+    class FakeDevice:
+        pass
+
+    from x5ded.demo import DemoDevice
+
+    with pytest.raises(SystemExit) as exc:
+        cli._cmd_rename(
+            DemoDevice(),
+            argparse.Namespace(allow_write=True, bank="A", number=0, name="Test"),
+        )
+    err = capsys.readouterr().err
+    msg = str(exc.value)
+    assert "error:" in msg or "error:" in err
+    assert "traceback" not in msg.lower() and "traceback" not in err.lower()
+
+
+def test_demo_restore_refused_with_allow_write(tmp_path, capsys):
+    from vinsynlib.backup import Backup
+    from x5ded.demo import DemoDevice
+
+    b = Backup(
+        kind="bank",
+        slot="A",
+        name="Bank A",
+        saved=1.0,
+        device_id="x",
+        source="y",
+        blocks={"A:000": bytes([1, 2, 3])},
+    )
+    p = tmp_path / "a.json"
+    import json
+
+    from vinsynlib import backup as vbackup
+
+    payload = {
+        "format": 1,
+        "kind": b.kind,
+        "slot": b.slot,
+        "name": b.name,
+        "saved": b.saved,
+        "device_id": b.device_id,
+        "source": b.source,
+        "blocks": vbackup._encode_blocks(b.blocks),
+    }
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(payload, f)
+
+    with pytest.raises(SystemExit) as exc:
+        cli._cmd_restore(
+            DemoDevice(), argparse.Namespace(allow_write=True, path=str(p))
+        )
+    msg = str(exc.value)
+    assert "error:" in msg
+    assert "traceback" not in msg.lower()

@@ -247,3 +247,66 @@ class TestRestoreBackup:
         with pytest.raises(LookupError, match="cannot be dumped"):
             writeflow.restore_backup(device, b)
         assert written == []
+
+    def test_mixed_a_and_g_block_refused_before_any_write(self):
+        from vinsynlib.backup import Backup
+        from x5 import writeflow
+
+        device = FakeDevice("A")
+        written = []
+        backups_made = []
+
+        def fake_backup_bank(dev, bank_id, directory=None):
+            backups_made.append((dev, bank_id))
+            return "pre.json"
+
+        from unittest.mock import patch
+
+        with patch.object(writeflow, "backup_bank", fake_backup_bank):
+            device.write_program_record = lambda rec, pc: written.append((rec, pc))  # type: ignore
+            b = Backup(
+                kind="bank",
+                slot="A",
+                name="Bank A",
+                saved=123456,
+                device_id="x",
+                source="y",
+                blocks={
+                    "A:000": bytes([1, 2, 3, 4]),
+                    "G:000": bytes([5, 6, 7, 8]),
+                },
+            )
+            with pytest.raises(LookupError, match="cannot be dumped"):
+                writeflow.restore_backup(device, b)
+            assert written == []
+            assert backups_made == []
+
+    def test_malformed_key_raises_value_error_before_any_write(self):
+        from vinsynlib.backup import Backup
+        from x5 import writeflow
+
+        device = FakeDevice("A")
+        written = []
+        backups_made = []
+
+        def fake_backup_bank(dev, bank_id, directory=None):
+            backups_made.append((dev, bank_id))
+            return "pre.json"
+
+        from unittest.mock import patch
+
+        with patch.object(writeflow, "backup_bank", fake_backup_bank):
+            device.write_program_record = lambda rec, pc: written.append((rec, pc))  # type: ignore
+            b = Backup(
+                kind="bank",
+                slot="A",
+                name="Bank A",
+                saved=123456,
+                device_id="x",
+                source="y",
+                blocks={"BADKEY": bytes([1, 2, 3, 4])},
+            )
+            with pytest.raises(ValueError):
+                writeflow.restore_backup(device, b)
+            assert written == []
+            assert backups_made == []

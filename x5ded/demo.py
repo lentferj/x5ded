@@ -212,3 +212,16 @@ class DemoDevice:
         self._tick()
         self.selected = entry
         self.selected_log.append(entry)
+
+    def read_bank_dump(self, bank_id: str, *, timeout: Optional[float] = None):
+        raise LookupError("the demo device has no raw bank records to write")
+
+    def write_program_record(
+        self, record: bytes, destination: int, *, timeout: Optional[float] = None
+    ) -> None:
+        raise RuntimeError("the demo device is read-only")
+
+    def write_combination_record(
+        self, record: bytes, destination: int, *, timeout: Optional[float] = None
+    ) -> None:
+        raise RuntimeError("the demo device is read-only")

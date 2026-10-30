@@ -193,14 +193,20 @@ def _cmd_rename(device, args) -> None:
     entry = banks.by_number(args.bank, args.number)
     if entry.bank.id == "G":
         raise SystemExit("error: Bank G is ROM")
-    dump = device.read_bank_dump(args.bank)
+    try:
+        dump = device.read_bank_dump(args.bank)
+    except (LookupError, RuntimeError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
     record = bytearray(dump.records[entry.program_change])
     record[: m.NAME_LEN] = m.encode_name(args.name)
     backup_path = writeflow.backup_slot(device, args.bank, entry.number)
-    if entry.bank.kind == "program":
-        device.write_program_record(bytes(record), entry.program_change)
-    else:
-        device.write_combination_record(bytes(record), entry.program_change)
+    try:
+        if entry.bank.kind == "program":
+            device.write_program_record(bytes(record), entry.program_change)
+        else:
+            device.write_combination_record(bytes(record), entry.program_change)
+    except (LookupError, RuntimeError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
     print(f"renamed {entry.display} to {args.name!r}; backup {backup_path}")
 
 
@@ -218,7 +224,10 @@ def _cmd_restore(device, args) -> None:
             "error: the write gate is locked; pass --allow-write to restore"
         )
     backup_obj = backup.load(args.path)
-    count = writeflow.restore_backup(device, backup_obj)
+    try:
+        count = writeflow.restore_backup(device, backup_obj)
+    except (LookupError, RuntimeError, ValueError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
     print(f"restored {count} block(s) from {args.path}")
 
 

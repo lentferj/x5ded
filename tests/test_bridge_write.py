@@ -22,27 +22,40 @@ from x5.dumps import BulkDump
 class FakeIO:
     """Records outgoing frames and answers the write sequence."""
 
-    def __init__(self, *, nak: bool = False, corrupt: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        nak: bool = False,
+        corrupt: bool = False,
+        timeout_fail: bool = False,
+        corrupt_multi: bool = False,
+    ) -> None:
         self.channel = 0
         self.timeout = 0.01
         self.sent: list[bytes] = []
         self.nak = nak
         self.corrupt = corrupt
+        self.timeout_fail = timeout_fail
+        self.corrupt_multi = corrupt_multi
         self.pending_a: bytes | None = None
         self.pending_c: bytes | None = None
         self.pending_55: bytes | None = None
         self.pending_68: bytes | None = None
         self.bank_a = [bytes(dumps.PROGRAM_RECORD)] * 100
         self.bank_c = [bytes(dumps.COMBINATION_RECORD)] * 100
+        self._request_count = 0
 
     def _reply(self, ack: int) -> m.Packet:
         if self.nak:
             raise b.DeviceRefused(m.Function.DATA_LOAD_ERROR)
         return m.Packet(channel=0, function=ack, payload=b"")
 
-    def request(  # noqa: C901, PLR0911 - one branch per simulated message
+    def request(  # noqa: C901, PLR0911, PLR0912 - one branch per simulated message
         self, outgoing: bytes, wanted: int, *, timeout=None
     ) -> m.Packet:
+        self._request_count += 1
+        if self.timeout_fail and self._request_count > 1:
+            raise TimeoutError("fake silence")
         self.sent.append(outgoing)
         packet = m.parse(outgoing)
         if packet is None:
@@ -79,13 +92,18 @@ class FakeIO:
             self.pending_68 = m.unpack7(packet.payload)
             return self._reply(m.Function.DATA_LOAD_COMPLETED)
         if packet.function == m.Function.MULTI_SETUP_DUMP_REQUEST:
+            payload = self.pending_55 or bytes(35)
+            if self.corrupt_multi:
+                payload = bytes((b + 1) % 128 for b in payload)
             return m.Packet(
                 channel=0,
                 function=m.Function.MULTI_SETUP_DUMP,
-                payload=self.pending_55 or bytes(35),
+                payload=payload,
             )
         if packet.function == m.Function.MULTI_SETUP_EXP_DUMP_REQUEST:
             body = self.pending_68 or bytes(208)
+            if self.corrupt_multi:
+                body = bytes((b + 1) % 128 for b in body)
             return m.Packet(
                 channel=0,
                 function=m.Function.MULTI_DUMP,
@@ -245,3 +263,25 @@ class TestMultiWrite:
             bridge.write_multi_setup(bytes(34))
         with pytest.raises(ValueError):
             bridge.write_multi_exp(bytes(207))
+
+    def test_write_program_record_timeout_sends_only_mode_change(self) -> None:
+        io = FakeIO(timeout_fail=True)
+        bridge = make_bridge(io)
+        with pytest.raises(TimeoutError):
+            bridge.write_program_record(program_record(), 7)
+        functions = [m.parse(frame).function for frame in io.sent]
+        assert functions == [m.Function.MODE_CHANGE]
+        assert m.Function.WRITE_COMPLETED not in functions
+
+    def test_write_multi_setup_corrupt_raises(self) -> None:
+        io = FakeIO(corrupt_multi=True)
+        bridge = make_bridge(io)
+        with pytest.raises(b.WriteVerificationError):
+            bridge.write_multi_setup(bytes(range(35)))
+
+    def test_write_multi_exp_corrupt_raises(self) -> None:
+        io = FakeIO(corrupt_multi=True)
+        bridge = make_bridge(io)
+        body = bytes((index * 7) % 128 for index in range(208))
+        with pytest.raises(b.WriteVerificationError):
+            bridge.write_multi_exp(body)

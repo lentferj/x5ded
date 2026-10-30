@@ -6,6 +6,19 @@
 
 ---
 
+## Status, 2026-10-30
+
+Verified on the attached X5DR (write-path branch):
+
+- `0x4E` mode change to Program (2) and Program Edit (3) both answered `0x23`.
+- `0x40` Program Parameter Dump answered `0x23`.
+- `0x11` Program Write Request answered `0x21`.
+- Read-back verified; rename and exact restore verified; undo verified.
+
+The combination (mode 1) and Multi (mode 4) write paths remain unverified.
+
+---
+
 ## 1. Write-Side Message Table
 
 | Code | Name | Direction | Payload (packed) | Unpacked | Expected Reply | What It Changes |
@@ -93,31 +106,28 @@ The manual's Function Code List (printed p. 172, "2-5 System Exclusive Messages 
 
 | Code | Manual Receive Modes (G/C/P/M) | Likely Required Mode for Write | Verification Status |
 |------|--------------------------------|--------------------------------|---------------------|
-| 0x40 Program Parameter Dump | O in P (Program) | **Program Edit mode (3)** likely required — manual p. 179 (13): "When enter the PROGRAM EDIT Mode, transmits this message & data from Edit Buffer" implies the buffer exists in that mode. | **Unverified — test on hardware** |
-| 0x11 Program Write Request | O in P | **Program Edit mode (3)** likely required — the buffer must hold a program. | **Unverified — test on hardware** |
-| 0x49 Combination Parameter Dump | O in C | **Combination Edit mode (1)** likely required. | **Unverified — test on hardware** |
-| 0x1A Combination Write Request | O in C | **Combination Edit mode (1)** likely required. | **Unverified — test on hardware** |
-| 0x55 Multi Setup Data Dump | O in M | **Multi mode (4)** — the buffer is the Multi setup. | **Unverified — test on hardware** |
-| 0x68 Multi Setup Data(exp) Dump | O in M | **Multi mode (4)**. | **Unverified — test on hardware** |
+| 0x40 Program Parameter Dump | O in P (Program) | **Program Edit mode (3)** — verified on 2026-10-30 (`0x40` -> `0x23`). | **Verified — 2026-10-30** |
+| 0x11 Program Write Request | O in P | **Program Edit mode (3)** — verified on 2026-10-30 (`0x11` -> `0x21`). | **Verified — 2026-10-30** |
+| 0x49 Combination Parameter Dump | O in C | **Combination Edit mode (1)** likely required. | **Unverified — still unverified as of 2026-10-30** |
+| 0x1A Combination Write Request | O in C | **Combination Edit mode (1)** likely required. | **Unverified — still unverified as of 2026-10-30** |
+| 0x55 Multi Setup Data Dump | O in M | **Multi mode (4)** — the buffer is the Multi setup. | **Unverified — still unverified as of 2026-10-30** |
+| 0x68 Multi Setup Data(exp) Dump | O in M | **Multi mode (4)**. | **Unverified — still unverified as of 2026-10-30** |
 | 0x41 Parameter Change | O in P, C, M | The current edit mode (Program Edit, Combination Edit, or Multi). | **Unverified — test on hardware** |
 | 0x53 Drum Kit Parameter Change | O in G | **Global mode (5)** — Drum Kits are edited in Global. | **Unverified — test on hardware** |
-| 0x4E Mode Change | O in all (G, C, P, M) | Any mode; changes the mode. | **Unverified — test on hardware** |
+| 0x4E Mode Change | O in all (G, C, P, M) | Any mode; changes the mode. | **Verified for modes 2 and 3 on 2026-10-30; other modes untested** |
 
 **Do not guess.** The mode columns in the manual's table are the authoritative source, but the OCR is not reliable enough to transcribe them with certainty. These cells are marked *unverified* and must be tested against a real X5DR before any write code uses them.
 
 ---
 
-## 5. The Write Set That Has Never Been Sent
+## 5. The Write Set Still Never Sent
 
-The following function codes are **documented in the manual** and **implemented in `x5/messages.py`** but **have never been transmitted by `x5ded`**:
+The following function codes are **documented in the manual** and **implemented in `x5/messages.py`** but **have never been transmitted by `x5ded`** (as of 2026-10-30, `0x11`, `0x1A` and `0x4E` are now sent by x5ded as part of the write fence):
 
-- **0x11** PROGRAM WRITE REQUEST
-- **0x1A** COMBINATION WRITE REQUEST
 - **0x41** PARAMETER CHANGE
 - **0x53** DRUM KIT PARAMETER CHANGE
-- **0x4E** MODE CHANGE
 
-**Principle:** *Knowing a code is not a reason to send it.* The read path was verified by receiving dumps the unit *voluntarily sent* (or answered to read-only requests). The write path changes the instrument's state. Until each message is tested on hardware with a scratch slot and a backup, it remains **untested protocol knowledge**, not a validated operation.
+**Principle:** *Knowing a code is not a reason to send it.* The read path was verified by receiving dumps the unit *voluntarily sent* (or answered to read-only requests). The write path changes the instrument's state. Until each message is tested on hardware with a scratch slot and a backup, it remains **untested protocol knowledge**, not a validated operation. (Applied to the remaining set above.)
 
 ---
 
@@ -129,7 +139,7 @@ Before sending any write-side message for the first time:
 2. **Scratch slot** — Pick an unused Program slot in Bank A (e.g., A99) and an unused Combination slot (e.g., C99). Verify they are overwritable by reading them first.
 3. **Gate** — Disable Exclusive reception in Global mode (EXCL = DIS) to confirm the unit *ignores* write messages, then re-enable (EXCL = ENA) for the actual test.
 4. **Single message** — Send **one** write-side message per session. Start with 0x40 (Program Parameter Dump) to a known-good buffer read-back, not 0x11.
-5. **Read-back** — After each write-side message that should succeed (0x21/0x23), immediately request the corresponding dump (0x10 for program, 0x19 for combination) and verify the data matches what was sent.
+5. **Read-back** — After each write-side message that should succeed (0x21/0x23), immediately request the corresponding dump (0x1C for the program bank, 0x1D for the combination bank — the whole bank; note 0x49 is the combination parameter dump, not a request) and verify the data matches what was sent.
 6. **Restore** — If anything is wrong, reload the backup `.syx` files via the unit's DATA LOAD page (front panel) or by sending the bulk dumps back (0x4C, 0x4D, 0x51, 0x55, 0x68) — **but note**: sending bulk dumps back is also untested write traffic.
 7. **One session** — Do not chain multiple write experiments in one power cycle. Power-cycle the unit between tests to reset the edit buffer to a known state.
 
@@ -167,10 +177,10 @@ Before sending any write-side message for the first time:
 
 ## 8. Open Questions for Hardware Testing
 
-1. **Mode requirement for 0x40/0x11:** Must the unit be in Program Edit mode (3)? What happens in Program Play mode (2)?
+1. **Mode requirement for 0x40/0x11:** Answered for programs — Program Edit mode (3) is required and verified on 2026-10-30 (`0x40` -> `0x23`, `0x11` -> `0x21`). Whether Program Play mode (2) would also work remains untested; the fence uses Program Edit.
 2. **Mode requirement for 0x49/0x1A:** Must the unit be in Combination Edit mode (1)?
 3. **Mode requirement for 0x55/0x68:** Must the unit be in Multi mode (4)?
-4. **0x4E Mode Change:** Does it work from any mode? Are all six mode values (0–5) accepted?
+4. **0x4E Mode Change:** Modes 2 and 3 are verified on 2026-10-30; the other four values remain untested.
 5. **0x41 Parameter Change:** Does it require the corresponding edit mode? What is the exact parameter numbering (TABLE 7–9)?
 6. **Write protection:** Does the unit have a "Memory Protect" Global setting that blocks 0x11/0x1A? (Manual p. 152 mentions "Memory Protect" in Global mode.)
 7. **0x55/0x68 write-back:** If the edit buffer is loaded via 0x55/0x68, does the front-panel DATA DUMP page then send the updated data? (I.e., is the edit buffer the source for the dump page?)

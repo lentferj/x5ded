@@ -31,7 +31,7 @@ RUFF_NONCODE := vulture_whitelist.py
 
 .DEFAULT_GOAL := help
 .PHONY: help check ci lint format typecheck test coverage audit audit-vulns \
-        audit-deadcode audit-deps audit-secrets venv bootstrap hardware-test test-hardware
+        audit-deadcode audit-deps audit-secrets venv bootstrap hardware-test test-hardware screenshots
 
 help:
 	@echo "make check        everything below, in order; stops on first failure"
@@ -43,6 +43,7 @@ help:
 	@echo "make test         pytest with coverage, term-missing"
 	@echo "make hardware-test run read-only hardware tests against a real X5DR"
 	@echo "make test-hardware alias for hardware-test"
+	@echo "make screenshots  capture demo browser screenshots into docs/screenshots"
 	@echo "make audit        pip-audit, vulture, deptry, detect-secrets"
 	@echo "make venv         create .venv and install runtime + dev deps"
 
@@ -71,6 +72,9 @@ hardware-test:
 	$(PY) -m pytest tests/test_hardware.py --hardware -rs
 
 test-hardware: hardware-test
+
+screenshots:
+	$(PY) tools/capture_screenshots.py
 
 audit: audit-vulns audit-deadcode audit-deps audit-secrets
 

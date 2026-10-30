@@ -151,6 +151,9 @@ class Function:
 
     # Dumps
     PROGRAM_DUMP = 0x40
+    PROGRAM_WRITE_REQUEST = 0x11
+    COMBINATION_WRITE_REQUEST = 0x1A
+    COMBINATION_PARAMETER_DUMP = 0x49
     ALL_PROGRAM_DUMP = 0x4C
     ALL_COMBINATION_DUMP = 0x4D
     GLOBAL_DUMP = 0x51
@@ -169,10 +172,13 @@ class Function:
         0x06: "multi setup data dump request",
         0x0E: "global dump request",
         0x10: "current program dump request",
+        0x11: "program write request",
+        0x1A: "combination write request",
         0x1C: "program dump request",
         0x1D: "combination dump request",
         0x33: "multi setup data (exp) dump request",
         0x40: "program dump",
+        0x49: "combination parameter dump",
         0x4C: "all program dump",
         0x4D: "all combination dump",
         0x51: "global dump",

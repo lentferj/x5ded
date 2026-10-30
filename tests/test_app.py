@@ -18,8 +18,9 @@
 import threading
 
 import pytest
-from textual.widgets import DataTable, Static
+from textual.widgets import DataTable, Input, Static
 
+from vinsynlib.ui import modals as vinsynlib_modals
 from vinsynlib.ui import report as vinsynlib_report
 from x5 import banks, livenames
 from x5 import catalog as cat
@@ -422,3 +423,28 @@ class TestReportScreen:
             screen = app.screen
             assert isinstance(screen, vinsynlib_report.ReportScreen)
             assert "built from" in getattr(screen, "body", "")
+
+
+class TestSearchUsesLibraryModal:
+    async def test_slash_opens_search_screen(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("slash")
+            await pilot.pause()
+            assert isinstance(app.screen, vinsynlib_modals.SearchScreen)
+
+    async def test_search_reports_matches(self, app):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("slash")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, vinsynlib_modals.SearchScreen)
+            needle = screen.query_one("#search-needle", Input)
+            needle.value = "Book"
+            await pilot.pause()
+            screen.action_confirm()
+            await pilot.pause()
+            assert isinstance(app.screen, vinsynlib_report.ReportScreen)
+            body = getattr(app.screen, "body", "")
+            assert "match" in body

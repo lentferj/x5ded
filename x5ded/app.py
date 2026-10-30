@@ -64,6 +64,7 @@ from textual.widgets import DataTable, Header, Input, Label, Static
 from vinsynlib import cli as vincli
 from vinsynlib.keys import wrap_blocks  # re-exported: it is in __all__
 from vinsynlib.ui.hints import KeyHints
+from vinsynlib.ui.modals import SearchScreen
 from vinsynlib.ui.report import ReportScreen
 from vinsynlib.ui.work import BusyGate, close_when_idle
 from x5 import banks, livenames
@@ -814,14 +815,17 @@ class X5dedApp(App):
         livenames.save(flat, self._live_path)
 
     def action_search(self) -> None:
-        def done(text) -> None:
-            if not text:
+        def done(result) -> None:
+            if result is None:
                 return
-            hits = self.catalog.search(text)
+            needle, _fields = result
+            if not needle:
+                return
+            hits = self.catalog.search(needle)
             if not hits:
-                self.notify_status(f"nothing matching {text!r}")
+                self.notify_status(f"nothing matching {needle!r}")
                 return
-            lines = [f"{len(hits)} match(es) for {text!r}", ""]
+            lines = [f"{len(hits)} match(es) for {needle!r}", ""]
             for bank_id, program_change, name in hits[:400]:
                 try:
                     entry = banks.slot(bank_id, program_change)
@@ -834,7 +838,7 @@ class X5dedApp(App):
                 lines.append(f"... and {len(hits) - 400} more")
             self.push_screen(ReportScreen("Search", "\n".join(lines)))
 
-        self.push_screen(PromptScreen("Search names:"), done)
+        self.push_screen(SearchScreen("Search names:", fields={"names": True}), done)
 
     def action_device_info(self) -> None:
         self._info_worker()

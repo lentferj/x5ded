@@ -27,8 +27,9 @@ import sys
 from typing import Callable, Dict, List, Optional
 
 from vinsynlib import cli, midi, render
-from x5 import banks, livenames
+from x5 import banks, livenames, writeflow
 from x5 import catalog as cat
+from x5 import messages as m
 
 from .buildinfo import build_epilog
 
@@ -184,6 +185,25 @@ def _cmd_select(device, args) -> None:
     print("whatever a sequencer sends. x5ded does not pretend otherwise.")
 
 
+def _cmd_rename(device, args) -> None:
+    if not getattr(args, "allow_write", False):
+        raise SystemExit(
+            "error: the write gate is locked; pass --allow-write to rename"
+        )
+    entry = banks.by_number(args.bank, args.number)
+    if entry.bank.id == "G":
+        raise SystemExit("error: Bank G is ROM")
+    dump = device.read_bank_dump(args.bank)
+    record = bytearray(dump.records[entry.program_change])
+    record[: m.NAME_LEN] = m.encode_name(args.name)
+    backup = writeflow.backup_slot(device, args.bank, entry.number)
+    if entry.bank.kind == "program":
+        device.write_program_record(bytes(record), entry.program_change)
+    else:
+        device.write_combination_record(bytes(record), entry.program_change)
+    print(f"renamed {entry.display} to {args.name!r}; backup {backup}")
+
+
 def _cmd_scan(device, args) -> None:
     """Read every dumpable bank's names (silent)."""
     print("Scanning Bank A and the Combinations... (silent)")
@@ -219,6 +239,7 @@ _COMMANDS: Dict[str, Callable] = {
     "names": _cmd_names,
     "select": _cmd_select,
     "scan": _cmd_scan,
+    "rename": _cmd_rename,
 }
 
 _OFFLINE = {"banks", "list", "find", "ports"}
@@ -246,6 +267,7 @@ def build_parser() -> argparse.ArgumentParser:
         catalog=True,
         config=True,
         favorites=False,
+        allow_write=True,
     )
     # Replace the --config help text to use the real default path
     from x5 import config as cfg
@@ -277,6 +299,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("select", help="select a program ON THE UNIT")
     sp.add_argument("bank", choices=banks.bank_ids())
     sp.add_argument("pc", type=int)
+    sp = sub.add_parser("rename", help="rename a program or combination ON THE UNIT")
+    sp.add_argument("bank", choices=banks.bank_ids())
+    sp.add_argument("number", type=int)
+    sp.add_argument("--name", required=True)
     return parser
 
 

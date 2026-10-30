@@ -132,6 +132,7 @@ KEY_HINTS = (
     "z undo",
     "Z undo all",
     "w write gate",
+    "b backup",
     "i device",
     "? help",
     "q quit",
@@ -208,6 +209,7 @@ class X5dedApp(App):
         Binding("z", "undo", "Undo"),
         Binding("Z", "undo_all", "Undo all"),
         Binding("w", "toggle_write_gate", "Write gate"),
+        Binding("b", "backup", "Backup"),
         Binding("question_mark", "help", "Help"),
         Binding("tab", "switch_pane", "Switch pane"),
         Binding("q", "quit", "Quit"),
@@ -1319,6 +1321,35 @@ class X5dedApp(App):
             original_record,
         )
         self.notify_status(f"renamed {entry.display} to {name!r}")
+
+    def action_backup(self) -> None:
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._backup_worker()
+
+    @work(thread=True)
+    def _backup_worker(self) -> None:
+        try:
+            try:
+                path = writeflow.backup_bank(self.device, self._current_bank)
+            except Exception as exc:
+                self.call_from_thread(
+                    self.notify_status, f"backup: {exc}", refused=True
+                )
+                return
+            self.call_from_thread(self._backup_done, path)
+        finally:
+            self._exchange.release()
+
+    def _backup_done(self, path: str) -> None:
+        self.push_screen(
+            ReportScreen("Backup", f"Saved the current bank to:\n\n{path}")
+        )
+        self.notify_status("backup saved")
 
 
 _HELP = """\

@@ -952,3 +952,140 @@ class TestRename:
         finally:
             backup_mod.save = orig_save
             writeflow_mod.backup.save = orig_save
+
+
+class TestBackup:
+    class _BackupFakeDevice(DemoDevice):
+        def __init__(self):
+            super().__init__()
+            self.program_writes = []
+            self.combination_writes = []
+
+        def read_bank_dump(self, bank_id, *, timeout=None):
+            from x5 import dumps
+            from x5 import messages as m
+            from x5ded.demo import demo_name
+
+            if bank_id == "G":
+                raise LookupError("Bank G cannot be dumped")
+            if bank_id == "A":
+                entry = banks.bank(bank_id)
+                raw = bytearray()
+                for index in range(entry.count):
+                    record = bytearray(dumps.PROGRAM_RECORD)
+                    record[: m.NAME_LEN] = bytes(
+                        m.encode_name(demo_name(bank_id, index))
+                    )
+                    record[m.NAME_LEN] = 0x80 | (index & 0x7F)
+                    raw.extend(record)
+                payload = [0x00, *list(m.pack7(bytes(raw)))]
+                frame = m.frame(
+                    m.Function.ALL_PROGRAM_DUMP, payload, channel=self.channel
+                )
+                packet = m.parse(frame)
+                return dumps.parse_bulk(packet)
+            elif bank_id == "C":
+                entry = banks.bank(bank_id)
+                raw = bytearray()
+                for index in range(entry.count):
+                    record = bytearray(dumps.COMBINATION_RECORD)
+                    record[: m.NAME_LEN] = bytes(
+                        m.encode_name(demo_name(bank_id, index))
+                    )
+                    record[m.NAME_LEN] = 0x80 | (index & 0x7F)
+                    raw.extend(record)
+                payload = [0x00, *list(m.pack7(bytes(raw)))]
+                frame = m.frame(
+                    m.Function.ALL_COMBINATION_DUMP, payload, channel=self.channel
+                )
+                packet = m.parse(frame)
+                return dumps.parse_bulk(packet)
+            raise LookupError(bank_id)
+
+        def write_program_record(self, record, destination, *, timeout=None):
+            self.program_writes.append((destination, bytes(record)))
+
+        def write_combination_record(self, record, destination, *, timeout=None):
+            self.combination_writes.append((destination, bytes(record)))
+
+    async def test_backup_saves_current_bank_and_shows_report(self, tmp_path):
+        from x5 import backup, writeflow
+
+        device = self._BackupFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=False)
+
+        orig_save = backup.save
+
+        def fake_save(*args, **kwargs):
+            kwargs["directory"] = str(tmp_path)
+            return orig_save(*args, **kwargs)
+
+        import x5.backup as backup_mod
+        import x5.writeflow as writeflow_mod
+
+        backup_mod.save = fake_save
+        writeflow_mod.backup.save = fake_save
+        try:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                app.action_backup()
+                await _settle(pilot)
+                await _settle(pilot)
+
+                from vinsynlib.ui.report import ReportScreen
+
+                assert isinstance(app.screen, ReportScreen)
+                body = getattr(app.screen, "body", "")
+                # Also look inside rendered content if possible
+                try:
+                    if not body:
+                        body = str(app.screen.query_one(".body", Static).content)
+                except Exception:
+                    pass
+                assert (
+                    str(tmp_path) in body or "backup" in body.lower() or ".json" in body
+                )
+                # Ensure no MIDI writes happened
+                assert len(device.program_writes) == 0
+                assert len(device.combination_writes) == 0
+        finally:
+            backup_mod.save = orig_save
+            writeflow_mod.backup.save = orig_save
+
+    async def test_failing_backup_reports_error_without_crash(self, tmp_path):
+        from x5 import backup, writeflow
+
+        class FailingBackupDevice(self._BackupFakeDevice):
+            def read_bank_dump(self, bank_id, *, timeout=None):
+                raise RuntimeError("boom")
+
+        device = FailingBackupDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=False)
+
+        orig_save = backup.save
+
+        def fake_save(*args, **kwargs):
+            kwargs["directory"] = str(tmp_path)
+            return orig_save(*args, **kwargs)
+
+        import x5.backup as backup_mod
+        import x5.writeflow as writeflow_mod
+
+        backup_mod.save = fake_save
+        writeflow_mod.backup.save = fake_save
+        try:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                app.action_backup()
+                await _settle(pilot)
+                await _settle(pilot)
+
+                status = str(app.query_one("#status", Static).content)
+                assert "backup" in status.lower()
+                assert "refused" in status.lower() or "boom" in status
+                # Ensure no crash, no MIDI writes
+                assert len(device.program_writes) == 0
+                assert len(device.combination_writes) == 0
+        finally:
+            backup_mod.save = orig_save
+            writeflow_mod.backup.save = orig_save

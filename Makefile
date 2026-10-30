@@ -30,7 +30,7 @@ RUFF_NONCODE := vulture_whitelist.py
 
 .DEFAULT_GOAL := help
 .PHONY: help check lint format typecheck test coverage audit audit-vulns \
-        audit-deadcode audit-deps audit-secrets venv
+        audit-deadcode audit-deps audit-secrets venv hardware-test test-hardware
 
 help:
 	@echo "make check        everything below, in order; stops on first failure"
@@ -38,6 +38,8 @@ help:
 	@echo "make format       rewrite every file with ruff format (the fixer)"
 	@echo "make typecheck    mypy"
 	@echo "make test         pytest with coverage, term-missing"
+	@echo "make hardware-test run read-only hardware tests against a real X5DR"
+	@echo "make test-hardware alias for hardware-test"
 	@echo "make audit        pip-audit, vulture, deptry, detect-secrets"
 	@echo "make venv         create .venv and install runtime + dev deps"
 
@@ -61,6 +63,11 @@ typecheck:
 test:
 	@echo "== pytest =="
 	$(PY) -m pytest
+
+hardware-test:
+	$(PY) -m pytest tests/test_hardware.py --hardware -rs
+
+test-hardware: hardware-test
 
 audit: audit-vulns audit-deadcode audit-deps audit-secrets
 

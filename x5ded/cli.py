@@ -184,6 +184,34 @@ def _cmd_select(device, args) -> None:
     print("whatever a sequencer sends. x5ded does not pretend otherwise.")
 
 
+def _cmd_scan(device, args) -> None:
+    """Read every dumpable bank's names (silent)."""
+    print("Scanning Bank A and the Combinations... (silent)")
+    names_a = device.read_bank_names("A")
+    print(f"  A: read {len(names_a)} names (silent)")
+    names_c = device.read_bank_names("C")
+    print(f"  C: read {len(names_c)} names (silent)")
+
+    # --demo must not write its invented names over the real cache.
+    live_path = (
+        None
+        if getattr(args, "demo", False)
+        else (getattr(args, "live_names", None) or livenames.default_path())
+    )
+    catalog = _catalog(args)
+    for bank_id, names in [("A", names_a), ("C", names_c)]:
+        for program_change, name in names.items():
+            catalog.set_live_name(bank_id, program_change, name)
+
+    if live_path:
+        flat: dict[str, str] = {}
+        for bank_id, names in catalog.live_snapshot().items():
+            for pc, name in names.items():
+                flat[livenames.key(bank_id, pc)] = name
+        livenames.save(flat, live_path)
+    print("Bank G is read-only General MIDI and was skipped.")
+
+
 _COMMANDS: Dict[str, Callable] = {
     "banks": _cmd_banks,
     "list": _cmd_list,
@@ -193,6 +221,7 @@ _COMMANDS: Dict[str, Callable] = {
     "current": _cmd_current,
     "names": _cmd_names,
     "select": _cmd_select,
+    "scan": _cmd_scan,
 }
 
 _OFFLINE = {"banks", "list", "find", "ports"}
@@ -250,6 +279,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("current", help="the program the unit is on (silent)")
     sp = sub.add_parser("names", help="read a bank's names off the unit (silent)")
     sp.add_argument("bank", choices=["A", "C"])
+    sub.add_parser("scan", help="read every dumpable bank's names (silent)")
     sp = sub.add_parser("select", help="select a program ON THE UNIT")
     sp.add_argument("bank", choices=banks.bank_ids())
     sp.add_argument("pc", type=int)

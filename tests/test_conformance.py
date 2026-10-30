@@ -73,10 +73,10 @@ def test_keys_match_the_family() -> None:
 
 def test_the_legend_matches_the_family() -> None:
     # select=True here even though the binding check above says False: the
-    # legend is a promise about which keys work, and this one does. There are
-    # no extras: unlike the other three browsers an X5D has no key of its own,
-    # so the legend is the family's in full.
-    assert not conformance.check_legend(KEY_HINTS)
+    # legend is a promise about which keys work, and this one does. The one
+    # extra is the scan key: reading every dumpable bank is a whole-device
+    # action, so it belongs in the legend beside `r`.
+    assert not conformance.check_legend(KEY_HINTS, extras=("S scan",))
 
 
 def test_the_vocabulary_is_declared() -> None:

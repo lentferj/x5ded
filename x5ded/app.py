@@ -69,6 +69,8 @@ from vinsynlib.ui.report import ReportScreen
 from vinsynlib.ui.work import BusyGate, close_when_idle
 from x5 import banks, livenames
 from x5 import catalog as cat
+from x5 import config as cfg
+from x5ded.scan import SCAN_OFFER, ScanOfferScreen, ScanScreen
 
 from .buildinfo import build_epilog, build_line
 
@@ -80,7 +82,15 @@ from .buildinfo import build_epilog, build_line
 # below passes KEY_HINTS explicitly. The CSS selector is unchanged -- same
 # class name, so the stylesheet rule still matches.
 
-__all__ = ["X5dedApp", "main", "build_parser", "KEY_HINTS", "wrap_blocks"]
+__all__ = [
+    "X5dedApp",
+    "main",
+    "build_parser",
+    "KEY_HINTS",
+    "wrap_blocks",
+    "ScanOfferScreen",
+    "ScanScreen",
+]
 
 #: What `F` steps through. The same three the sibling rxved and p2ked use,
 #: so the key means the same thing across these projects.
@@ -106,6 +116,7 @@ KEY_HINTS = (
     "F favourites view",
     "t tags",
     "n note",
+    "S scan",
     "i device",
     "? help",
     "q quit",
@@ -180,6 +191,7 @@ class X5dedApp(App):
         Binding("question_mark", "help", "Help"),
         Binding("tab", "switch_pane", "Switch pane"),
         Binding("q", "quit", "Quit"),
+        Binding("S", "scan_device", "Scan"),
     ]
 
     def __init__(
@@ -222,6 +234,14 @@ class X5dedApp(App):
         #: line so "the unit refused" is never silently the same screen as
         #: "we asked and it answered".
         self._startup_read = "none"
+        #: Scan state
+        self._scanning = False
+        self._scan_cancel = threading.Event()
+        self._scan_offer_dismissed = (
+            cfg.load_scan_offer_dismissed(self._config_path)
+            if self._config_path is not None
+            else False
+        )
 
     @property
     def _busy(self) -> bool:
@@ -285,6 +305,8 @@ class X5dedApp(App):
         # Off the critical path: the browser is usable while this runs, and
         # the names it brings back replace the ones on screen in place.
         self._read_all_banks()
+        # Offer to scan for names if there is no catalog at all
+        self.set_timer(0.6, self._maybe_offer_scan)
 
     # --- restoring and refreshing names --------------------------------------
 
@@ -897,6 +919,131 @@ class X5dedApp(App):
 
     def action_help(self) -> None:
         self.push_screen(ReportScreen("x5ded", f"{build_line()}\n\n{_HELP}"))
+
+    def action_scan_device(self) -> None:
+        """Read Bank A and the Combinations in one silent pass.
+
+        Bank G is read-only General MIDI and has no dump, so it is skipped.
+        A second `S` stops at the next bank boundary. The demo is refused:
+        its names are invented, and scanning it would write fiction into the
+        live cache.
+        """
+        if self._scanning:
+            self._scan_cancel.set()
+            self.notify_status("stopping the scan after the current bank", refused=True)
+            return
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        if self._live_path is None:
+            self.notify_status(
+                "this is the demo -- it invents its names, and scanning "
+                "it would write fiction into the live cache. Nothing has "
+                "been sent.",
+                refused=True,
+            )
+            return
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._scan_cancel.clear()
+        self._scanning = True
+        self.push_screen(ScanScreen(self._scan_cancel))
+        self._scan_worker(["A", "C"])
+
+    @work(thread=True)
+    def _scan_worker(self, bank_ids: List[str]) -> None:
+        """**MIDI only** -- read each bank, then hand the names to the app.
+
+        A read already in flight is not interrupted: the cancel flag is
+        checked between banks, so cancelling stops at the next boundary and
+        never leaves a half-read bank behind. The names come back through
+        the device, the adopting and the saving are the main thread's.
+        """
+        done = 0
+        total = len(bank_ids)
+        try:
+            for bank_id in bank_ids:
+                if self._scan_cancel.is_set():
+                    break
+
+                try:
+                    with self._busy_gate, self._lock:
+                        names = self.device.read_bank_names(bank_id)
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status, f"scan {bank_id}: {exc}", refused=True
+                    )
+                    continue
+                self.call_from_thread(self._adopt, bank_id, names)
+                self.call_from_thread(self._scan_progress, f"scanned {bank_id}")
+                done += 1
+        finally:
+            self._exchange.release()
+            self.call_from_thread(self._scan_done, done, total)
+
+    def _scan_progress(self, line: str) -> None:
+        """Main thread. Show the running bank, if its screen is up.
+
+        The worker starts and the screen is pushed in the same breath, so
+        the first report can outrun the mount; set_progress keeps the line
+        itself and this only reaches it when it exists.
+        """
+        screen = self.screen
+        if screen and isinstance(screen, ScanScreen):
+            screen.set_progress(line)
+
+    def _scan_done(self, done: int, total: int) -> None:
+        """Main thread. Pop the ScanScreen and report what was done."""
+        self._scanning = False
+        screen = self.screen
+        if screen and isinstance(screen, ScanScreen):
+            self.pop_screen()
+        if done:
+            self.notify_status(f"scanned {done} of {total} bank(s)")
+        else:
+            self.notify_status("scan stopped")
+
+    # --- empty-catalog offer ----------------------------------------------------
+
+    def _maybe_offer_scan(self) -> None:
+        """Ask to scan, once, when there is no catalog at all.
+
+        Only when there is *nothing*: a catalog that knows any bank means
+        the browser is usable and a modal would be an interruption. The
+        demo is skipped because its names are invented -- scanning it would
+        write fiction into the real catalog -- and a test that presses keys
+        before the timer fires must not have a screen land on them, which is
+        why `_busy` is checked too.
+        """
+        if (
+            self._live_path is None
+            or self.catalog
+            or self._has_cached_names()
+            or self._busy
+            or self._starting
+            or self._scanning
+            or self._scan_offer_dismissed
+        ):
+            return
+        self.push_screen(ScanOfferScreen(SCAN_OFFER), self._scan_offer_answered)
+
+    def _scan_offer_answered(self, answer: str | None) -> None:
+        """Act on the offer's three answers.
+
+        Only "never" is remembered. Escape and the "Not now" button arrive
+        as "later", and a key pressed to make a dialog go away must not
+        quietly change a preference -- hence the three-way answer rather
+        than a yes/no.
+        """
+        if answer == "never":
+            self._scan_offer_dismissed = True
+            if self._config_path is not None:
+                cfg.save_scan_offer_dismissed(True, self._config_path)
+            return
+        if answer == "scan":
+            self.action_scan_device()
+        # "later" and a bare dismissal change nothing.
 
 
 _HELP = """\

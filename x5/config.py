@@ -58,10 +58,12 @@ __all__ = [
     "load_channel",
     "load_device_id",
     "load_last_port",
+    "load_scan_offer_dismissed",
     "migrate_legacy_config",
     "save_channel",
     "save_device_id",
     "save_last_port",
+    "save_scan_offer_dismissed",
     "update",
 ]
 
@@ -83,3 +85,13 @@ save_device_id = _settings.save_device_id
 #: this module has no named accessor for. Private meant "do not call"; it is
 #: called, so it is spelled in public.
 update = _settings.update
+
+
+def load_scan_offer_dismissed(path: str | None = None) -> bool:
+    """Whether the user chose "don't ask again" for the scan offer."""
+    return bool(_settings.load_ui_bool("scan.offer_dismissed", path, default=False))
+
+
+def save_scan_offer_dismissed(value: bool, path: str | None = None) -> None:
+    """Remember the scan offer's "don't ask again" answer."""
+    _settings.save_ui_state("scan.offer_dismissed", value, path)

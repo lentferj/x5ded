@@ -743,3 +743,212 @@ class TestUndo:
             await _settle(pilot)
             status = str(app.query_one("#status").content)
             assert "failed" in status.lower()
+
+
+class TestRename:
+    """Test the TUI rename flow."""
+
+    class _RenameFakeDevice(DemoDevice):
+        def __init__(self):
+            super().__init__()
+            self.program_writes = []
+            self.combination_writes = []
+            # Work on copies of records so tests can inspect
+            self._program_store = {}
+            self._combo_store = {}
+
+        def read_bank_dump(self, bank_id, *, timeout=None):
+            from x5 import dumps
+            from x5 import messages as m
+            from x5ded.demo import demo_name
+
+            if bank_id == "G":
+                raise LookupError("Bank G cannot be dumped")
+            if bank_id == "A":
+                entry = banks.bank(bank_id)
+                raw = bytearray()
+                for index in range(entry.count):
+                    if index in self._program_store:
+                        record = bytearray(self._program_store[index])
+                    else:
+                        record = bytearray(dumps.PROGRAM_RECORD)
+                        record[: m.NAME_LEN] = bytes(
+                            m.encode_name(demo_name(bank_id, index))
+                        )
+                        record[m.NAME_LEN] = 0x80 | (index & 0x7F)
+                    raw.extend(record)
+                payload = [0x00, *list(m.pack7(bytes(raw)))]
+                frame = m.frame(
+                    m.Function.ALL_PROGRAM_DUMP, payload, channel=self.channel
+                )
+                packet = m.parse(frame)
+                return dumps.parse_bulk(packet)
+            elif bank_id == "C":
+                entry = banks.bank(bank_id)
+                raw = bytearray()
+                for index in range(entry.count):
+                    if index in self._combo_store:
+                        record = bytearray(self._combo_store[index])
+                    else:
+                        record = bytearray(dumps.COMBINATION_RECORD)
+                        record[: m.NAME_LEN] = bytes(
+                            m.encode_name(demo_name(bank_id, index))
+                        )
+                        record[m.NAME_LEN] = 0x80 | (index & 0x7F)
+                    raw.extend(record)
+                payload = [0x00, *list(m.pack7(bytes(raw)))]
+                frame = m.frame(
+                    m.Function.ALL_COMBINATION_DUMP, payload, channel=self.channel
+                )
+                packet = m.parse(frame)
+                return dumps.parse_bulk(packet)
+            raise LookupError(bank_id)
+
+        def write_program_record(self, record, destination, *, timeout=None):
+            self.program_writes.append((destination, bytes(record)))
+            self._program_store[destination] = bytes(record)
+
+        def write_combination_record(self, record, destination, *, timeout=None):
+            self.combination_writes.append((destination, bytes(record)))
+            self._combo_store[destination] = bytes(record)
+
+    async def test_gate_locked_refuses(self):
+        device = self._RenameFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=False)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.action_rename()
+            await _settle(pilot)
+            status = str(app.query_one("#status", Static).content)
+            assert "write gate is locked" in status.lower()
+            assert len(device.program_writes) == 0
+            assert len(device.combination_writes) == 0
+
+    async def test_bank_g_refused(self, tmp_path):
+        from x5 import backup
+
+        device = self._RenameFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        # Use tmp_path for backups
+        orig_save = backup.save
+
+        def fake_save(*args, **kwargs):
+            kwargs["directory"] = str(tmp_path)
+            return orig_save(*args, **kwargs)
+
+        import x5.backup as backup_mod
+        import x5.writeflow as writeflow_mod
+
+        backup_mod.save = fake_save
+        writeflow_mod.backup.save = fake_save
+        try:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                app._current_bank = "G"
+                app._fill("G")
+                table = app.query_one("#slot-table", DataTable)
+                table.focus()
+                table.move_cursor(row=0)
+                await pilot.pause()
+                app.action_rename()
+                await _settle(pilot)
+                status = str(app.query_one("#status", Static).content)
+                assert "read-only" in status.lower() or "general midi" in status.lower()
+        finally:
+            backup_mod.save = orig_save
+            writeflow_mod.backup.save = orig_save
+
+    async def test_successful_program_rename_via_callback(self, tmp_path):
+        from x5 import backup, writeflow
+
+        device = self._RenameFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+
+        orig_save = backup.save
+
+        def fake_save(*args, **kwargs):
+            kwargs["directory"] = str(tmp_path)
+            return orig_save(*args, **kwargs)
+
+        import x5.backup as backup_mod
+        import x5.writeflow as writeflow_mod
+
+        backup_mod.save = fake_save
+        writeflow_mod.backup.save = fake_save
+        try:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                # Start rename
+                app.action_rename()
+                await pilot.pause()
+                # Should have pushed PromptScreen
+                from x5ded.app import PromptScreen
+
+                assert isinstance(app.screen, PromptScreen)
+                # Simulate entering new name
+                prompt = app.screen
+                prompt.dismiss("NewName")
+
+                # Should push WriteConfirmScreen
+                await _settle(pilot)
+                from x5ded.writeui import WriteConfirmScreen
+
+                assert isinstance(app.screen, WriteConfirmScreen)
+                app.screen.dismiss(True)
+                await _settle(pilot)
+                await _settle(pilot)
+
+                # Check writes
+                assert len(device.program_writes) == 1
+                dest, rec = device.program_writes[0]
+                # Should be at current program change (0 for first)
+                assert dest == 0
+                # Name should be updated in record
+                from x5 import messages as m
+
+                assert rec[: m.NAME_LEN] == bytes(m.encode_name("NewName"))
+                # Live name updated
+                assert app.catalog.live_name("A", 0) == "NewName"
+                # Undo recorded
+                assert len(app._undo_log) >= 1
+        finally:
+            backup_mod.save = orig_save
+            writeflow_mod.backup.save = orig_save
+
+    async def test_cancel_confirmation_writes_nothing(self, tmp_path):
+        from x5 import backup
+
+        device = self._RenameFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+
+        orig_save = backup.save
+
+        def fake_save(*args, **kwargs):
+            kwargs["directory"] = str(tmp_path)
+            return orig_save(*args, **kwargs)
+
+        import x5.backup as backup_mod
+        import x5.writeflow as writeflow_mod
+
+        backup_mod.save = fake_save
+        writeflow_mod.backup.save = fake_save
+        try:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                app.action_rename()
+                await pilot.pause()
+                from x5ded.app import PromptScreen
+
+                assert isinstance(app.screen, PromptScreen)
+                app.screen.dismiss("Other")
+                await _settle(pilot)
+                from x5ded.writeui import WriteConfirmScreen
+
+                assert isinstance(app.screen, WriteConfirmScreen)
+                app.screen.dismiss(False)  # cancel
+                await _settle(pilot)
+                assert len(device.program_writes) == 0
+                assert len(device.combination_writes) == 0
+        finally:
+            backup_mod.save = orig_save
+            writeflow_mod.backup.save = orig_save

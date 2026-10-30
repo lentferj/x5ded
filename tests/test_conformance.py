@@ -83,6 +83,7 @@ def test_the_legend_matches_the_family() -> None:
             "* rating",
             "V rating filter",
             "S scan",
+            "E rename",
             "z undo",
             "Z undo all",
             "w write gate",

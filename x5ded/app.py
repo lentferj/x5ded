@@ -72,11 +72,13 @@ from vinsynlib.ui.modals import (
 )
 from vinsynlib.ui.report import ReportScreen
 from vinsynlib.ui.work import BusyGate, close_when_idle
-from x5 import banks, livenames, undo
+from x5 import banks, livenames, undo, writeflow
 from x5 import catalog as cat
 from x5 import config as cfg
+from x5 import messages as m
 from x5.undo import Record
 from x5ded.scan import SCAN_OFFER, ScanOfferScreen, ScanScreen
+from x5ded.writeui import WriteConfirmScreen, WritePlan
 
 from .buildinfo import build_epilog, build_line
 from .gate import EditGate
@@ -126,6 +128,7 @@ KEY_HINTS = (
     "* rating",
     "V rating filter",
     "S scan",
+    "E rename",
     "z undo",
     "Z undo all",
     "w write gate",
@@ -209,6 +212,7 @@ class X5dedApp(App):
         Binding("tab", "switch_pane", "Switch pane"),
         Binding("q", "quit", "Quit"),
         Binding("S", "scan_device", "Scan"),
+        Binding("E", "rename", "Rename"),
     ]
 
     def __init__(
@@ -1217,6 +1221,104 @@ class X5dedApp(App):
         if answer == "scan":
             self.action_scan_device()
         # "later" and a bare dismissal change nothing.
+
+    def action_rename(self) -> None:
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        entry = self._cursor_entry()
+        if entry is None:
+            return
+        if entry.bank.id == "G":
+            self.notify_status("Bank G is read-only General MIDI", refused=True)
+            return
+        current = self.catalog.display_name(entry.bank_id, entry.program_change) or ""
+        self.push_screen(
+            PromptScreen("New name:", current),
+            lambda name: self._rename_name_chosen(entry, current, name),
+        )
+
+    def _rename_name_chosen(self, entry, current: str, name: Optional[str]) -> None:
+        if name is None:
+            return
+        name = str(name)
+        if not name or name == current:
+            return
+        try:
+            dump = self.device.read_bank_dump(entry.bank_id)
+            record = bytearray(dump.records[entry.program_change])
+            original_record = bytes(record)
+            record[: m.NAME_LEN] = m.encode_name(name)
+            backup = writeflow.backup_slot(self.device, entry.bank_id, entry.number)
+        except Exception as exc:
+            self.notify_status(f"rename: {exc}", refused=True)
+            return
+        plan = WritePlan(
+            kind="program" if entry.bank.kind == "program" else "combination",
+            target=entry.display,
+            summary=f"rename to {name!r}",
+            backup_path=backup,
+        )
+        self.push_screen(
+            WriteConfirmScreen(plan),
+            lambda ok: self._rename_confirmed(
+                entry, bytes(record), name, original_record, ok
+            ),
+        )
+
+    def _rename_confirmed(
+        self,
+        entry,
+        record: bytes,
+        name: str,
+        original_record: bytes,
+        ok: Optional[bool],
+    ) -> None:
+        if not ok:
+            return
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._rename_worker(entry, record, name, original_record)
+
+    @work(thread=True)
+    def _rename_worker(
+        self,
+        entry,
+        new_record: bytes,
+        name: str,
+        original_record: bytes,
+    ) -> None:
+        try:
+            try:
+                if entry.bank.kind == "program":
+                    self.device.write_program_record(new_record, entry.program_change)
+                else:
+                    self.device.write_combination_record(
+                        new_record, entry.program_change
+                    )
+            except Exception as exc:
+                self.call_from_thread(
+                    self.notify_status, f"rename: {exc}", refused=True
+                )
+                return
+            self.call_from_thread(self._rename_done, entry, name, original_record)
+        finally:
+            self._exchange.release()
+
+    def _rename_done(self, entry, name: str, original_record: bytes) -> None:
+        self.catalog.set_live_name(entry.bank_id, entry.program_change, name)
+        self._save_live()
+        self._refill_keeping_place()
+        self._record_write(
+            "program" if entry.bank.kind == "program" else "combination",
+            entry.program_change,
+            original_record,
+        )
+        self.notify_status(f"renamed {entry.display} to {name!r}")
 
 
 _HELP = """\

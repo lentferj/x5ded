@@ -613,17 +613,22 @@ class X5Bridge:
         )
         return dumps.parse_multi(packet)
 
-    def read_bank_names(
+    def read_bank_dump(
         self, bank_id: str, *, timeout: Optional[float] = None
-    ) -> Dict[int, str]:
-        """Every name in a bank. Read-only, and **makes no sound**.
+    ) -> dumps.BulkDump:
+        """The raw records of a bank dump, read-only and silent.
 
-        One message for the whole bank; there is no way to ask for a single
-        name. Bank G is General MIDI and is not dumped -- its names are the
-        GM set and do not change, so asking would gain nothing even if the
-        machine offered it.
+        Refuses Bank G before reading. This is the one read the backup and
+        the name path share, so they cannot drift.
         """
         entry = banks.bank(bank_id)
+        if bank_id == "G":
+            raise LookupError(
+                f"{entry.label} cannot be dumped: it is read-only General "
+                f"MIDI, and the X5D offers no request for it. Its names are "
+                f"the standard GM set."
+            )
+
         if bank_id == "A":
             # The priming request first. Without it the unit answers "data
             # format error" every single time; with it, every single time it
@@ -636,15 +641,24 @@ class X5Bridge:
             wanted = m.Function.ALL_COMBINATION_DUMP
         else:
             raise LookupError(
-                f"{entry.label} cannot be dumped: it is read-only General "
-                f"MIDI, and the X5D offers no request for it. Its names are "
-                f"the standard GM set."
+                f"no bank {bank_id!r}; have {', '.join(banks.bank_ids())}"
             )
         packet = self.request(
             outgoing, wanted, timeout=DUMP_TIMEOUT if timeout is None else timeout
         )
-        _bank, names = dumps.names_from_dump(packet)
-        return names
+        return dumps.parse_bulk(packet)
+
+    def read_bank_names(
+        self, bank_id: str, *, timeout: Optional[float] = None
+    ) -> Dict[int, str]:
+        """Every name in a bank. Read-only, and **makes no sound**.
+
+        One message for the whole bank; there is no way to ask for a single
+        name. Bank G is General MIDI and is not dumped -- its names are the
+        GM set and do not change, so asking would gain nothing even if the
+        machine offered it.
+        """
+        return self.read_bank_dump(bank_id, timeout=timeout).names()
 
     def select(self, entry: banks.Slot, *, channel: Optional[int] = None) -> None:
         """Select a program or combination. **This changes the sound.**

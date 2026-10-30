@@ -26,31 +26,13 @@ import argparse
 import sys
 from typing import Callable, Dict, List, Optional
 
-from vinsynlib import cli, midi
+from vinsynlib import cli, midi, render
 from x5 import banks, livenames
 from x5 import catalog as cat
 
 from .buildinfo import build_epilog
 
 __all__ = ["main", "build_parser"]
-
-
-def _table(rows: List[List[str]], headers: List[str]) -> str:
-    if not rows:
-        return ""
-    widths = [len(h) for h in headers]
-    for row in rows:
-        for index, cell in enumerate(row):
-            widths[index] = max(widths[index], len(cell))
-    out = [
-        "  ".join(h.ljust(widths[i]) for i, h in enumerate(headers)).rstrip(),
-        "  ".join("-" * widths[i] for i in range(len(headers))),
-    ]
-    for row in rows:
-        out.append(
-            "  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)).rstrip()
-        )
-    return "\n".join(out)
 
 
 def _catalog(args) -> cat.Catalog:
@@ -81,7 +63,10 @@ def _cmd_banks(_device, args) -> None:
             ]
         )
     print(
-        _table(rows, ["id", "label", "kind", "programs", "displayed as", "named", ""])
+        render.table(
+            ["id", "label", "kind", "programs", "displayed as", "named", ""],
+            rows,
+        )
     )
 
 
@@ -96,7 +81,7 @@ def _cmd_list(_device, args) -> None:
                 str(entry.program_change),
             ]
         )
-    print(_table(rows, ["#", "name", "PC"]))
+    print(render.table(["#", "name", "PC"], rows))
 
 
 def _cmd_find(_device, args) -> None:
@@ -112,7 +97,7 @@ def _cmd_find(_device, args) -> None:
         except LookupError:
             continue
         rows.append([bank_id, entry.display, name, str(entry.program_change)])
-    print(_table(rows, ["bank", "#", "name", "PC"]))
+    print(render.table(["bank", "#", "name", "PC"], rows))
 
 
 def _cmd_ports(_device, _args) -> None:
@@ -182,7 +167,7 @@ def _cmd_names(device, args) -> None:
         rows.append(
             [entry.display, live, printed, "*" if printed and printed != live else ""]
         )
-    print(_table(rows, ["#", "on the unit", "in the catalog", ""]))
+    print(render.table(["#", "on the unit", "in the catalog", ""], rows))
 
 
 def _cmd_select(device, args) -> None:

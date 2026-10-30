@@ -7,10 +7,13 @@
 
 from __future__ import annotations
 
+import argparse
+
 import pytest
 
-from vinsynlib import spec
+from vinsynlib import render, spec
 from x5ded.app import build_parser as app_build_parser
+from x5ded.cli import _cmd_banks, _cmd_list
 from x5ded.cli import build_parser as cli_build_parser
 
 
@@ -53,3 +56,34 @@ def test_cli_bad_command_exits_2() -> None:
     with pytest.raises(SystemExit) as exc:
         parser.parse_args(["not-a-command"])
     assert exc.value.code == 2
+
+
+def test_cmd_banks_uses_family_table(capsys, tmp_path) -> None:
+    _cmd_banks(
+        None,
+        argparse.Namespace(catalog=str(tmp_path / "missing.json"), live_names=None),
+    )
+    out = capsys.readouterr().out
+    assert " | " in out
+    assert "id" in out
+
+
+def test_render_table_empty_case() -> None:
+    assert render.table(["a"], []) == ""
+
+
+def test_cmd_list_shows_headers_and_rows(capsys, tmp_path) -> None:
+    _cmd_list(
+        None,
+        argparse.Namespace(
+            bank="A", catalog=str(tmp_path / "missing.json"), live_names=None
+        ),
+    )
+    out = capsys.readouterr().out
+    assert "#" in out
+    assert "name" in out
+    assert "PC" in out
+    lines = [line for line in out.splitlines() if line.strip()]
+    # header + separator + 100 rows
+    assert len(lines) >= 102
+    assert out.strip() != ""

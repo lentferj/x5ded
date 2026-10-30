@@ -72,9 +72,10 @@ from vinsynlib.ui.modals import (
 )
 from vinsynlib.ui.report import ReportScreen
 from vinsynlib.ui.work import BusyGate, close_when_idle
-from x5 import banks, livenames
+from x5 import banks, livenames, undo
 from x5 import catalog as cat
 from x5 import config as cfg
+from x5.undo import Record
 from x5ded.scan import SCAN_OFFER, ScanOfferScreen, ScanScreen
 
 from .buildinfo import build_epilog, build_line
@@ -125,6 +126,8 @@ KEY_HINTS = (
     "* rating",
     "V rating filter",
     "S scan",
+    "z undo",
+    "Z undo all",
     "w write gate",
     "i device",
     "? help",
@@ -199,6 +202,8 @@ class X5dedApp(App):
         Binding("V", "rating_filter", "Rating filter"),
         Binding("slash", "search", "Search"),
         Binding("i", "device_info", "Device"),
+        Binding("z", "undo", "Undo"),
+        Binding("Z", "undo_all", "Undo all"),
         Binding("w", "toggle_write_gate", "Write gate"),
         Binding("question_mark", "help", "Help"),
         Binding("tab", "switch_pane", "Switch pane"),
@@ -257,6 +262,89 @@ class X5dedApp(App):
             else False
         )
         self._write_gate = EditGate(armed=allow_write)
+        self._undo_log = undo.make_log(
+            apply_hook=self._undo_apply,
+            gate_hook=self._undo_gate,
+            status_hook=self.notify_status,
+        )
+
+    def _undo_gate(self) -> str | None:
+        """Check if the write gate is armed before allowing undo."""
+        return None if self._write_gate.armed else "the write gate is locked"
+
+    def _undo_apply(self, record: Record) -> bool:
+        """Apply an undo record by re-sending the original bytes."""
+        try:
+            payload = record.payload
+            kind, destination, original = payload
+            if kind == "program":
+                self.device.write_program_record(original, destination)
+            elif kind == "combination":
+                self.device.write_combination_record(original, destination)
+            else:
+                raise ValueError(f"unknown record kind: {kind}")
+            return True
+        except Exception as exc:
+            # The worker reports the count through settle(); a direct call
+            # (a test, or a main-thread caller) says which record failed.
+            if threading.current_thread() is threading.main_thread():
+                self.notify_status(f"undo failed: {exc}", refused=True)
+            return False
+
+    def _record_write(self, kind: str, destination: int, original: bytes) -> None:
+        """Record a write for possible undo."""
+        label = f"{kind} at {destination}"
+        self._undo_log.push(Record(label=label, payload=(kind, destination, original)))
+
+    def _undo_settle(self, results: List[bool]) -> None:
+        """Report the results of an undo operation."""
+        message = self._undo_log.settle(results)
+        self.notify_status(message)
+
+    @work(thread=True)
+    def _undo_worker(self, records: List[Record]) -> None:
+        """Undo a batch of records on a background thread."""
+        results: List[bool] = []
+        try:
+            for record in records:
+                results.append(self._undo_apply(record))
+        finally:
+            self._exchange.release()
+        self.call_from_thread(self._undo_settle, results)
+
+    def action_undo(self) -> None:
+        """Undo the last write operation."""
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+        if self._busy:
+            self.notify_status("busy", refused=True)
+            return
+        records = self._undo_log.plan(1)
+        if not records:
+            self.notify_status("nothing to undo", refused=True)
+            return
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._undo_worker(records)
+
+    def action_undo_all(self) -> None:
+        """Undo all write operations."""
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+        if self._busy:
+            self.notify_status("busy", refused=True)
+            return
+        records = self._undo_log.plan(len(self._undo_log))
+        if not records:
+            self.notify_status("nothing to undo", refused=True)
+            return
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._undo_worker(records)
 
     @property
     def _busy(self) -> bool:

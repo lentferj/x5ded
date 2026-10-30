@@ -30,6 +30,11 @@ from x5ded.demo import DemoDevice
 pytestmark = pytest.mark.asyncio
 
 
+async def _settle(pilot, times=25):
+    for _ in range(times):
+        await pilot.pause()
+
+
 @pytest.fixture
 def app():
     catalog = cat.Catalog([cat.Entry("A", 0, "Book Name")])
@@ -147,11 +152,6 @@ class _GatedDevice(DemoDevice):
 
             raise DeviceRefused(0x1C)
         return super().read_bank_names(bank_id, timeout=timeout)
-
-
-async def _settle(pilot, times=25):
-    for _ in range(times):
-        await pilot.pause()
 
 
 class TestStartupReadsNames:
@@ -635,3 +635,111 @@ class TestWriteGate:
             await pilot.press("w")
             await pilot.pause()
             assert app.device.selected_log == []
+
+
+class TestUndo:
+    """Test the undo log integration."""
+
+    def _make_fake_device(self):
+        """Create a fake device that records write calls."""
+
+        class FakeDevice:
+            def __init__(self):
+                self.writes = []
+                self.failures = []
+                self.channel = 0
+
+            def write_program_record(
+                self, record: bytes, destination: int, *, timeout=None
+            ):
+                self.writes.append(("program", destination, record))
+
+            def write_combination_record(
+                self, record: bytes, destination: int, *, timeout=None
+            ):
+                self.writes.append(("combination", destination, record))
+
+        return FakeDevice()
+
+    async def test_undo_re_sends_original_bytes(self):
+        """Push a program record, undo it, and assert original bytes were re-sent."""
+        device = self._make_fake_device()
+        # Create a program record (164 bytes)
+        original = b"\x00" * 164
+
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+
+        # Record the write operation
+        app._record_write("program", 5, original)
+
+        # Store what we expect to be re-sent
+        expected_write = ("program", 5, original)
+
+        # Undo the write
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.action_undo()
+            await _settle(pilot)
+
+        # Assert that the original bytes were re-sent
+        assert len(device.writes) == 1
+        assert device.writes[0] == expected_write
+
+    async def test_undo_with_locked_gate_refuses(self):
+        """Undo refuses when the write gate is locked."""
+        device = self._make_fake_device()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=False)
+
+        # Record a write (even though gate is locked)
+        app._record_write("program", 5, b"\x00" * 164)
+
+        # Try to undo - should refuse
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.action_undo()
+            await _settle(pilot)
+
+        # Assert no writes were made to the device
+        assert len(device.writes) == 0
+
+    async def test_undo_all_re_sends_newest_first(self):
+        """Undo all re-sends writes in newest-first order."""
+        device = self._make_fake_device()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+
+        # Record multiple writes
+        app._record_write("program", 1, b"\x01" * 164)
+        app._record_write("combination", 2, b"\x02" * 100)
+        app._record_write("program", 3, b"\x03" * 164)
+
+        # Undo all
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.action_undo_all()
+            await _settle(pilot)
+
+        # Assert all writes were made in newest-first order
+        # (3, 2, 1) in terms of destination numbers
+        assert len(device.writes) == 3
+        # The newest first order means program at 3, combination at 2, program at 1
+        assert device.writes[0] == ("program", 3, b"\x03" * 164)
+        assert device.writes[1] == ("combination", 2, b"\x02" * 100)
+        assert device.writes[2] == ("program", 1, b"\x01" * 164)
+
+    async def test_failed_revert_reports_failure(self):
+        """A refused revert is reported and does not crash the app."""
+
+        class FailingDevice:
+            channel = 0
+
+            def write_program_record(self, record, destination, *, timeout=None):
+                raise RuntimeError("unit refused the revert")
+
+        app = X5dedApp(FailingDevice(), catalog=cat.empty(), allow_write=True)
+        app._record_write("program", 5, b"\x00" * 164)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.action_undo()
+            await _settle(pilot)
+            status = str(app.query_one("#status").content)
+            assert "failed" in status.lower()

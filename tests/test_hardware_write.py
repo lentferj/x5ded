@@ -88,3 +88,47 @@ def test_rename_then_undo(device) -> None:
     finally:
         device.write_program_record(original, 99)
         assert device.read_bank_dump("A").records[99] == original
+
+
+def test_parameter_store_and_restore(device) -> None:
+    """Set one verified byte parameter on A99, verify, restore."""
+    from x5 import param_change
+
+    original = device.read_bank_dump("A").records[99]
+    current = param_change.get_value(original, 18)
+    assert current is not None
+    new_value = 42 if current != 42 else 41
+    new = bytearray(original)
+    param_change.set_value(new, 18, new_value)
+    writeflow.backup_bank(device, "A")
+
+    try:
+        device.write_program_record(bytes(new), 99)
+        after = device.read_bank_dump("A").records[99]
+        assert param_change.get_value(after, 18) == new_value
+        assert after[34] == new_value
+        assert after[:34] == original[:34]
+        assert after[35:] == original[35:]
+    finally:
+        device.write_program_record(original, 99)
+        assert device.read_bank_dump("A").records[99] == original
+
+
+def test_bitfield_store_and_restore(device) -> None:
+    """Set the ASSIGN bit on A99 without touching HOLD, then restore."""
+    from x5 import param_change
+
+    original = device.read_bank_dump("A").records[99]
+    new = bytearray(original)
+    param_change.set_value(new, 1, 1)  # ASSIGN bit0
+    assert param_change.get_value(new, 2) == param_change.get_value(original, 2)
+    writeflow.backup_bank(device, "A")
+
+    try:
+        device.write_program_record(bytes(new), 99)
+        after = device.read_bank_dump("A").records[99]
+        assert param_change.get_value(after, 1) == 1
+        assert param_change.get_value(after, 2) == param_change.get_value(original, 2)
+    finally:
+        device.write_program_record(original, 99)
+        assert device.read_bank_dump("A").records[99] == original

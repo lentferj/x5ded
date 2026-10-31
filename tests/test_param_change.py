@@ -67,8 +67,15 @@ def test_pair_value_round_trip() -> None:
 def test_multi_byte_is_not_editable() -> None:
     data = record()
     assert get_value(data, 155) is None
-    with pytest.raises(ValueError, match="multi-byte"):
+    with pytest.raises(ValueError, match="not editable"):
         set_value(data, 155, 1)
+
+
+def test_shared_byte_is_read_only() -> None:
+    data = record()
+    assert get_value(data, 45) is None
+    with pytest.raises(ValueError, match="not editable"):
+        set_value(data, 45, 1)
 
 
 def test_out_of_range_byte_is_refused() -> None:

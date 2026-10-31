@@ -109,7 +109,8 @@ log, a byte parameter and a bitfield, each with restore. It is never part of
 
 The program parameter numbers were verified with the `0x41` edit-buffer probe
 (`tools/probe_params.py`, `docs/PARAMETER_NUMBERS.md`). Parameters 0–162 map
-to offsets; 155/156 are multi-byte; 163 was refused. The probe never sends
+to offsets; 105 are editable, 48 share a byte and are read-only, 155/156 are
+multi-byte, and 163 was refused. The probe never sends
 `0x11`, so it cannot store. Combination and Multi tables are still
 manual/uncertain, so those editors are not shipped.
 

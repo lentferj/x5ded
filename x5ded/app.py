@@ -1407,15 +1407,12 @@ class X5dedApp(App):
             PromptScreen(
                 f"{change.name} ({change.minimum}-{change.maximum}):", str(current)
             ),
-            lambda value: self._parameter_value_chosen(
-                entry, record, number, change, value
-            ),
+            lambda value: self._parameter_value_chosen(entry, number, change, value),
         )
 
     def _parameter_value_chosen(
         self,
         entry: banks.Slot,
-        record: bytes,
         number: int,
         change: param_change.ParamChange,
         value_text: Optional[str],
@@ -1433,8 +1430,13 @@ class X5dedApp(App):
                 refused=True,
             )
             return
-        original = bytes(record)
-        new_record = bytearray(record)
+        try:
+            fresh = self.device.read_bank_dump("A").records[entry.program_change]
+        except Exception as exc:
+            self.notify_status(f"parameter {number}: read failed: {exc}", refused=True)
+            return
+        original = bytes(fresh)
+        new_record = bytearray(fresh)
         try:
             param_change.set_value(new_record, number, value)
         except ValueError as exc:
@@ -1489,14 +1491,13 @@ class X5dedApp(App):
         """**MIDI only.** Write the record; the caller claimed the exchange."""
         try:
             self.device.write_program_record(new_record, entry.program_change)
+            self.call_from_thread(self._set_param_done, entry, original, number, value)
         except Exception as exc:
             self.call_from_thread(
                 self.notify_status, f"parameter {number}: {exc}", refused=True
             )
-            return
         finally:
             self._exchange.release()
-        self.call_from_thread(self._set_param_done, entry, original, number, value)
 
     def _set_param_done(
         self,

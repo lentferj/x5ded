@@ -67,9 +67,10 @@ equipment.
 - **Favourites, ratings, tags and notes**, stored locally and never sent to
   the instrument. `V` filters the list by rating.
 - **Writes when you arm the gate.** `E` renames a program or combination;
-  `P` edits the 163 verified program parameters; `b` backs up the current
-  bank; `z`/`Z` undo. Every write is backed up, confirmed, read back and
-  recorded. `--allow-write` starts armed; `w` toggles.
+  `P` edits the verified program parameters (105 editable; 48 shared-byte
+  fields are read-only); `b` backs up the current bank; `z`/`Z` undo.
+  Every write is backed up, confirmed, read back and recorded.
+  `--allow-write` starts armed; `w` toggles.
 - **A CLI** (`x5cli`), most of which needs no unit at all.
 
 ## What you need
@@ -317,10 +318,12 @@ What is shipped:
   then confirm. The flow backs up the slot first, shows the target and the
   backup path, writes, and reads the record back. If the read-back does not
   match, it says so and does not claim success.
-- **Edit program parameters.** Press `P` on a Bank A slot to list the 163
-  verified parameters, pick one, and enter a value. The same backup,
+- **Edit program parameters.** Press `P` on a Bank A slot to list the verified
+  parameters, pick an editable one, and enter a value. The same backup,
   confirmation, read-back and undo fence applies. `x5cli params A 12` lists
-  them; `x5cli set A 12 18 42 --allow-write` writes one.
+  them; `x5cli set A 12 18 42 --allow-write` writes one. Signed parameters
+  are edited as raw 0–127 for now; the manual's signed value law is not
+  decoded yet. Parameters sharing a byte are listed but read-only.
 - **Back up a bank.** Press `b` to save the current bank's raw records to
   `~/temp/x5ded-backups/<timestamp>/`, or use `x5cli backup A`.
 - **Restore.** `x5cli restore <file> --allow-write` backs up the current bank
@@ -595,9 +598,10 @@ the edit buffer only; the X5DR does not store Multi setups.
 
 The program parameter numbers were verified by a `0x41` edit-buffer scan:
 [docs/PARAMETER_NUMBERS.md](docs/PARAMETER_NUMBERS.md) and
-`x5/param_change.py`. Parameters 0–162 map to offsets; 155 and 156 are
-multi-byte and not editable; 163 was refused. The probe never sent `0x11`,
-so it did not store anything.
+`x5/param_change.py`. Parameters 0–162 map to offsets; 105 are editable,
+48 share a byte and are read-only, 155/156 are multi-byte and not editable,
+and 163 was refused. The probe never sent `0x11`, so it did not store
+anything.
 
 The combination and Multi tables are still manual/uncertain
 ([docs/PARAMETER_TABLES.md](docs/PARAMETER_TABLES.md)), so those editors are

@@ -2,13 +2,8 @@
 
 **Source basis:** Korg X5DR Owner's Manual Appendix, "MIDI Data Format" section.
 - Readable markdown transcription of the manual: `/home/lentferj/Seafile/Bibliothek/Handbücher/Audio-Daws_and_Plugins/Synthesizer/OCRed docs/X5DR_OM_E1.md`, `## Page 183` (TABLE 7/8/9) and `## Page 184` (PC Interface technical info — no TABLE 7-9 content).
-- The PNG images referenced by the task (`/tmp/opencode/x5tables/page-183.png`, `page-184.png`) are **not present** in this environment; the markdown transcription of page 183 is used in their place.
 - Page 183 is a **three-column** layout (TABLE 7 left / TABLE 8 middle / TABLE 9 right). The linear text output scrambles column alignment; rows are reconstructed by matching parameter number, name, and cross-reference offset triads.
 - Cross-reference tables: `docs/PARAMETER_TABLES.md` (TABLE 1-4 transcription), `x5/params.py` (current conservative map), `docs/WRITE_PROTOCOL.md` §1 and NOTE 12 (0x41 payload).
-
-**Scope:** Research only. No code or test files modified. No hardware accessed.
-
----
 
 ## Hardware probe, 2026-10-31
 
@@ -19,10 +14,11 @@ with `0x40`, and verified the restore. `0x11` was never sent.
 
 | Result | Count | Notes |
 |---|---:|---|
-| mapped to one byte | 148 | e.g. 3 → 21, 18 → 34 |
-| mapped to a bitfield | 7 | 1/2 → offset 11; 11/15/16 → 29; 29/30 → 82 |
-| mapped to a 14-bit pair | 1 | 24 → offsets 12/13 (LSB/MSB) |
-| multi-byte / not editable yet | 2 | 155, 156 |
+| mapped to one byte, editable | 105 | e.g. 3 → 21, 18 → 34 |
+| mapped to a byte shared by 2–4 parameters, read-only | 48 | offset confirmed, bit layout not |
+| mapped to a bitfield, editable | 7 | 1/2 → offset 11; 11/15/16 → 29; 29/30 → 82 |
+| mapped to a 14-bit pair, editable | 1 | 24 → offsets 12/13 (LSB/MSB) |
+| multi-byte, read-only | 2 | 155, 156 |
 | refused | 1 | 163 → `data format error` |
 
 The machine-readable map is `x5/param_change.py`. **The offsets are
@@ -216,32 +212,11 @@ Source: Page 179 item (23) "PARAMETER CHANGE", NOTE 12 "VALUE DATA FORMAT"; `x5/
 | TABLE 9 (Multi) | 15 | 0 | 11 | 4 |
 | **Total** | **72** | **45** | **23** | **4** |
 
-Note: TABLE 8 and TABLE 9 "rows documented" counts name → offset mappings that are readable from the page; their parameter numbers are not reliably separable from the three-column scramble. TABLE 8 has 0 verified rows because no TABLE 8 parameter number could be cleanly read. TABLE 9 has 0 verified rows for the same reason.
+Note: TABLE 7's 45 rows are *manual-readable*, not hardware-verified; the
+probe section above is the authority for offsets. TABLE 8 and TABLE 9 "rows
+documented" counts name → offset mappings that are readable from the page;
+their parameter numbers are not reliably separable from the three-column
+scramble. TABLE 8 has 0 verified rows because no TABLE 8 parameter number
+could be cleanly read. TABLE 9 has 0 verified rows for the same reason.
 
 ---
-
-## First 10 parameter numbers you would trust for a probe
-
-These are TABLE 7 rows (verified parameter number, name, and TABLE 1 offset) that map to audible, easy-to-detect changes:
-
-| # | Param No. | Name | TABLE 1 offset | Why trust it |
-|---|-----------|------|----------------|--------------|
-| 1 | 00 | OSC MODE | 10 | First row; clean triad; offset 10 = OSCILLATOR in TABLE 1 |
-| 2 | 03 | START LEVEL | 21 | Envelope start level; large, audible change |
-| 3 | 04 | ATTACK TIME | 22 | Attack time; clearly audible |
-| 4 | 17 | PITCH BEND RANGE | 33 | Pitch bend range; offset 33 = PITCH BEND RANGE in TABLE 1 |
-| 5 | 18 | VDF CUTOFF | 34 | Filter cutoff; very audible |
-| 6 | 31 | CUTOFF VALUE | 50 | VDF cutoff value; offset 50 = CUTOFF VALUE in TABLE 1 |
-| 7 | 40 | SUSTAIN LEVEL | 62 | Sustain level; offset 62 = SUSTAIN LEVEL in TABLE 1 |
-| 8 | 41 | RELEASE TIME | 63 | Release time; offset 63 = RELEASE TIME in TABLE 1 |
-| 9 | 42 | RELEASE LEVEL | 64 | Release level; offset 64 = RELEASE LEVEL in TABLE 1 |
-| 10 | 44 | EG TIME BY VEL SENSE | 55 | EG time velocity sense; offset 55 = EG TIME VEL SENSE in TABLE 1 |
-
-All 10 are verified: the page prints the parameter number, name, and TABLE 1 offset as a clear triad, and the offset matches TABLE 1 in `docs/PARAMETER_TABLES.md`.
-
----
-
-## File changed
-
-- Created: `docs/PARAMETER_NUMBERS.md` (this document)
-- No code files modified. `x5/params.py`, `x5/write.py`, tests, and all other code remain unchanged. This is research only.

@@ -8,6 +8,7 @@ are guidance; the offsets are the verified part.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 
 __all__ = [
@@ -329,9 +330,9 @@ PROGRAM_PARAM_CHANGES: dict[int, ParamChange] = {
 
 
 def get_value(record: bytes | bytearray, number: int) -> int | None:
-    """The current value of parameter ``number``, or None if multi-byte."""
+    """The current value of parameter ``number``, or None if read-only."""
     change = PROGRAM_PARAM_CHANGES[number]
-    if change.kind == "multi":
+    if change.kind in ("multi", "uncertain"):
         return None
     if change.kind == "pair":
         low, high = change.offsets
@@ -341,11 +342,38 @@ def get_value(record: bytes | bytearray, number: int) -> int | None:
     return record[change.offsets[0]] & 0x7F
 
 
+# A byte shared by more than one parameter number is not a whole-byte field:
+# the probe proved the offset, not the bit layout. Keep those read-only until
+# a front-panel cross-check confirms the subfields.
+_SHARED = {
+    offset
+    for offset, count in Counter(
+        change.offsets[0]
+        for change in PROGRAM_PARAM_CHANGES.values()
+        if change.kind == "byte"
+    ).items()
+    if count > 1
+}
+for _number, _change in list(PROGRAM_PARAM_CHANGES.items()):
+    if _change.kind == "byte" and _change.offsets[0] in _SHARED:
+        PROGRAM_PARAM_CHANGES[_number] = ParamChange(
+            _change.number,
+            _change.offsets,
+            _change.name,
+            "uncertain",
+            0,
+            0,
+            0,
+            0,
+            f"{_change.range_text} (shared byte; not editable)",
+        )
+
+
 def set_value(record: bytearray, number: int, value: int) -> None:
     """Set parameter ``number`` in ``record``, preserving other bits."""
     change = PROGRAM_PARAM_CHANGES[number]
-    if change.kind == "multi":
-        raise ValueError(f"parameter {number} is multi-byte; not editable yet")
+    if change.kind in ("multi", "uncertain"):
+        raise ValueError(f"parameter {number} is not editable yet")
     if not change.minimum <= value <= change.maximum:
         raise ValueError(
             f"parameter {number} is {change.minimum}-{change.maximum}, got {value}"

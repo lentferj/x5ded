@@ -22,7 +22,7 @@ Verified on the attached X5DR (write-path branch):
   combination on C99 in the hardware write test and the original was
   restored.
 
-The combination (mode 1) and Multi (mode 4) write paths remain unverified.
+The combination write path is verified on C99 (2026-10-31). The Multi write path remains unverified: 0x68 and 0x41 were exercised only against the edit buffer, and 0x55 has never been sent.
 
 ---
 
@@ -38,7 +38,7 @@ The combination (mode 1) and Multi (mode 4) write paths remain unverified.
 | **0x68** | MULTI SETUP DATA(exp) DUMP | Host → Unit | 238 bytes | 208 bytes | 0x23 / 0x24 | Loads the **edit buffer only** (16 part records + 16 pitch-bend ranges). **Not stored** to internal memory. Manual p. 179 (18) "These message & data are not compatible with 05R/W… Receives this message, writes the data and transmits Func=23 or Func=24" — the "writes the data" here means into the edit buffer; no internal Multi memory exists. |
 | **0x41** | PARAMETER CHANGE | Host → Unit | 4 bytes: parameter LSB, parameter MSB, value LSB, value MSB | — | 0x23 / 0x24 | Changes a single parameter **in the edit buffer** of the current mode (Program Edit, Combination Edit, or Multi). Manual p. 179 (23), NOTE 12. |
 | **0x53** | DRUM KIT PARAMETER CHANGE | Host → Unit | Variable (8-byte packed groups per NOTE 12) | — | 0x23 / 0x24 | Changes a single Drum Kit parameter **in the edit buffer** (Global mode). Manual p. 180 (24). |
-| **0x4E** | MODE CHANGE | Host → Unit | 2 bytes (`mode 00`) | — | 0x23 / 0x24 | Changes the unit's operating mode. Manual p. 179 (22) "Receives this message & data, changes the Mode". Mode values: 0=Combination, 1=Combination Edit, 2=Program, 3=Program Edit, 4=Multi, 5=Global (from `x5/messages.py` `Mode` enum, transcribed from manual; **unverified on hardware**). |
+| **0x4E** | MODE CHANGE | Host → Unit | 2 bytes (`mode 00`) | — | 0x23 / 0x24 | Changes the unit's operating mode. Manual p. 179 (22) "Receives this message & data, changes the Mode". Mode values: 0=Combination, 1=Combination Edit, 2=Program, 3=Program Edit, 4=Multi, 5=Global (from `x5/messages.py` `Mode` enum; modes 0–4 verified on hardware 2026-10-31, Global 5 untested). |
 
 ### Status Reply Codes (from manual pp. 176–177, 180)
 
@@ -115,13 +115,13 @@ The manual's Function Code List (printed p. 172, "2-5 System Exclusive Messages 
 |------|--------------------------------|--------------------------------|---------------------|
 | 0x40 Program Parameter Dump | O in P (Program) | **Program Edit mode (3)** — verified on 2026-10-30 (`0x40` -> `0x23`). | **Verified — 2026-10-30** |
 | 0x11 Program Write Request | O in P | **Program Edit mode (3)** — verified on 2026-10-30 (`0x11` -> `0x21`). | **Verified — 2026-10-30** |
-| 0x49 Combination Parameter Dump | O in C | **Combination Edit mode (1)** likely required. | **Unverified — still unverified as of 2026-10-30** |
+| 0x49 Combination Parameter Dump | O in C | Combination Edit mode (1). | **Verified in Combination Edit on 2026-10-31** |
 | 0x1A Combination Write Request | O in C | Combination Edit mode (1). | **Verified on C99, 2026-10-31** |
-| 0x55 Multi Setup Data Dump | O in M | **Multi mode (4)** — the buffer is the Multi setup. | **Unverified — still unverified as of 2026-10-30** |
-| 0x68 Multi Setup Data(exp) Dump | O in M | **Multi mode (4)**. | **Unverified — still unverified as of 2026-10-30** |
-| 0x41 Parameter Change | O in P, C, M | The current edit mode (Program Edit, Combination Edit, or Multi). | **Verified in Program Edit and Combination Edit on 2026-10-31; Multi untested** |
+| 0x55 Multi Setup Data Dump | O in M | **Multi mode (4)** — the buffer is the Multi setup. | **Unverified — never sent as of 2026-10-31** |
+| 0x68 Multi Setup Data(exp) Dump | O in M | **Multi mode (4)**. | **Verified in Multi mode on 2026-10-31 for edit-buffer load/read-back (not stored)** |
+| 0x41 Parameter Change | O in P, C, M | The current edit mode (Program Edit, Combination Edit, or Multi). | **Verified in Program Edit, Combination Edit and Multi on 2026-10-31** |
 | 0x53 Drum Kit Parameter Change | O in G | **Global mode (5)** — Drum Kits are edited in Global. | **Unverified — test on hardware** |
-| 0x4E Mode Change | O in all (G, C, P, M) | Any mode; changes the mode. | **Verified for modes 2 and 3 on 2026-10-30; other modes untested** |
+| 0x4E Mode Change | O in all (G, C, P, M) | Any mode; changes the mode. | **Verified for modes 0–4 on 2026-10-31; Global (5) untested** |
 
 **Do not guess.** The mode columns in the manual's table are the authoritative source, but the OCR is not reliable enough to transcribe them with certainty. These cells are marked *unverified* and must be tested against a real X5DR before any write code uses them.
 
@@ -184,10 +184,10 @@ Before sending any write-side message for the first time:
 ## 8. Open Questions for Hardware Testing
 
 1. **Mode requirement for 0x40/0x11:** Answered for programs — Program Edit mode (3) is required and verified on 2026-10-30 (`0x40` -> `0x23`, `0x11` -> `0x21`). Whether Program Play mode (2) would also work remains untested; the fence uses Program Edit.
-2. **Mode requirement for 0x49/0x1A:** Must the unit be in Combination Edit mode (1)?
-3. **Mode requirement for 0x55/0x68:** Must the unit be in Multi mode (4)?
-4. **0x4E Mode Change:** Modes 2 and 3 are verified on 2026-10-30; the other four values remain untested.
-5. **0x41 Parameter Change:** Program Edit and parameter numbers 0–162 are verified (2026-10-31); Combination Edit/Multi mode and their numbering remain open.
+2. **Mode requirement for 0x49/0x1A:** Answered: Combination Edit mode (1); both verified on 2026-10-31.
+3. **Mode requirement for 0x55/0x68:** Answered for 0x68 in Multi mode (4) on 2026-10-31. 0x55 itself has not been sent.
+4. **0x4E Mode Change:** Modes 0–4 are verified on 2026-10-31; Global (5) remains untested.
+5. **0x41 Parameter Change:** Program Edit with numbers 0–162, Combination Edit with 153 mapped numbers, and Multi with 0–127 are verified on 2026-10-31.
 6. **Write protection:** Does the unit have a "Memory Protect" Global setting that blocks 0x11/0x1A? (Manual p. 152 mentions "Memory Protect" in Global mode.)
 7. **0x55/0x68 write-back:** If the edit buffer is loaded via 0x55/0x68, does the front-panel DATA DUMP page then send the updated data? (I.e., is the edit buffer the source for the dump page?)
 8. **Bulk write-back:** Sending 0x4C (All Program Dump) or 0x4D (All Combination Dump) *to* the unit — does it accept them? The manual lists them as Transmitted only (p. 177), but the Function Code List shows them as Received in some modes (columns have O marks).

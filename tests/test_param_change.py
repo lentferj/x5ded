@@ -103,12 +103,47 @@ def test_signed_value_round_trip() -> None:
     set_value(data, 18, -5)
     assert data[34] == 0xFB
     assert get_value(data, 18) == -5
+    data[34] = 0xCE
+    assert get_value(data, 18) == -50
     set_value(data, 17, -12)
     assert get_value(data, 17) == -12
     set_value(data, 17, 12)
     assert get_value(data, 17) == 12
+    set_value(data, 27, -24)
+    assert data[40] == 0xE8
+    assert get_value(data, 27) == -24
     with pytest.raises(ValueError):
         set_value(data, 17, -13)
+
+
+def test_octave_stops_at_the_manual_top() -> None:
+    data = record()
+    set_value(data, 26, -2)
+    assert data[14] == 0xFE
+    set_value(data, 26, 1)
+    assert get_value(data, 26) == 1
+    with pytest.raises(ValueError):
+        set_value(data, 26, 2)
+
+
+def test_wide_lsb_is_read_only() -> None:
+    data = record()
+    assert get_value(data, 91) is None
+    with pytest.raises(ValueError, match="not editable"):
+        set_value(data, 91, 1)
+
+
+def test_map_kind_counts() -> None:
+    from collections import Counter
+
+    assert Counter(c.kind for c in PROGRAM_PARAM_CHANGES.values()) == {
+        "byte": 78,
+        "signed": 26,
+        "bit": 47,
+        "uncertain": 9,
+        "multi": 2,
+        "pair": 1,
+    }
 
 
 def test_out_of_range_byte_is_refused() -> None:

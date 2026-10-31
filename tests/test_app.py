@@ -726,6 +726,31 @@ class TestUndo:
         assert device.writes[1] == ("combination", 2, b"\x02" * 100)
         assert device.writes[2] == ("program", 1, b"\x01" * 164)
 
+    async def test_failed_revert_stays_retryable(self):
+        class OnceFailingDevice:
+            channel = 0
+
+            def __init__(self):
+                self.attempts = 0
+
+            def write_program_record(self, record, destination, *, timeout=None):
+                self.attempts += 1
+                if self.attempts == 1:
+                    raise RuntimeError("unit refused the revert")
+
+        device = OnceFailingDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        app._record_write("program", 5, b"\x00" * 164)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.action_undo()
+            await _settle(pilot)
+            assert len(app._undo_log) == 1
+            app.action_undo()
+            await _settle(pilot)
+            assert len(app._undo_log) == 0
+        assert device.attempts == 2
+
     async def test_failed_revert_reports_failure(self):
         """A refused revert is reported and does not crash the app."""
 

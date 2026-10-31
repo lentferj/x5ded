@@ -20,7 +20,7 @@ make check        # everything below, in order; stops on the first failure
 | `make test` | `pytest`, with coverage and a `term-missing` report |
 | `make audit` | `pip-audit`, `vulture`, `deptry`, `detect-secrets` |
 | `make hardware-test` | read-only tests against a real X5D/X5DR (opt-in) |
-| `make hardware-write-test` | opt-in write probe; renames A99 and restores |
+| `make hardware-write-test` | opt-in write probe; A99/C99, restores |
 | `make screenshots` | capture the demo browser into `docs/screenshots/` |
 
 All configuration lives in `pyproject.toml` (`[tool.ruff]`, `[tool.mypy]`,
@@ -109,13 +109,13 @@ part of `make check` or CI.
 
 The program parameter numbers were verified with the `0x41` edit-buffer probe
 (`tools/probe_params.py`, `docs/PARAMETER_NUMBERS.md`). Parameters 0–162 map
-to offsets; 153 are editable, 10 are read-only (8 shared-byte fields and 2
-multi-byte), and 163 was refused. The combination map has 86 editable, 57
+to offsets; 152 are editable, 11 are read-only (8 shared-byte fields, 1
+fourteen-bit LSB, and 2 multi-byte), and 163 was refused. The combination map has 86 editable, 57
 shared-byte read-only and 10 multi-byte. The Multi probe maps parameters
 0–127, with 128–143 aliases, 144–162 unchanged and 163 refused; it is a
 read-only reference (`docs/MULTI_PARAMETER_NUMBERS.md`), not an editor. The
-probes never send `0x11` or `0x1A` except for the opt-in hardware store test,
-so they cannot store.
+probe tools never send `0x11` or `0x1A`; only the opt-in hardware store
+test does.
 
 ## Screenshots
 

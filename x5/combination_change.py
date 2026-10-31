@@ -463,6 +463,28 @@ COMBINATION_PARAM_CHANGES: dict[int, ParamChange] = {
 }
 
 
+# The combination transpose/detune fields use the same 8-bit two's-complement
+# law as their program counterparts. The probe confirmed -24/-50 and the
+# positive clamps on 2026-10-31.
+_SIGNED_FIELDS: dict[int, tuple[int, int, str]] = {
+    **dict.fromkeys(range(56, 64), (-24, 24, "E8~18 : 24~24")),
+    **dict.fromkeys(range(64, 72), (-50, 50, "CE~32 : 50~50")),
+}
+for _number, (_minimum, _maximum, _range_text) in _SIGNED_FIELDS.items():
+    _change = COMBINATION_PARAM_CHANGES[_number]
+    COMBINATION_PARAM_CHANGES[_number] = ParamChange(
+        _change.number,
+        _change.offsets,
+        _change.name,
+        "signed",
+        0,
+        0,
+        _minimum,
+        _maximum,
+        _range_text,
+    )
+
+
 def get_value(record: bytes | bytearray, number: int) -> int | None:
     return _get_value(record, number, COMBINATION_PARAM_CHANGES)
 

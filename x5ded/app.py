@@ -305,8 +305,14 @@ class X5dedApp(App):
         label = f"{kind} at {destination}"
         self._undo_log.push(Record(label=label, payload=(kind, destination, original)))
 
-    def _undo_settle(self, results: List[bool]) -> None:
-        """Report the results of an undo operation."""
+    def _undo_settle(
+        self, results: List[bool], failed: Optional[List[Record]] = None
+    ) -> None:
+        """Report the results and put failed records back on the log."""
+        # ``plan`` consumes on take. A refused undo must stay retryable, so
+        # push the failed records back oldest-first before settling.
+        for record in reversed(failed or []):
+            self._undo_log.push(record)
         message = self._undo_log.settle(results)
         self.notify_status(message)
 
@@ -314,12 +320,16 @@ class X5dedApp(App):
     def _undo_worker(self, records: List[Record]) -> None:
         """Undo a batch of records on a background thread."""
         results: List[bool] = []
+        failed: List[Record] = []
         try:
             for record in records:
-                results.append(self._undo_apply(record))
+                ok = self._undo_apply(record)
+                results.append(ok)
+                if not ok:
+                    failed.append(record)
         finally:
             self._exchange.release()
-        self.call_from_thread(self._undo_settle, results)
+        self.call_from_thread(self._undo_settle, results, failed)
 
     def action_undo(self) -> None:
         """Undo the last write operation."""

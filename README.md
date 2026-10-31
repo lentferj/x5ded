@@ -68,7 +68,7 @@ equipment.
 - **Favourites, ratings, tags and notes**, stored locally and never sent to
   the instrument. `V` filters the list by rating.
 - **Writes when you arm the gate.** `E` renames a program or combination;
-  `P` edits verified parameters on Bank A (153 editable; 10 read-only)
+  `P` edits verified parameters on Bank A (152 editable; 11 read-only)
   and Bank C (86 editable; 67 read-only);
   `b` backs up the current bank; `z`/`Z` undo.
   Every write is backed up, confirmed, read back and recorded.
@@ -412,7 +412,7 @@ new sidecar is filled from it once and the old file is left alone.
 | `V` | filter the list by rating |
 | `t` / `n` | tags and a note on a favourite; press `f` first |
 | `E` | rename the slot — **writes; gate + confirm + backup** |
-| `P` | edit a verified program parameter — **writes; gate + confirm + backup** |
+| `P` | edit a verified program or combination parameter — **writes; gate + confirm + backup** |
 | `b` | back up the current bank — **reads only** |
 | `z` / `Z` | undo the last write / undo all — **writes** |
 | `w` | arm or lock the write gate |
@@ -519,8 +519,8 @@ make screenshots  # capture the demo browser into docs/screenshots/
 CI runs `make check` on Linux, macOS and Windows for Python 3.11–3.13; it never
 runs the hardware tests. `make hardware-test` is read-only and silent, and
 skips with a reason when no unit is attached. `make hardware-write-test` is
-opt-in twice (`--hardware` and `X5DED_HW_WRITE=1`), writes only A99, and
-restores the original bytes in `finally`.
+opt-in twice (`--hardware` and `X5DED_HW_WRITE=1`), writes only A99 and C99,
+and restores the original bytes in `finally`.
 
 What is suppressed and why, the optional `cairosvg` converter, and the
 detect-secrets trap are in [docs/QUALITY_CHECKS.md](docs/QUALITY_CHECKS.md).
@@ -605,8 +605,9 @@ the edit buffer only; the X5DR does not store Multi setups.
 
 The program parameter numbers were verified by a `0x41` edit-buffer scan:
 [docs/PARAMETER_NUMBERS.md](docs/PARAMETER_NUMBERS.md) and
-`x5/param_change.py`. Parameters 0–162 map to offsets; 153 are editable, 10
-are read-only (8 shared-byte fields and 2 multi-byte), and 163 was refused.
+`x5/param_change.py`. Parameters 0–162 map to offsets; 152 are editable, 11
+are read-only (8 shared-byte fields, 1 fourteen-bit LSB, and 2 multi-byte),
+and 163 was refused.
 
 The combination scan is in `x5/combination_change.py`: 86 editable, 57
 shared-byte read-only and 10 multi-byte. Multi parameter numbers 0–127 are

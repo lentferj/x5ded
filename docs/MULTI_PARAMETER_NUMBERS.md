@@ -8,9 +8,10 @@ cannot store anything to internal memory. The Multi setup is not stored
 by the X5DR at all.
 
 The body is 16 twelve-byte part records followed by a 16-byte tail.
-Parameter numbers 0–127 map cleanly to one byte (except 9); 128–143
-proved to be aliases of 0–15; 144–162 did not change at any tested
-value; 163 was refused with `data format error`.
+Parameter numbers 0–127 map to one byte (except 9, which touches two);
+128–143 proved to be aliases of the 0–15 block (137 maps to byte 118);
+144–162 did not change at any tested value; 163 was refused with `data
+format error`.
 
 | Parameter range | Record offsets | Notes |
 |---|---|---|
@@ -24,7 +25,7 @@ value; 163 was refused with `data format error`.
 | 80–95 | `2 + 12n` | part byte 2 |
 | 96–111 | `3 + 12n` | part byte 3 |
 | 112–127 | `192 + n` | tail byte `0–15` |
-| 128–143 | same as 0–15 | aliases; do not edit |
+| 128–143 | same as 0–15 (137 -> 118) | aliases; do not edit |
 | 144–162 | — | no change at 0, 2, 64 or 127; unmapped |
 | 163 | — | refused (`data format error`) |
 

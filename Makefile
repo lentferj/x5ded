@@ -43,7 +43,7 @@ help:
 	@echo "make test         pytest with coverage, term-missing"
 	@echo "make hardware-test run read-only hardware tests against a real X5DR"
 	@echo "make test-hardware alias for hardware-test"
-	@echo "make hardware-write-test opt-in write test; renames A99 and restores"
+	@echo "make hardware-write-test opt-in write test; A99/C99, restores"
 	@echo "make screenshots  capture demo browser screenshots into docs/screenshots"
 	@echo "make audit        pip-audit, vulture, deptry, detect-secrets"
 	@echo "make venv         create .venv and install runtime + dev deps"

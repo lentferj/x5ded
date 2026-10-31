@@ -121,7 +121,13 @@ class TestWritePath:
         with pytest.raises(ValueError):
             write.parameter_change(0, -8193)
         with pytest.raises(ValueError):
-            write.parameter_change(0, 16384)
+            write.parameter_change(0, 8192)
+
+    def test_parameter_change_positive_max(self):
+        frame = write.parameter_change(0, 8191, channel=0)
+        packet = m.parse(frame)
+        assert packet is not None
+        assert list(packet.payload)[2:4] == [0x7F, 0x3F]
 
     def test_parameter_change_parse_back(self):
         frame = write.parameter_change(0x0001, 1234, channel=0)

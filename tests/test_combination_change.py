@@ -60,3 +60,28 @@ def test_multi_is_read_only() -> None:
     assert get_value(data, 24) is None
     with pytest.raises(ValueError, match="not editable"):
         set_value(data, 24, 1)
+
+
+def test_transpose_and_detune_are_signed() -> None:
+    data = record()
+    set_value(data, 56, -24)
+    assert data[42] == 0xE8
+    assert get_value(data, 56) == -24
+    data[42] = 0xE8
+    assert get_value(data, 56) == -24
+    set_value(data, 64, -50)
+    assert data[43] == 0xCE
+    assert get_value(data, 64) == -50
+    with pytest.raises(ValueError):
+        set_value(data, 56, -25)
+
+
+def test_map_kind_counts() -> None:
+    from collections import Counter
+
+    assert Counter(c.kind for c in COMBINATION_PARAM_CHANGES.values()) == {
+        "byte": 70,
+        "signed": 16,
+        "uncertain": 57,
+        "multi": 10,
+    }

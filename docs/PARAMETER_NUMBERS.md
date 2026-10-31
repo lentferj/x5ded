@@ -14,10 +14,11 @@ with `0x40`, and verified the restore. `0x11` was never sent.
 
 | Result | Count | Notes |
 |---|---:|---|
-| mapped to one byte, editable | 80 | e.g. 3 → 21, 18 → 34 |
-| mapped to a signed byte, editable | 25 | e.g. 17 → 33 (-12..12), 18 → 34 (-99..99) |
+| mapped to one byte, editable | 78 | e.g. 3 → 21, 18 → 34 |
+| mapped to a signed byte, editable | 26 | e.g. 17 → 33 (-12..12), 18 → 34 (-99..99), 27 → 40 (-99..99) |
 | mapped to a bitfield, editable | 47 | 1/2 → offset 11; 45–48 → 79; 78 → 41 (0–5); 145 → 88 (0–5) |
 | mapped to a byte shared by 2–4 parameters, read-only | 8 | offset confirmed, bit layout still ambiguous |
+| mapped to a 14-bit LSB, read-only | 1 | 91 → offset 15; no verified MSB pairing |
 | mapped to a 14-bit pair, editable | 1 | 24 → offsets 12/13 (LSB/MSB) |
 | multi-byte, read-only | 2 | 155, 156 |
 | refused | 1 | 163 → `data format error` |
@@ -30,7 +31,7 @@ with **0x19** (COMBINATION PARAMETER DUMP REQUEST -> 0x49) and restoring with
 
 | Result | Count |
 |---|---:|
-| mapped to one byte, editable | 86 |
+| mapped to one byte or signed byte, editable | 86 (70 byte + 16 signed) |
 | mapped to a shared byte, read-only | 57 |
 | multi-byte, read-only | 10 |
 | refused | 11 |
@@ -204,7 +205,7 @@ Source: Page 179 item (23) "PARAMETER CHANGE", NOTE 12 "VALUE DATA FORMAT"; `x5/
 **Value:** 14-bit two's-complement signed.
 - Encoded as `v = value & 0x3FFF`, then transmitted LSB first (byte 2 = `v & 0x7F`, byte 3 = `(v >> 7) & 0x7F`).
 - NOTE 12 (page 179): "Bits 5~13 of Value Data is the Sign Flag. and each bit has to [be] the same value" — i.e., the upper bits (value bits 7-13, carried in byte 3) must be sign-extended copies of value bit 6 (the sign bit in byte 2).
-- Valid signed range: -8192 to +8191. The current code (`x5/write.py`) checks `-8192 <= value <= 16383` and masks with `0x3FFF`; values 8192-16383 alias to negative values under two's-complement decode (e.g. 16383 == -1).
+- Valid signed range: -8192 to +8191. `x5/write.py` accepts only `-8192..8191`; larger values are a protocol error rather than an alias for a negative value.
 
 **Frame:** `F0 42 3n 36 41 <4 payload bytes> F7` (format 3, Korg ID, X5 ID, function 0x41, 4-byte payload, EOX). No 8-to-7 packing is applied to the 4 payload bytes (unlike bulk dumps which use pack7).
 

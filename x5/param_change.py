@@ -397,12 +397,12 @@ _SIGNED_RANGES: dict[str, tuple[int, int]] = {
     "CE~32 : 50~50": (-50, 50),
     "E8~18 : 24~24": (-24, 24),
     "F4~0C : 12~12": (-12, 12),
-    "FE~01 : 32~4": (-2, 2),
+    "FE~01 : 32~4": (-2, 1),
 }
 for _number, _change in list(PROGRAM_PARAM_CHANGES.items()):
     _bounds = _SIGNED_RANGES.get(_change.range_text)
     if _bounds is None and _number == 26:
-        _bounds = (-2, 2)  # OCTAVE, manual range 32'..4'
+        _bounds = (-2, 1)  # OCTAVE, manual range 32'..4'
     if _bounds is not None and _change.kind == "byte":
         PROGRAM_PARAM_CHANGES[_number] = ParamChange(
             _change.number,
@@ -430,6 +430,7 @@ _SIGNED_PARAMS: dict[int, tuple[int, int]] = {
     18: (-99, 99),
     20: (-99, 99),
     22: (-12, 12),
+    27: (-99, 99),
     23: (-99, 99),
     34: (-99, 99),
     36: (-99, 99),
@@ -452,6 +453,24 @@ for _number, _bounds in _SIGNED_PARAMS.items():
             _bounds[1],
             _change.range_text,
         )
+
+
+# Parameter 91 is the LSB of a 14-bit M.D.SOUND field. No verified MSB
+# pairing exists, so it stays read-only rather than losing the high bits.
+_READ_ONLY = {91: "14-bit LSB; not editable"}
+for _number, _reason in _READ_ONLY.items():
+    _change = PROGRAM_PARAM_CHANGES[_number]
+    PROGRAM_PARAM_CHANGES[_number] = ParamChange(
+        _change.number,
+        _change.offsets,
+        _change.name,
+        "uncertain",
+        0,
+        0,
+        0,
+        0,
+        _reason,
+    )
 
 
 def get_value(

@@ -69,19 +69,20 @@ docs/RESOLUTION_NOTES.md §8.
 format errors. There is nothing to infer a meaning from, and `0x01` is what
 x5ded sends.
 
-## 3. The record interior is undecoded
+## 3. The record interior is mapped for the verified fields
 
-**Status:** open. A feature, not a defect.
+**Status:** partially solved.
 
-Only the 10-character name at the start of each record is read. The rest of
-a program's 164 bytes and a combination's 136 are unmapped, because the
-Owner's Manual to hand is a **scan with no text layer** and no OCR tool is
-installed on this machine.
+The program map (`x5/param_change.py`) covers parameter numbers 0–162 and the
+combination map (`x5/combination_change.py`) covers 153 probed numbers. The
+names, offsets and value laws are manual guidance plus hardware probes; the
+remaining shared-byte, multi-byte and effect fields stay read-only. Multi
+parameter numbers 0–127 are mapped read-only in
+`docs/MULTI_PARAMETER_NUMBERS.md`.
 
-x5ded browses and does not edit, so it does not need them. Routes if that
-changes: OCR the manual's data-format appendix; read Korg's published MIDI
-implementation for the X5 family; or the `KorgEditors` binary in the owner's
-folder, which must contain the layout.
+Unresolved: exact bit layouts for the remaining shared bytes, the 14-bit
+M.D.SOUND LSB at program parameter 91, and the effect parameters that are
+still marked likely/unreadable.
 
 ## 4. Bank G cannot be read from the unit
 
@@ -491,8 +492,8 @@ The `write-path` branch adds the P3 fence:
   matching Mode Change (Program Edit / Combination Edit) and a return to the
   play mode.
 - Bank/slot backup (`b`, `x5cli backup`) and `x5cli restore`.
-- Opt-in write probe: `make hardware-write-test` renames A99, verifies and
-  restores; it passed on the attached X5DR, including the undo path.
+- Opt-in write probe: `make hardware-write-test` renames and edits A99, edits
+  C99 and restores; it passed on the attached X5DR, including the undo path.
 - Bank G is refused before any send. Multi setups are not stored by the X5DR.
 
 ## Parameter verification, 2026-10-31
@@ -500,9 +501,9 @@ The `write-path` branch adds the P3 fence:
 The `param-verify` branch mapped the program parameter numbers with a safe
 `0x41` edit-buffer probe:
 
-- 163 parameters (0–162) map to record offsets; 153 are editable, 10 are
-  read-only (8 shared-byte fields and 2 multi-byte), and 163 is refused with
-  `data format error`.
+- 163 parameters (0–162) map to record offsets; 152 are editable, 11 are
+  read-only (8 shared-byte fields, 1 fourteen-bit LSB, and 2 multi-byte), and
+  163 is refused with `data format error`.
 - 155 and 156 are multi-byte and not editable yet; 24 is a 14-bit pair at
   offsets 12/13.
 - The program map is `x5/param_change.py`; the combination map is

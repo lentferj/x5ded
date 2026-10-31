@@ -389,6 +389,71 @@ for _number, (_offset, _shift, _mask, _maximum) in _BIT_LAYOUTS.items():
     )
 
 
+# The signed families print as "9D~63 : 99~99" etc. The probe showed the
+# unit stores them as 8-bit two's complement (-1 -> 0xFF). These ranges are
+# the manual's signed bounds.
+_SIGNED_RANGES: dict[str, tuple[int, int]] = {
+    "9D~63 : 99~99": (-99, 99),
+    "CE~32 : 50~50": (-50, 50),
+    "E8~18 : 24~24": (-24, 24),
+    "F4~0C : 12~12": (-12, 12),
+    "FE~01 : 32~4": (-2, 2),
+}
+for _number, _change in list(PROGRAM_PARAM_CHANGES.items()):
+    _bounds = _SIGNED_RANGES.get(_change.range_text)
+    if _bounds is None and _number == 26:
+        _bounds = (-2, 2)  # OCTAVE, manual range 32'..4'
+    if _bounds is not None and _change.kind == "byte":
+        PROGRAM_PARAM_CHANGES[_number] = ParamChange(
+            _change.number,
+            _change.offsets,
+            _change.name,
+            "signed",
+            0,
+            0,
+            _bounds[0],
+            _bounds[1],
+            _change.range_text,
+        )
+
+
+# The 0-44 rows keep their TABLE 1 offset in range_text, so the signed
+# families there are taken from TABLE 1's range instead. A probe of 17, 18
+# and 34 confirmed the 8-bit two's-complement law.
+_SIGNED_PARAMS: dict[int, tuple[int, int]] = {
+    3: (-99, 99),
+    5: (-99, 99),
+    8: (-99, 99),
+    9: (-99, 99),
+    10: (-99, 99),
+    17: (-12, 12),
+    18: (-99, 99),
+    20: (-99, 99),
+    22: (-12, 12),
+    23: (-99, 99),
+    34: (-99, 99),
+    36: (-99, 99),
+    39: (-99, 99),
+    40: (-99, 99),
+    42: (-99, 99),
+    43: (-99, 99),
+}
+for _number, _bounds in _SIGNED_PARAMS.items():
+    _change = PROGRAM_PARAM_CHANGES[_number]
+    if _change.kind == "byte":
+        PROGRAM_PARAM_CHANGES[_number] = ParamChange(
+            _change.number,
+            _change.offsets,
+            _change.name,
+            "signed",
+            0,
+            0,
+            _bounds[0],
+            _bounds[1],
+            _change.range_text,
+        )
+
+
 def get_value(record: bytes | bytearray, number: int) -> int | None:
     """The current value of parameter ``number``, or None if read-only."""
     change = PROGRAM_PARAM_CHANGES[number]
@@ -399,7 +464,10 @@ def get_value(record: bytes | bytearray, number: int) -> int | None:
         return record[low] | (record[high] << 7)
     if change.kind == "bit":
         return (record[change.offsets[0]] >> change.shift) & change.mask
-    return record[change.offsets[0]] & 0x7F
+    value = record[change.offsets[0]]
+    if change.kind == "signed":
+        return value - 256 if value >= 128 else value
+    return value & 0x7F
 
 
 # A byte shared by more than one parameter number is not a whole-byte field:
@@ -442,6 +510,9 @@ def set_value(record: bytearray, number: int, value: int) -> None:
         low, high = change.offsets
         record[low] = value & 0x7F
         record[high] = (value >> 7) & 0x7F
+        return
+    if change.kind == "signed":
+        record[change.offsets[0]] = value & 0xFF
         return
     if change.kind == "bit":
         offset = change.offsets[0]

@@ -98,7 +98,20 @@ def test_clamped_three_bit_field() -> None:
         set_value(data, 78, 6)
 
 
+def test_signed_value_round_trip() -> None:
+    data = record()
+    set_value(data, 18, -5)
+    assert data[34] == 0xFB
+    assert get_value(data, 18) == -5
+    set_value(data, 17, -12)
+    assert get_value(data, 17) == -12
+    set_value(data, 17, 12)
+    assert get_value(data, 17) == 12
+    with pytest.raises(ValueError):
+        set_value(data, 17, -13)
+
+
 def test_out_of_range_byte_is_refused() -> None:
     data = record()
     with pytest.raises(ValueError):
-        set_value(data, 18, 128)
+        set_value(data, 18, 100)

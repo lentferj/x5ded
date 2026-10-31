@@ -321,9 +321,9 @@ What is shipped:
 - **Edit program parameters.** Press `P` on a Bank A slot to list the verified
   parameters, pick an editable one, and enter a value. The same backup,
   confirmation, read-back and undo fence applies. `x5cli params A 12` lists
-  them; `x5cli set A 12 18 42 --allow-write` writes one. Signed parameters
-  are edited as raw 0–127 for now; the manual's signed value law is not
-  decoded yet. Parameters sharing a byte are listed but read-only.
+  them; `x5cli set A 12 18 42 --allow-write` writes one. Signed fields use
+  their signed ranges (for example VDF CUTOFF, -99..99). Parameters whose
+  shared-byte bit layout is still ambiguous are listed but read-only.
 - **Back up a bank.** Press `b` to save the current bank's raw records to
   `~/temp/x5ded-backups/<timestamp>/`, or use `x5cli backup A`.
 - **Restore.** `x5cli restore <file> --allow-write` backs up the current bank

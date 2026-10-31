@@ -27,7 +27,7 @@ import sys
 from typing import Callable, Dict, List, Optional
 
 from vinsynlib import cli, midi, render
-from x5 import backup, banks, livenames, writeflow
+from x5 import backup, banks, livenames, param_change, writeflow
 from x5 import catalog as cat
 from x5 import messages as m
 
@@ -231,6 +231,56 @@ def _cmd_restore(device, args) -> None:
     print(f"restored {count} block(s) from {args.path}")
 
 
+def _cmd_params(device, args) -> None:
+    if args.bank != "A":
+        raise SystemExit(
+            "error: combination/Multi parameter numbers are not mapped yet; "
+            "only Bank A is supported"
+        )
+    entry = banks.by_number(args.bank, args.number)
+    dump = device.read_bank_dump(args.bank)
+    record = dump.records[entry.program_change]
+    rows = []
+    if getattr(args, "param", None) is not None:
+        params_to_show = [args.param]
+    else:
+        params_to_show = list(param_change.PROGRAM_PARAM_CHANGES.keys())
+    for pnum in params_to_show:
+        if pnum not in param_change.PROGRAM_PARAM_CHANGES:
+            continue
+        change = param_change.PROGRAM_PARAM_CHANGES[pnum]
+        val = param_change.get_value(record, pnum)
+        val_str = "multi-byte" if val is None else str(val)
+        range_str = f"{change.minimum}-{change.maximum}"
+        rows.append([str(pnum), change.name, val_str, range_str, change.range_text])
+    print(render.table(["#", "name", "value", "range", "range_text"], rows))
+
+
+def _cmd_set(device, args) -> None:
+    if not getattr(args, "allow_write", False):
+        raise SystemExit(
+            "error: the write gate is locked; pass --allow-write to set a parameter"
+        )
+    if args.bank != "A":
+        raise SystemExit(
+            "error: combination/Multi parameter numbers are not mapped yet; "
+            "only Bank A is supported"
+        )
+    entry = banks.by_number(args.bank, args.number)
+    dump = device.read_bank_dump(args.bank)
+    record = bytearray(dump.records[entry.program_change])
+    try:
+        param_change.set_value(record, args.parameter, args.value)
+    except ValueError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    backup_path = writeflow.backup_slot(device, args.bank, entry.number)
+    device.write_program_record(bytes(record), entry.program_change)
+    print(
+        f"set parameter {args.parameter} to {args.value} on {entry.display}; "
+        f"backup {backup_path}"
+    )
+
+
 def _cmd_scan(device, args) -> None:
     """Read every dumpable bank's names (silent)."""
     print("Scanning Bank A and the Combinations... (silent)")
@@ -269,6 +319,8 @@ _COMMANDS: Dict[str, Callable] = {
     "rename": _cmd_rename,
     "backup": _cmd_backup,
     "restore": _cmd_restore,
+    "params": _cmd_params,
+    "set": _cmd_set,
 }
 
 _OFFLINE = {"banks", "list", "find", "ports"}
@@ -337,6 +389,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("number", nargs="?", type=int)
     sp = sub.add_parser("restore", help="restore from backup")
     sp.add_argument("path")
+    sp = sub.add_parser("params", help="show program parameters")
+    sp.add_argument("bank", choices=banks.bank_ids())
+    sp.add_argument("number", type=int)
+    sp.add_argument("--param", type=int)
+    sp = sub.add_parser("set", help="set a program parameter")
+    sp.add_argument("bank", choices=banks.bank_ids())
+    sp.add_argument("number", type=int)
+    sp.add_argument("parameter", type=int)
+    sp.add_argument("value", type=int)
     return parser
 
 

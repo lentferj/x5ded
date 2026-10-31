@@ -93,3 +93,39 @@ class TestWritePath:
             write.combination_parameter_dump(bytes(135))
         with pytest.raises((m.ProtocolError, ValueError)):
             write.combination_parameter_dump(bytes(137))
+
+    def test_parameter_change_frame_exact(self):
+        frame = write.parameter_change(0, 0, channel=0)
+        assert bytes(frame) == bytes(
+            [0xF0, 0x42, 0x30, 0x36, 0x41, 0x00, 0x00, 0x00, 0x00, 0xF7]
+        )
+
+    def test_parameter_change_payloads(self):
+        frame = write.parameter_change(0x1234, 0x0055, channel=0)
+        packet = m.parse(frame)
+        assert packet is not None
+        assert packet.function == m.Function.PARAMETER_CHANGE
+        assert list(packet.payload) == [0x34, 0x24, 0x55, 0x00]
+
+    def test_parameter_change_negative_one(self):
+        frame = write.parameter_change(0, -1, channel=0)
+        packet = m.parse(frame)
+        assert packet is not None
+        assert list(packet.payload)[2:4] == [0x7F, 0x7F]
+
+    def test_parameter_change_out_of_range(self):
+        with pytest.raises(ValueError):
+            write.parameter_change(0x4000, 0)
+        with pytest.raises(ValueError):
+            write.parameter_change(-1, 0)
+        with pytest.raises(ValueError):
+            write.parameter_change(0, -8193)
+        with pytest.raises(ValueError):
+            write.parameter_change(0, 16384)
+
+    def test_parameter_change_parse_back(self):
+        frame = write.parameter_change(0x0001, 1234, channel=0)
+        packet = m.parse(frame)
+        assert packet is not None
+        assert packet.function == m.Function.PARAMETER_CHANGE
+        assert len(packet.payload) == 4

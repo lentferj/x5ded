@@ -160,6 +160,7 @@ class Function:
     DRUM_DUMP = 0x52
     MULTI_SETUP_DUMP = 0x55
     MULTI_DUMP = 0x68
+    PARAMETER_CHANGE = 0x41
 
     # Status replies
     WRITE_COMPLETED = 0x21
@@ -178,6 +179,7 @@ class Function:
         0x1D: "combination dump request",
         0x33: "multi setup data (exp) dump request",
         0x40: "program dump",
+        0x41: "parameter change",
         0x49: "combination parameter dump",
         0x4C: "all program dump",
         0x4D: "all combination dump",

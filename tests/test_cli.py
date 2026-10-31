@@ -518,3 +518,163 @@ def test_demo_restore_refused_with_allow_write(tmp_path, capsys):
     msg = str(exc.value)
     assert "error:" in msg
     assert "traceback" not in msg.lower()
+
+
+def test_params_prints_known_parameter(tmp_path, capsys, monkeypatch) -> None:
+    from x5 import param_change
+    from x5.dumps import BulkDump
+
+    # Build a record where param 18 is set to known value
+    record = bytearray(dumps.PROGRAM_RECORD)
+    # set param 18 (VDF CUTOFF) - offset 34
+    param_change.set_value(record, 18, 42)
+    records = []
+    for i in range(100):
+        if i == 0:
+            records.append(bytes(record))
+        else:
+            records.append(bytes(bytearray(dumps.PROGRAM_RECORD)))
+    bulk = BulkDump(
+        function=m.Function.ALL_PROGRAM_DUMP,
+        bank_id="A",
+        leading=0,
+        record_size=dumps.PROGRAM_RECORD,
+        records=tuple(records),
+    )
+
+    class FakeDevice:
+        description = "fake"
+
+        def read_bank_dump(self, bank_id):
+            assert bank_id == "A"
+            return bulk
+
+    cli._cmd_params(FakeDevice(), argparse.Namespace(bank="A", number=0, param=18))
+    out = capsys.readouterr().out
+    assert "VDF CUTOFF" in out
+    assert "42" in out
+
+
+def test_set_without_allow_write_exits_gate_and_writes_nothing(capsys) -> None:
+    class FakeDevice:
+        description = "fake"
+        written = False
+
+        def read_bank_dump(self, bank_id):
+            raise AssertionError("should not read")
+
+        def write_program_record(self, rec, pc):
+            self.written = True
+            raise AssertionError("should not write")
+
+    with pytest.raises(SystemExit) as exc:
+        cli._cmd_set(
+            FakeDevice(),
+            argparse.Namespace(
+                allow_write=False, bank="A", number=0, parameter=18, value=10
+            ),
+        )
+    assert (
+        str(exc.value)
+        == "error: the write gate is locked; pass --allow-write to set a parameter"
+    )
+
+
+def test_set_with_allow_write_changes_byte_backs_up_writes_prints_backup(
+    tmp_path, capsys, monkeypatch
+) -> None:
+    from x5 import backup
+    from x5.dumps import BulkDump
+
+    record = bytearray(dumps.PROGRAM_RECORD)
+    records = []
+    for i in range(100):
+        if i == 0:
+            records.append(bytes(record))
+        else:
+            records.append(bytes(bytearray(dumps.PROGRAM_RECORD)))
+    bulk = BulkDump(
+        function=m.Function.ALL_PROGRAM_DUMP,
+        bank_id="A",
+        leading=0,
+        record_size=dumps.PROGRAM_RECORD,
+        records=tuple(records),
+    )
+
+    written = []
+
+    class FakeDevice:
+        description = "fake"
+
+        def read_bank_dump(self, bank_id):
+            assert bank_id == "A"
+            return bulk
+
+        def write_program_record(self, rec, pc):
+            written.append((bytes(rec), pc))
+
+    backup_dir = tmp_path / "backupdir"
+    backup_dir.mkdir(parents=True)
+    monkeypatch.setattr(backup, "new_backup_dir", lambda: str(backup_dir))
+    monkeypatch.setattr(backup, "DEFAULT_ROOT", str(tmp_path / "backups"))
+
+    cli._cmd_set(
+        FakeDevice(),
+        argparse.Namespace(
+            allow_write=True, bank="A", number=0, parameter=18, value=55
+        ),
+    )
+    out = capsys.readouterr().out
+    assert "set parameter 18 to 55" in out
+    assert "backup" in out
+    assert len(written) == 1
+    rec_written, pc = written[0]
+    assert pc == 0  # program change for slot 0
+    # param 18 is VDF CUTOFF at offset 34
+    assert rec_written[34] == 55
+
+
+def test_set_combination_bank_refused(capsys) -> None:
+    class FakeDevice:
+        description = "fake"
+
+    with pytest.raises(SystemExit) as exc:
+        cli._cmd_set(
+            FakeDevice(),
+            argparse.Namespace(
+                allow_write=True, bank="C", number=0, parameter=18, value=10
+            ),
+        )
+    assert "error:" in str(exc.value)
+
+
+def test_set_out_of_range_value_refused(capsys) -> None:
+    from x5.dumps import BulkDump
+
+    record = bytearray(dumps.PROGRAM_RECORD)
+    records = [bytes(record) for _ in range(100)]
+    bulk = BulkDump(
+        function=m.Function.ALL_PROGRAM_DUMP,
+        bank_id="A",
+        leading=0,
+        record_size=dumps.PROGRAM_RECORD,
+        records=tuple(records),
+    )
+
+    class FakeDevice:
+        description = "fake"
+
+        def read_bank_dump(self, bank_id):
+            return bulk
+
+        def write_program_record(self, rec, pc):
+            raise AssertionError("should not write")
+
+    with pytest.raises(SystemExit) as exc:
+        cli._cmd_set(
+            FakeDevice(),
+            argparse.Namespace(
+                allow_write=True, bank="A", number=0, parameter=18, value=200
+            ),
+        )
+    assert "error:" in str(exc.value)

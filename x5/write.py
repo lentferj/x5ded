@@ -29,6 +29,7 @@ __all__ = [
     "multi_exp_dump",
     "multi_setup_dump",
     "multi_setup_dump_from_data",
+    "parameter_change",
     "program_parameter_dump",
     "program_write_request",
 ]
@@ -120,3 +121,19 @@ def multi_exp_dump(body, channel: int = 0) -> bytes:
     if len(body) != 208:
         raise ValueError(f"multi exp body must be 208 bytes, got {len(body)}")
     return m.frame(m.Function.MULTI_DUMP, m.pack7(body), channel=channel)
+
+
+def parameter_change(parameter: int, value: int, channel: int = 0) -> bytes:
+    """PARAMETER CHANGE (0x41).
+
+    Manual p. 179 (23), NOTE 12 (value format). Changes a single parameter
+    in the edit buffer of the current mode (Program Edit, Combination Edit,
+    or Multi). Values are 14-bit two's-complement in NOTE 12 layout.
+    """
+    if not 0 <= parameter <= 0x3FFF:
+        raise ValueError(f"parameter must be 0-16383, got {parameter}")
+    if not -8192 <= value <= 16383:
+        raise ValueError(f"value must be -8192-16383, got {value}")
+    v = value & 0x3FFF
+    payload = [parameter & 0x7F, (parameter >> 7) & 0x7F, v & 0x7F, (v >> 7) & 0x7F]
+    return m.frame(m.Function.PARAMETER_CHANGE, payload, channel=channel)

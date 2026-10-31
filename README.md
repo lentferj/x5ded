@@ -27,8 +27,8 @@ data loss or **hardware damage**. You assume all risk. Full terms:
 combination and restore a backup; the gate is locked by default and every
 write is backed up, confirmed, read back and undoable. It never writes Bank G
 (ROM). Program and combination parameters are verified and editable where
-the map says so; effect and Multi fields are not verified and are not
-exposed. The rest of this family
+the map says so; effect fields and a Multi editor are not exposed. Multi
+parameter numbers 0–127 are mapped read-only. The rest of this family
 can write more, and the same caution applies to those tools. A mistake, a bug
 or untested output could still overwrite or corrupt data, or be rejected by
 hardware.

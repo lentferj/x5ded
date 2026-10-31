@@ -215,7 +215,7 @@ Source: Page 179 item (23) "PARAMETER CHANGE", NOTE 12 "VALUE DATA FORMAT"; `x5/
 ## How to use this for a probe
 
 1. **Pick a candidate parameter number.** Start with a TABLE 7 row you trust (see "First 10 parameter numbers to trust" below). The parameter number is 14-bit: send LSB (byte 0) then MSB (byte 1).
-2. **Enter the correct edit mode.** 0x41 operates on the edit buffer of the current mode: Program Edit (mode 3) for TABLE 7, Combination Edit (mode 1) for TABLE 8, Multi (mode 4) for TABLE 9. Use 0x4E MODE CHANGE to select the mode first (mode requirement for 0x41 is itself unverified — test on hardware).
+2. **Enter the correct edit mode.** 0x41 operates on the edit buffer of the current mode: Program Edit (mode 3) for TABLE 7, Combination Edit (mode 1) for TABLE 8, Multi (mode 4) for TABLE 9. Use 0x4E MODE CHANGE to select the mode first. The mode requirement is verified for Program Edit and Combination Edit on 2026-10-31; Multi was probed in Multi mode but no Multi editor is shipped.
 3. **Read the edit buffer before the change.** Dump the current record (0x40 Program / 0x49 Combination / 0x55 or 0x68 Multi) and save it. This is your baseline.
 4. **Send 0x41** with the candidate parameter number and a test value (e.g. a mid-range or extreme value within the printed range). Wait for the 0x23/0x24 reply before sending anything else (manual p. 177: wait until DATA LOAD COMPLETED/WRITE COMPLETED is received).
 5. **Read the edit buffer after the change.** Dump the same record again.

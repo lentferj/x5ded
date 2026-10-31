@@ -163,7 +163,7 @@ Before sending any write-side message for the first time:
 | 0x1A Combination Write Request payload `00 pp` | p. 178 (12) | Clear |
 | 0x55 Multi Setup Data Dump = 29 bytes → 34 packed | p. 180 NOTE 6: "29Bytes = 7×4+1 → 8×4+(1+1) = 34Bytes" | Clear |
 | 0x68 Multi Setup Data(exp) Dump = 208 bytes → 238 packed | p. 180 NOTE 7: "208Bytes = 7×29+5 → 8×29+(1+5) = 238Bytes" | Clear |
-| 0x41 Parameter Change format (4-byte parameter/value pair) | p. 179 (23), p. 180 NOTE 12 | Clear; program and combination numbers verified 2026-10-31; Multi numbering still open. |
+| 0x41 Parameter Change format (4-byte parameter/value pair) | p. 179 (23), p. 180 NOTE 12 | Clear; program and combination numbers verified 2026-10-31; Multi 0–127 mapped, see `docs/MULTI_PARAMETER_NUMBERS.md`. |
 | 0x53 Drum Kit Parameter Change format (8-byte groups, NOTE 12) | p. 180 (24), NOTE 12 | Clear structure; parameter numbers need TABLE 10 (unread image). |
 | 0x4E Mode Change payload `mode 00` | p. 179 (22), NOTE 11 | Mode values from `x5/messages.py` `Mode` enum; **not verified against manual table**. |
 | ACK/NAK codes 0x21–0x24, 0x26 | p. 176–177 Transmit/Receive tables, p. 180 (27)–(30) | Clear |

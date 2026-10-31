@@ -1,0 +1,51 @@
+# X5DR Multi parameter numbers — hardware probe
+
+Verified on 2026-10-31 against the X5DR in **Multi mode (4)**.
+The probe uses only the edit buffer: it reads the 208-byte Multi body
+with `0x33` (`0x68` reply), sends one `0x41`, reads again, and reloads
+the original body with `0x68`. It never sends `0x11` or `0x1A`, so it
+cannot store anything to internal memory. The Multi setup is not stored
+by the X5DR at all.
+
+The body is 16 twelve-byte part records followed by a 16-byte tail.
+Parameter numbers 0–127 map cleanly to one byte (except 9); 128–143
+proved to be aliases of 0–15; 144–162 did not change at any tested
+value; 163 was refused with `data format error`.
+
+| Parameter range | Record offsets | Notes |
+|---|---|---|
+| 0–8 | `10 + 12n` | part byte 10 |
+| 9 | `108`, `118` | multi-byte; read-only |
+| 10–15 | `130 + 12n` | part byte 10 |
+| 16–31 | `1 + 12n` | part byte 1 |
+| 32–47 | `4 + 12n` | part byte 4 |
+| 48–63 | `5 + 12n` | part byte 5 |
+| 64–79 | `5 + 12n` | same bytes as 48–63; shared, read-only |
+| 80–95 | `2 + 12n` | part byte 2 |
+| 96–111 | `3 + 12n` | part byte 3 |
+| 112–127 | `192 + n` | tail byte `0–15` |
+| 128–143 | same as 0–15 | aliases; do not edit |
+| 144–162 | — | no change at 0, 2, 64 or 127; unmapped |
+| 163 | — | refused (`data format error`) |
+
+For a range row, `n` is the offset **within** that row: `n = parameter −
+first parameter in the row`. For example, parameter 17 is `1 + 12 × (17 −
+16) = 13`, and parameter 127 is tail byte `192 + (127 − 112) = 207`.
+
+## Shared and unresolved fields
+
+Parameters 48–63 and 64–79 both write the same bytes (`5 + 12n`).
+The probe proves the offset, not how the two parameter numbers divide
+the byte into bitfields, so those 32 parameter numbers stay read-only.
+Parameters 144–162, and the alias block 128–143, are not exposed.
+
+## Reproduction
+
+```sh
+.venv/bin/python tools/probe_multi.py --start 0 --end 163 \
+    --value 1 --out /tmp/multi-parameters.json
+```
+
+`tools/probe_multi.py` restores the original Multi body after every
+probe and raises if the read-back does not match. It is a diagnostic
+tool, not part of `make check`.

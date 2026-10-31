@@ -111,9 +111,11 @@ The program parameter numbers were verified with the `0x41` edit-buffer probe
 (`tools/probe_params.py`, `docs/PARAMETER_NUMBERS.md`). Parameters 0–162 map
 to offsets; 153 are editable, 10 are read-only (8 shared-byte fields and 2
 multi-byte), and 163 was refused. The combination map has 86 editable, 57
-shared-byte read-only and 10 multi-byte. The probe never sends `0x11` or
-`0x1A`, so it cannot store. The Multi table is still manual/uncertain, so
-that editor is not shipped.
+shared-byte read-only and 10 multi-byte. The Multi probe maps parameters
+0–127, with 128–143 aliases, 144–162 unchanged and 163 refused; it is a
+read-only reference (`docs/MULTI_PARAMETER_NUMBERS.md`), not an editor. The
+probes never send `0x11` or `0x1A` except for the opt-in hardware store test,
+so they cannot store.
 
 ## Screenshots
 

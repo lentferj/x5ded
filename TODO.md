@@ -520,8 +520,9 @@ Still open:
 - Combination parameters: 86 editable, 57 shared-byte read-only, 10
   multi-byte. The shared-byte bit layouts need the same probe pass as the
   program ones.
-- Multi parameter numbers: TABLE 9/4 are still manual/uncertain; only a raw
-  round-trip is possible.
+- Multi parameter numbers: 0–127 are hardware-mapped in
+  `docs/MULTI_PARAMETER_NUMBERS.md`; 128–143 are aliases, 144–162 did not
+  change, and 163 was refused. No Multi editor is shipped.
 - Effect parameters: part of the program table is still *likely* or
   *unreadable*; do not write those offsets without a controlled change.
 - `.sqs` import: still a shared family gap.

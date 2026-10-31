@@ -178,6 +178,12 @@ The transcription shows Multi entries with `+n` notation (n = part index 0-15). 
 
 **TABLE 9 summary:** ~10 readable name → TABLE 4 offset mappings. Parameter numbers shown as `0+n`, `16+n`, etc. are likely but the column alignment is ambiguous. Rows where only the name or only the offset is readable are marked unreadable.
 
+**Hardware probe (2026-10-31):** the manual ambiguity is resolved for
+parameter numbers 0–127. The 0x41 probe mapped them to Multi body offsets and
+found 128–143 to be aliases, 144–162 unchanged, and 163 refused. See
+[docs/MULTI_PARAMETER_NUMBERS.md](MULTI_PARAMETER_NUMBERS.md). The probe did
+not send 0x11 or 0x1A; Multi is an edit buffer and is not stored.
+
 ---
 
 ## 0x41 PARAMETER CHANGE — exact payload interpretation
@@ -234,6 +240,7 @@ probe section above is the authority for offsets. TABLE 8 and TABLE 9 "rows
 documented" counts name → offset mappings that are readable from the page;
 their parameter numbers are not reliably separable from the three-column
 scramble. TABLE 8 has 0 verified rows because no TABLE 8 parameter number
-could be cleanly read. TABLE 9 has 0 verified rows for the same reason.
+could be cleanly read. TABLE 9 has 0 verified rows for the same reason; the separate hardware probe
+now maps parameters 0–127, but that is not a manual-row verification.
 
 ---

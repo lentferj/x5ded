@@ -337,14 +337,17 @@ What is shipped:
   have worked.
 - **Bank G is never written.** It is ROM. The code refuses it before sending.
 
-**What is deliberately not shipped:** effect, combination and Multi-field
-editing. The program parameter offsets are hardware-verified
-([docs/PARAMETER_NUMBERS.md](docs/PARAMETER_NUMBERS.md), `x5/param_change.py`),
-but the combination and Multi tables are still manual/uncertain, and two
-program parameters (155 and 156) are multi-byte and not editable. Multi setup
-writes (`0x55`/`0x68`) are not exposed as an editor because the X5DR does not
-store Multi setups and the part fields are not verified. A guessed offset is
-a corrupted patch, so those remain read-only.
+**What is deliberately not shipped:** effect editing and a Multi editor.
+Program and combination offsets are hardware-verified
+([docs/PARAMETER_NUMBERS.md](docs/PARAMETER_NUMBERS.md),
+`x5/param_change.py`, `x5/combination_change.py`). Combination fields whose
+shared byte has no verified bit layout stay read-only, as do the two
+multi-byte program parameters (155 and 156). Multi parameter numbers are now
+mapped for 0–127 in
+[docs/MULTI_PARAMETER_NUMBERS.md](docs/MULTI_PARAMETER_NUMBERS.md), but no
+Multi editor is shipped: the X5DR does not store Multi setups, and the shared
+bytes and alias block are not safe to expose. A guessed offset is a corrupted
+patch, so those remain read-only.
 
 The protocol reference, including the two-message write sequence and the
 mode change, is in [docs/WRITE_PROTOCOL.md](docs/WRITE_PROTOCOL.md).
@@ -602,14 +605,18 @@ the edit buffer only; the X5DR does not store Multi setups.
 
 The program parameter numbers were verified by a `0x41` edit-buffer scan:
 [docs/PARAMETER_NUMBERS.md](docs/PARAMETER_NUMBERS.md) and
-`x5/param_change.py`. Parameters 0–162 map to offsets; 153 are editable, 10 are read-only
-(8 shared-byte fields and 2 multi-byte), and 163 was refused. The probe never sent `0x11`, so it did not store
-anything.
+`x5/param_change.py`. Parameters 0–162 map to offsets; 153 are editable, 10
+are read-only (8 shared-byte fields and 2 multi-byte), and 163 was refused.
 
-The combination and Multi tables are still manual/uncertain
-([docs/PARAMETER_TABLES.md](docs/PARAMETER_TABLES.md)), so those editors are
-not shipped. A guessed offset is a corrupted patch, and a backup is a safety
-net, not a substitute for knowing the byte.
+The combination scan is in `x5/combination_change.py`: 86 editable, 57
+shared-byte read-only and 10 multi-byte. Multi parameter numbers 0–127 are
+mapped in [docs/MULTI_PARAMETER_NUMBERS.md](docs/MULTI_PARAMETER_NUMBERS.md);
+128–143 are aliases, 144–162 did not change, and 163 was refused. No Multi
+editor is shipped.
+
+The probe tools never send `0x11` or `0x1A`; they cannot store. A guessed
+offset is a corrupted patch, and a backup is a safety net, not a substitute
+for knowing the byte.
 
 ## Licence
 

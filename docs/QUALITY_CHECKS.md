@@ -105,8 +105,9 @@ covered by the bulk-dump test instead.
 It backs up the bank, renames A99, sets a byte parameter and a bitfield, and
 sets a combination parameter on C99, reading each back and restoring the
 original bytes in `finally`. The read-only hardware suite also switches
-Combination → Multi → Program and restores Program. The write probe edits
-one verified FX row on A99 and C99 and restores each record. It tests the
+Combination → Multi → Program and restores Program. The write probe edits one verified FX row on A99 and C99 when those
+slots use a mapped effect type, and restores each record; otherwise it
+skips and says so. It tests the
 family's undo log. It is never
 part of `make check` or CI.
 

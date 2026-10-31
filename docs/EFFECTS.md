@@ -44,4 +44,7 @@ are not exposed. Rows whose printed range needs two bytes (for example a
 
 `make hardware-write-test` edits one verified program row on A99 and one
 verified combination row on C99, reads each back and restores the original
-record in `finally`. No effect type is changed by that test.
+record in `finally`. If the slot uses an effect type without verified rows,
+the test skips and says so. No effect type is changed by that test. The test
+proves persistence and restore of the block slice; the block placement comes
+from the manual and the 0x41 record cross-check, not from this test alone.

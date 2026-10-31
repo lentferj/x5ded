@@ -914,6 +914,17 @@ def test_set_fx_a_writes_at_correct_offset(tmp_path, capsys, monkeypatch) -> Non
     assert rec_written[offset + 9] == 42
 
 
+def test_set_fx_rejects_effect_three() -> None:
+    with pytest.raises(SystemExit) as exc:
+        cli._cmd_set_fx(
+            object(),
+            argparse.Namespace(
+                allow_write=True, bank="A", number=0, effect=3, parameter=0, value=1
+            ),
+        )
+    assert "effect must be 1 or 2" in str(exc.value)
+
+
 def test_fx_c_hall(tmp_path, capsys, monkeypatch) -> None:
     from x5 import backup, effects
     from x5.dumps import BulkDump

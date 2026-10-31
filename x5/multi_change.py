@@ -54,9 +54,11 @@ for _part in range(16):
         4 + 12 * _part,
         f"{_prefix} PANPOT",
         "byte",
-        maximum=31,
+        maximum=30,
         range_text="00~1E",
     )
+    # The probe isolated the two nibbles: 48+part moves bits 4-7, while
+    # 64+part moves bits 0-3 and leaves the other nibble untouched.
     _add(
         48 + _part,
         5 + 12 * _part,

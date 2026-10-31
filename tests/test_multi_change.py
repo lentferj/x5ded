@@ -35,10 +35,10 @@ def test_level_and_pan_round_trip() -> None:
     set_value(data, 16, 100)
     assert get_value(data, 16) == 100
     assert data[1] == 100
-    set_value(data, 32, 31)
-    assert get_value(data, 32) == 31
+    set_value(data, 32, 30)
+    assert get_value(data, 32) == 30
     with pytest.raises(ValueError):
-        set_value(data, 32, 32)
+        set_value(data, 32, 31)
 
 
 def test_send_c_and_send_d_share_a_byte() -> None:

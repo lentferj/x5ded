@@ -325,18 +325,21 @@ class EffectBlock:
             )
 
     def type(self, slot: int) -> int:
-        value = self.raw[0 if slot == 1 else 1]
-        if value not in EFFECT_NAMES:
-            raise ValueError(f"effect {slot} type {value} is not documented")
-        return value
+        return self.raw[0 if slot == 1 else 1]
 
     def type_name(self, slot: int) -> str:
-        return EFFECT_NAMES.get(self.type(slot), f"type {self.type(slot)}")
+        raw = self.type(slot)
+        return EFFECT_NAMES.get(raw, f"type {raw}")
 
     def params(self, slot: int) -> tuple[EffectParam, ...]:
         return EFFECT_PARAMS.get(self.type(slot), ())
 
+    def _check_slot(self, slot: int) -> None:
+        if slot not in (1, 2):
+            raise ValueError(f"effect slot must be 1 or 2, got {slot}")
+
     def param_offset(self, slot: int, index: int) -> int:
+        self._check_slot(slot)
         if not 0 <= index <= 7:
             raise ValueError(f"effect parameter index must be 0-7, got {index}")
         return (9 if slot == 1 else 19) + index

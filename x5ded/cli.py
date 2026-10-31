@@ -468,8 +468,8 @@ def _cmd_fx(device, args) -> None:
     record = dump.records[entry.program_change]
     offset = effects.block_offset("program" if bank == "A" else "combination")
     block = effects.EffectBlock(bytearray(record[offset : offset + 29]))
-    print(f"FX {effects.EFFECT_NAMES.get(block.type(1), block.type_name(1))}")
-    print(f"FX2 {effects.EFFECT_NAMES.get(block.type(2), block.type_name(2))}")
+    print(f"FX {block.type_name(1)}")
+    print(f"FX2 {block.type_name(2)}")
     rows = []
     for slot in (1, 2):
         try:
@@ -506,6 +506,8 @@ def _cmd_set_fx(device, args) -> None:
     bank = args.bank
     if bank not in ("A", "C"):
         raise SystemExit("error: FX banks are A and C only")
+    if args.effect not in (1, 2):
+        raise SystemExit("error: effect must be 1 or 2")
     try:
         entry = banks.by_number(bank, args.number)
     except Exception as exc:

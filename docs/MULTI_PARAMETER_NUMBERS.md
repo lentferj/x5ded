@@ -42,10 +42,11 @@ only in the edit buffer.
 
 ## Shared and unresolved fields
 
-Parameters 48–63 and 64–79 both write the same bytes (`5 + 12n`).
-The probe proves the offset, not how the two parameter numbers divide
-the byte into bitfields, so those 32 parameter numbers stay read-only.
-Parameters 144–162, and the alias block 128–143, are not exposed.
+Parameters 48–63 and 64–79 share byte `5 + 12n`, but the probe isolated
+the split: 48–63 move bits 4–7 and 64–79 move bits 0–3, leaving the other
+nibble untouched. Both nibbles are editable (0–10; values above 10 clamp).
+Parameters 0–15 and 9 remain read-only, and 144–162 and the alias block
+128–143 are not exposed.
 
 ## Reproduction
 

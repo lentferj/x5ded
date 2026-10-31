@@ -201,14 +201,16 @@ def test_multi_level_and_send_edit_restore(device) -> None:
     new = bytearray(original)
     multi_change.set_value(new, 16, 100)
     multi_change.set_value(new, 48, 10)
+    multi_change.set_value(new, 64, 4)
     try:
         device.write_multi_exp(bytes(new))
         after = device.multi_setup()
         body = b"".join(after.parts) + after.tail
         assert multi_change.get_value(body, 16) == 100
         assert multi_change.get_value(body, 48) == 10
+        assert multi_change.get_value(body, 64) == 4
         assert body[1] == 100
-        assert body[5] >> 4 == 10
+        assert body[5] == 0xA4
     finally:
         device.write_multi_exp(original)
         after = device.multi_setup()

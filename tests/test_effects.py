@@ -56,6 +56,17 @@ def test_signed_params() -> None:
     assert b.get_param(1, 2) == -50
 
 
+def test_undocumented_type_is_safe() -> None:
+    b = block(effect1=99)
+    assert b.type(1) == 99
+    assert b.type_name(1) == "type 99"
+    assert b.params(1) == ()
+    with pytest.raises(ValueError, match="not editable"):
+        b.set_param(1, 0, 1)
+    with pytest.raises(ValueError, match="slot must be 1 or 2"):
+        b.set_param(3, 0, 1)
+
+
 def test_mod_source_and_amount() -> None:
     b = block()
     b.set_mod_source(1, 3)

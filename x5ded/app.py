@@ -323,6 +323,9 @@ class X5dedApp(App):
         """Record a write for possible undo."""
         label = f"{kind} at {destination}"
         self._undo_log.push(Record(label=label, payload=(kind, destination, original)))
+        # Whole-record writes leave the unit in Program play mode; the Multi
+        # write leaves it in Multi. Keep the picker's remembered mode honest.
+        self._unit_mode = m.Mode.MULTI if kind == "multi" else m.Mode.PROGRAM
 
     def _undo_settle(
         self, results: List[bool], failed: Optional[List[Record]] = None

@@ -142,7 +142,7 @@ def test_mode_switch_round_trip(device) -> None:
     """Switch through the three play modes and leave the unit in Program.
 
     A mode change is not a data write: the unit acknowledges 0x4E and does
-    not report its current mode. The covers the remote picker's protocol.
+    not report its current mode. This covers the remote picker's protocol.
     """
     try:
         for mode in (m.Mode.COMBINATION, m.Mode.MULTI, m.Mode.PROGRAM):

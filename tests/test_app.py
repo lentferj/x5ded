@@ -1324,6 +1324,44 @@ class TestMultiEditor:
             assert device.writes == []
 
 
+class TestFxEditor:
+    """The `x` effect editor, driven through the real callbacks."""
+
+    async def test_fx_param_edit_writes_and_records_undo(self, tmp_path, monkeypatch):
+        from x5 import dumps
+        from x5ded.paramsui import ParamsScreen
+        from x5ded.writeui import WriteConfirmScreen
+
+        device = TestParameters._ParamFakeDevice()
+        record = bytearray(dumps.PROGRAM_RECORD)
+        record[135] = 19  # Stereo Chorus 1
+        record[136] = 1  # Hall 1
+        device.records[0] = bytes(record)
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        TestParameters()._backup(monkeypatch, tmp_path)
+
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("x")
+            await _settle(pilot)
+            assert isinstance(app.screen, ParamsScreen)
+            app.screen.dismiss(100)  # FX1, parameter index 0
+            await _settle(pilot)
+            app.screen.dismiss("99")
+            await _settle(pilot)
+            assert isinstance(app.screen, WriteConfirmScreen)
+            app.screen.dismiss(True)
+            await _settle(pilot)
+            await _settle(pilot)
+
+        assert len(device.writes) == 1
+        assert device.writes[0][0] == 0
+        assert device.writes[0][1][144] == 99
+        assert len(app._undo_log) == 1
+        record = next(iter(app._undo_log))
+        assert record.payload[0] == "program"
+
+
 class TestParameters:
     """The `P` program-parameter editor, driven through the real callbacks."""
 

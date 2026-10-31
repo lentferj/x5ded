@@ -134,6 +134,64 @@ def test_bitfield_store_and_restore(device) -> None:
         assert device.read_bank_dump("A").records[99] == original
 
 
+def test_program_fx_parameter_and_restore(device) -> None:
+    """Edit one verified program FX row on A99, verify, restore."""
+    from x5 import effects
+
+    original = device.read_bank_dump("A").records[99]
+    offset = effects.block_offset("program")
+    block = effects.EffectBlock(bytearray(original[offset : offset + 29]))
+    rows = block.params(1)
+    if not rows:
+        pytest.skip("A99 uses an effect type without verified rows")
+    row = rows[0]
+    current = block.get_param(1, row.index)
+    value = row.maximum if current != row.maximum else row.minimum
+    new = bytearray(original)
+    block.set_param(1, row.index, value)
+    new[offset : offset + 29] = bytes(block.raw)
+    writeflow.backup_bank(device, "A")
+    try:
+        device.write_program_record(bytes(new), 99)
+        after = device.read_bank_dump("A").records[99]
+        after_block = effects.EffectBlock(bytearray(after[offset : offset + 29]))
+        assert after_block.get_param(1, row.index) == value
+        assert after[:offset] == original[:offset]
+        assert after[offset + 29 :] == original[offset + 29 :]
+    finally:
+        device.write_program_record(original, 99)
+        assert device.read_bank_dump("A").records[99] == original
+
+
+def test_combination_fx_parameter_and_restore(device) -> None:
+    """Edit one verified combination FX row on C99, verify, restore."""
+    from x5 import effects
+
+    original = device.read_bank_dump("C").records[99]
+    offset = effects.block_offset("combination")
+    block = effects.EffectBlock(bytearray(original[offset : offset + 29]))
+    rows = block.params(1)
+    if not rows:
+        pytest.skip("C99 uses an effect type without verified rows")
+    row = rows[0]
+    current = block.get_param(1, row.index)
+    value = row.maximum if current != row.maximum else row.minimum
+    new = bytearray(original)
+    block.set_param(1, row.index, value)
+    new[offset : offset + 29] = bytes(block.raw)
+    writeflow.backup_bank(device, "C")
+    try:
+        device.write_combination_record(bytes(new), 99)
+        after = device.read_bank_dump("C").records[99]
+        after_block = effects.EffectBlock(bytearray(after[offset : offset + 29]))
+        assert after_block.get_param(1, row.index) == value
+        assert after[:offset] == original[:offset]
+        assert after[offset + 29 :] == original[offset + 29 :]
+    finally:
+        device.write_combination_record(original, 99)
+        assert device.read_bank_dump("C").records[99] == original
+
+
 def test_multi_level_and_send_edit_restore(device) -> None:
     """Edit the live Multi body, read it back, restore it in finally."""
     from x5 import multi_change

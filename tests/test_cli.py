@@ -819,3 +819,129 @@ def test_set_multi_readonly_or_out_of_range(capsys) -> None:
     with pytest.raises(SystemExit) as exc:
         parser.parse_args(["set-multi", "1", "volume", "100", "--allow-write"])
     assert exc.value.code == 2
+
+
+def test_fx_a_shows_chorus(tmp_path, capsys, monkeypatch) -> None:
+    from x5 import backup, effects
+    from x5.dumps import BulkDump
+
+    record = bytearray(dumps.PROGRAM_RECORD)
+    # effect1 type 19 at offset 0 of effect block, effect block starts at 135
+    offset = effects.block_offset("program")
+    # set effect 1 type
+    record[offset + 0] = 19
+    records = []
+    for i in range(100):
+        if i == 0:
+            records.append(bytes(record))
+        else:
+            records.append(bytes(bytearray(dumps.PROGRAM_RECORD)))
+    bulk = BulkDump(
+        function=m.Function.ALL_PROGRAM_DUMP,
+        bank_id="A",
+        leading=0,
+        record_size=dumps.PROGRAM_RECORD,
+        records=tuple(records),
+    )
+
+    class FakeDevice:
+        description = "fake"
+
+        def read_bank_dump(self, bank_id):
+            assert bank_id == "A"
+            return bulk
+
+    backup_dir = tmp_path / "backupdir"
+    backup_dir.mkdir(parents=True)
+    monkeypatch.setattr(backup, "new_backup_dir", lambda: str(backup_dir))
+    monkeypatch.setattr(backup, "DEFAULT_ROOT", str(tmp_path / "backups"))
+
+    cli._cmd_fx(FakeDevice(), argparse.Namespace(bank="A", number=0))
+    out = capsys.readouterr().out
+    assert "STEREO CHORUS 1" in out
+    assert "MOD DEPTH" in out
+
+
+def test_set_fx_a_writes_at_correct_offset(tmp_path, capsys, monkeypatch) -> None:
+    from x5 import backup, effects
+    from x5.dumps import BulkDump
+
+    record = bytearray(dumps.PROGRAM_RECORD)
+    offset = effects.block_offset("program")
+    record[offset + 0] = 19  # effect 1 type is chorus
+    records = []
+    for i in range(100):
+        if i == 0:
+            records.append(bytes(record))
+        else:
+            records.append(bytes(bytearray(dumps.PROGRAM_RECORD)))
+    bulk = BulkDump(
+        function=m.Function.ALL_PROGRAM_DUMP,
+        bank_id="A",
+        leading=0,
+        record_size=dumps.PROGRAM_RECORD,
+        records=tuple(records),
+    )
+    written = []
+
+    class FakeDevice:
+        description = "fake"
+
+        def read_bank_dump(self, bank_id):
+            assert bank_id == "A"
+            return bulk
+
+        def write_program_record(self, rec, pc):
+            written.append((bytes(rec), pc))
+
+    backup_dir = tmp_path / "backupdir"
+    backup_dir.mkdir(parents=True)
+    monkeypatch.setattr(backup, "new_backup_dir", lambda: str(backup_dir))
+    monkeypatch.setattr(backup, "DEFAULT_ROOT", str(tmp_path / "backups"))
+
+    cli._cmd_set_fx(
+        FakeDevice(),
+        argparse.Namespace(
+            allow_write=True, bank="A", number=0, effect=1, parameter=0, value=42
+        ),
+    )
+    out = capsys.readouterr().out
+    assert "backup" in out
+    assert "FX parameter" in out
+    assert len(written) == 1
+    rec_written, pc = written[0]
+    assert pc == 0
+    assert rec_written[offset + 9] == 42
+
+
+def test_fx_c_hall(tmp_path, capsys, monkeypatch) -> None:
+    from x5 import backup, effects
+    from x5.dumps import BulkDump
+
+    record = bytearray(dumps.COMBINATION_RECORD)
+    offset = effects.block_offset("combination")  # 11
+    record[offset + 0] = 1  # effect 1 type HALL 1
+    records = [bytes(record) for _ in range(100)]
+    bulk = BulkDump(
+        function=m.Function.ALL_COMBINATION_DUMP,
+        bank_id="C",
+        leading=0,
+        record_size=dumps.COMBINATION_RECORD,
+        records=tuple(records),
+    )
+
+    class FakeDevice:
+        description = "fake"
+
+        def read_bank_dump(self, bank_id):
+            assert bank_id == "C"
+            return bulk
+
+    backup_dir = tmp_path / "backupdir"
+    backup_dir.mkdir(parents=True)
+    monkeypatch.setattr(backup, "new_backup_dir", lambda: str(backup_dir))
+    monkeypatch.setattr(backup, "DEFAULT_ROOT", str(tmp_path / "backups"))
+
+    cli._cmd_fx(FakeDevice(), argparse.Namespace(bank="C", number=0))
+    out = capsys.readouterr().out
+    assert "HALL 1" in out

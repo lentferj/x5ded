@@ -31,6 +31,7 @@ from x5 import (
     backup,
     banks,
     combination_change,
+    effects,
     livenames,
     multi_change,
     param_change,
@@ -452,6 +453,90 @@ def _cmd_set_multi(device, args) -> None:
     print("edit buffer only; not stored")
 
 
+def _cmd_fx(device, args) -> None:
+    bank = args.bank
+    if bank not in ("A", "C"):
+        raise SystemExit("error: FX banks are A and C only")
+    try:
+        entry = banks.by_number(bank, args.number)
+    except Exception as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    try:
+        dump = device.read_bank_dump(bank)
+    except Exception as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    record = dump.records[entry.program_change]
+    offset = effects.block_offset("program" if bank == "A" else "combination")
+    block = effects.EffectBlock(bytearray(record[offset : offset + 29]))
+    print(f"FX {effects.EFFECT_NAMES.get(block.type(1), block.type_name(1))}")
+    print(f"FX2 {effects.EFFECT_NAMES.get(block.type(2), block.type_name(2))}")
+    rows = []
+    for slot in (1, 2):
+        try:
+            params = block.params(slot)
+        except Exception:
+            params = ()
+        if not params:
+            continue
+        for p in params:
+            try:
+                val = block.get_param(slot, p.index)
+            except Exception:
+                val = None
+            rows.append(
+                [
+                    str(slot),
+                    str(p.index),
+                    p.name,
+                    "read-only" if val is None else str(val),
+                    f"{p.minimum}-{p.maximum}",
+                ]
+            )
+    if not rows:
+        print("no verified rows for this effect type")
+        return
+    print(render.table(["effect", "index", "name", "value", "range"], rows))
+
+
+def _cmd_set_fx(device, args) -> None:
+    if not getattr(args, "allow_write", False):
+        raise SystemExit(
+            "error: the write gate is locked; pass --allow-write to set a parameter"
+        )
+    bank = args.bank
+    if bank not in ("A", "C"):
+        raise SystemExit("error: FX banks are A and C only")
+    try:
+        entry = banks.by_number(bank, args.number)
+    except Exception as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    try:
+        dump = device.read_bank_dump(bank)
+    except Exception as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    record = bytearray(dump.records[entry.program_change])
+    offset = effects.block_offset("program" if bank == "A" else "combination")
+    block = effects.EffectBlock(bytearray(record[offset : offset + 29]))
+    try:
+        block.set_param(args.effect, args.parameter, args.value)
+    except Exception as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    record[offset : offset + 29] = bytes(block.raw)
+    try:
+        backup_path = writeflow.backup_slot(device, bank, entry.number)
+    except Exception as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    try:
+        if bank == "A":
+            device.write_program_record(bytes(record), entry.program_change)
+        else:
+            device.write_combination_record(bytes(record), entry.program_change)
+    except Exception as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    print(f"backup {backup_path}")
+    print(f"FX parameter {args.effect}.{args.parameter} set to {args.value}")
+
+
 _COMMANDS: Dict[str, Callable] = {
     "banks": _cmd_banks,
     "list": _cmd_list,
@@ -470,9 +555,23 @@ _COMMANDS: Dict[str, Callable] = {
     "mode": _cmd_mode,
     "multi": _cmd_multi,
     "set-multi": _cmd_set_multi,
+    "fx": _cmd_fx,
+    "set-fx": _cmd_set_fx,
 }
 
 _OFFLINE = {"banks", "list", "find", "ports"}
+
+
+def _add_fx_parsers(sub) -> None:
+    sp = sub.add_parser("fx", help="show effect parameters")
+    sp.add_argument("bank", choices=banks.bank_ids())
+    sp.add_argument("number", type=int)
+    sp = sub.add_parser("set-fx", help="set an effect parameter")
+    sp.add_argument("bank", choices=banks.bank_ids())
+    sp.add_argument("number", type=int)
+    sp.add_argument("effect", type=int)
+    sp.add_argument("parameter", type=int)
+    sp.add_argument("value", type=int)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -565,6 +664,7 @@ def build_parser() -> argparse.ArgumentParser:
         ],
     )
     sp.add_argument("value", type=int)
+    _add_fx_parsers(sub)
     return parser
 
 

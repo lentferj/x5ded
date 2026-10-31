@@ -75,6 +75,7 @@ from vinsynlib.ui.work import BusyGate, close_when_idle
 from x5 import (
     banks,
     combination_change,
+    effects,
     livenames,
     multi_change,
     param_change,
@@ -141,6 +142,7 @@ KEY_HINTS = (
     "P parameters",
     "M unit mode",
     "m multi",
+    "x fx",
     "z undo",
     "Z undo all",
     "w write gate",
@@ -229,6 +231,7 @@ class X5dedApp(App):
         Binding("E", "rename", "Rename"),
         Binding("P", "params", "Parameters"),
         Binding("m", "multi", "Multi"),
+        Binding("x", "fx", "FX"),
         Binding("M", "mode_picker", "Unit mode"),
     ]
 
@@ -1575,6 +1578,196 @@ class X5dedApp(App):
         )
         self._refill_keeping_place()
         self.notify_status(f"set parameter {number} to {value} on {entry.display}")
+
+    # --- FX editor ------------------------------------------------------------
+
+    def action_fx(self) -> None:
+        """List the verified effect parameters of the slot under the cursor."""
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        entry = self._cursor_entry()
+        if entry is None or entry.bank.id not in ("A", "C"):
+            self.notify_status(
+                "FX editing is available for Bank A and Bank C only", refused=True
+            )
+            return
+        try:
+            dump = self.device.read_bank_dump(entry.bank.id)
+            record = dump.records[entry.program_change]
+            offset = effects.block_offset(
+                "program" if entry.bank.id == "A" else "combination"
+            )
+            block = effects.EffectBlock(bytearray(record[offset : offset + 29]))
+        except Exception as exc:
+            self.notify_status(f"fx: {exc}", refused=True)
+            return
+        rows = []
+        for slot in (1, 2):
+            try:
+                params = block.params(slot)
+            except Exception:
+                params = ()
+            for row in params:
+                value = block.get_param(slot, row.index)
+                rows.append(
+                    (
+                        slot * 100 + row.index,
+                        f"FX{slot} {row.name}",
+                        "read-only" if value is None else str(value),
+                        f"{row.minimum}-{row.maximum}",
+                    )
+                )
+        if not rows:
+            self.notify_status("no verified FX rows for this effect type", refused=True)
+            return
+        title = f"FX: {block.type_name(1)} / {block.type_name(2)}"
+        self.push_screen(
+            ParamsScreen(rows, title=title),
+            lambda key: self._fx_selected(entry, record, key),
+        )
+
+    def _fx_selected(self, entry: banks.Slot, record: bytes, key: int | None) -> None:
+        if key is None:
+            return
+        slot, index = divmod(key, 100)
+        offset = effects.block_offset(
+            "program" if entry.bank.id == "A" else "combination"
+        )
+        block = effects.EffectBlock(bytearray(record[offset : offset + 29]))
+        row = next((p for p in block.params(slot) if p.index == index), None)
+        if row is None:
+            self.notify_status(f"FX {slot}.{index} is not mapped", refused=True)
+            return
+        self.push_screen(
+            PromptScreen(
+                f"FX{slot} {row.name} ({row.minimum}-{row.maximum}):",
+                str(block.get_param(slot, index)),
+            ),
+            lambda value: self._fx_value_chosen(entry, slot, index, row, value),
+        )
+
+    def _fx_value_chosen(
+        self,
+        entry: banks.Slot,
+        slot: int,
+        index: int,
+        row: effects.EffectParam,
+        value_text: Optional[str],
+    ) -> None:
+        if value_text is None:
+            return
+        try:
+            value = int(value_text)
+        except ValueError:
+            self.notify_status(f"FX {slot}.{index}: not a number", refused=True)
+            return
+        if not row.minimum <= value <= row.maximum:
+            self.notify_status(
+                f"FX {slot}.{index} is {row.minimum}-{row.maximum}, got {value}",
+                refused=True,
+            )
+            return
+        try:
+            dump = self.device.read_bank_dump(entry.bank.id)
+            original = bytes(dump.records[entry.program_change])
+        except Exception as exc:
+            self.notify_status(f"FX {slot}.{index}: read failed: {exc}", refused=True)
+            return
+        new_record = bytearray(original)
+        offset = effects.block_offset(
+            "program" if entry.bank.id == "A" else "combination"
+        )
+        block = effects.EffectBlock(bytearray(original[offset : offset + 29]))
+        try:
+            block.set_param(slot, index, value)
+        except ValueError as exc:
+            self.notify_status(f"FX {slot}.{index}: {exc}", refused=True)
+            return
+        new_record[offset : offset + 29] = bytes(block.raw)
+        try:
+            backup = writeflow.backup_slot(self.device, entry.bank.id, entry.number)
+        except Exception as exc:
+            self.notify_status(f"FX {slot}.{index}: backup failed: {exc}", refused=True)
+            return
+        plan = WritePlan(
+            kind="program" if entry.bank.kind == "program" else "combination",
+            target=entry.display,
+            summary=f"set FX{slot} {row.name} to {value}",
+            backup_path=backup,
+        )
+        self.push_screen(
+            WriteConfirmScreen(plan),
+            lambda ok: self._fx_confirmed(
+                entry,
+                original,
+                bytes(new_record),
+                slot=slot,
+                index=index,
+                value=value,
+                ok=ok,
+            ),
+        )
+
+    def _fx_confirmed(
+        self,
+        entry: banks.Slot,
+        original: bytes,
+        new_record: bytes,
+        *,
+        slot: int,
+        index: int,
+        value: int,
+        ok: Optional[bool],
+    ) -> None:
+        if not ok:
+            return
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._fx_worker(
+            entry, original, new_record, slot=slot, index=index, value=value
+        )
+
+    @work(thread=True)
+    def _fx_worker(
+        self,
+        entry: banks.Slot,
+        original: bytes,
+        new_record: bytes,
+        *,
+        slot: int,
+        index: int,
+        value: int,
+    ) -> None:
+        """**MIDI only.** Write the whole record; caller holds exchange."""
+        try:
+            if entry.bank.kind == "program":
+                self.device.write_program_record(new_record, entry.program_change)
+            else:
+                self.device.write_combination_record(new_record, entry.program_change)
+        except Exception as exc:
+            self.call_from_thread(
+                self.notify_status, f"FX {slot}.{index}: {exc}", refused=True
+            )
+        else:
+            self.call_from_thread(self._fx_done, entry, original, slot, index, value)
+        finally:
+            self._exchange.release()
+
+    def _fx_done(
+        self, entry: banks.Slot, original: bytes, slot: int, index: int, value: int
+    ) -> None:
+        self._record_write(
+            "program" if entry.bank.kind == "program" else "combination",
+            entry.program_change,
+            original,
+        )
+        self._refill_keeping_place()
+        self.notify_status(f"FX{slot}.{index} = {value} on {entry.display}")
 
     # --- Multi edit buffer ----------------------------------------------------
 

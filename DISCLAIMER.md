@@ -92,8 +92,9 @@ confirmation screen and records the change for undo. The CLI's `--allow-write`
 flag is the confirmation, and the CLI does not keep an in-memory undo log; its
 recovery path is `x5cli restore` from the backup it made.
 It never writes Bank G (ROM). Program and combination parameter offsets are
-verified; effect fields are not exposed yet. The Multi editor covers the
-verified part fields and writes only the live edit buffer (not stored).
+verified; the FX editor covers the verified effect rows, and the Multi
+editor covers the verified part fields and writes only the live edit buffer
+(not stored). Effect-type changes are not exposed.
 
 `messages.mode_change` is part of the write fence now: a program write enters
 Program Edit, a combination write enters Combination Edit, and the play mode

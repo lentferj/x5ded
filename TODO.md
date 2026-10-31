@@ -525,6 +525,7 @@ Still open:
   `docs/MULTI_PARAMETER_NUMBERS.md`; the live part editor is in
   `x5/multi_change.py`. 128–143 are aliases, 144–162 did not change, and 163
   was refused. The X5DR does not store Multi setups.
-- Effect parameters: part of the program table is still *likely* or
-  *unreadable*; do not write those offsets without a controlled change.
+- Effect parameters: the verified program/combination rows are in
+  `x5/effects.py` and `docs/EFFECTS.md`; type changes and unreadable rows
+  remain read-only.
 - `.sqs` import: still a shared family gap.

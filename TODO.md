@@ -505,20 +505,23 @@ The `param-verify` branch mapped the program parameter numbers with a safe
   `data format error`.
 - 155 and 156 are multi-byte and not editable yet; 24 is a 14-bit pair at
   offsets 12/13.
-- The map is `x5/param_change.py`; the verified number reference is
+- The program map is `x5/param_change.py`; the combination map is
+  `x5/combination_change.py`. The verified number reference is
   `docs/PARAMETER_NUMBERS.md`, and the manual table transcription is
   `docs/PARAMETER_TABLES.md`.
 - `x5cli params`/`set` and the TUI `P` editor use the map through the
   existing backup/confirm/read-back/undo fence.
-- `make hardware-write-test` now covers a byte parameter and a bitfield,
-  each restored in `finally`.
+- `make hardware-write-test` covers a rename, undo, a byte parameter and a
+  bitfield on Bank A, and a combination parameter on C99, each restored in
+  `finally`.
 
 Still open:
 
-- Combination and Multi parameter numbers: TABLE 8/9 are still
-  manual/uncertain. The program probe does not transfer to them.
+- Combination parameters: 86 editable, 57 shared-byte read-only, 10
+  multi-byte. The shared-byte bit layouts need the same probe pass as the
+  program ones.
+- Multi parameter numbers: TABLE 9/4 are still manual/uncertain; only a raw
+  round-trip is possible.
 - Effect parameters: part of the program table is still *likely* or
   *unreadable*; do not write those offsets without a controlled change.
-- Multi editor: TABLE 3/4 fields are not verified; only a raw round-trip is
-  possible.
 - `.sqs` import: still a shared family gap.

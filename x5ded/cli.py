@@ -27,7 +27,7 @@ import sys
 from typing import Callable, Dict, List, Optional
 
 from vinsynlib import cli, midi, render
-from x5 import backup, banks, livenames, param_change, writeflow
+from x5 import backup, banks, combination_change, livenames, param_change, writeflow
 from x5 import catalog as cat
 from x5 import messages as m
 
@@ -231,28 +231,40 @@ def _cmd_restore(device, args) -> None:
     print(f"restored {count} block(s) from {args.path}")
 
 
+def _parameter_map(bank):
+    """The verified map and write kind for a parameter-editable bank."""
+    if bank == "A":
+        return param_change.PROGRAM_PARAM_CHANGES, "program"
+    if bank == "C":
+        return combination_change.COMBINATION_PARAM_CHANGES, "combination"
+    raise SystemExit("error: parameter banks are A and C only")
+
+
 def _cmd_params(device, args) -> None:
-    if args.bank != "A":
-        raise SystemExit(
-            "error: combination/Multi parameter numbers are not mapped yet; "
-            "only Bank A is supported"
-        )
+    changes, _kind = _parameter_map(args.bank)
     entry = banks.by_number(args.bank, args.number)
     dump = device.read_bank_dump(args.bank)
     record = dump.records[entry.program_change]
-    rows = []
     if getattr(args, "param", None) is not None:
         params_to_show = [args.param]
     else:
-        params_to_show = list(param_change.PROGRAM_PARAM_CHANGES.keys())
+        params_to_show = list(changes)
+    rows = []
     for pnum in params_to_show:
-        if pnum not in param_change.PROGRAM_PARAM_CHANGES:
-            continue
-        change = param_change.PROGRAM_PARAM_CHANGES[pnum]
-        val = param_change.get_value(record, pnum)
-        val_str = "multi-byte" if val is None else str(val)
-        range_str = f"{change.minimum}-{change.maximum}"
-        rows.append([str(pnum), change.name, val_str, range_str, change.range_text])
+        if pnum not in changes:
+            raise SystemExit(f"error: parameter {pnum} is not mapped")
+        change = changes[pnum]
+        val = param_change.get_value(record, pnum, changes=changes)
+        val_str = "read-only" if val is None else str(val)
+        rows.append(
+            [
+                str(pnum),
+                change.name,
+                val_str,
+                f"{change.minimum}-{change.maximum}",
+                change.range_text,
+            ]
+        )
     print(render.table(["#", "name", "value", "range", "range_text"], rows))
 
 
@@ -261,20 +273,19 @@ def _cmd_set(device, args) -> None:
         raise SystemExit(
             "error: the write gate is locked; pass --allow-write to set a parameter"
         )
-    if args.bank != "A":
-        raise SystemExit(
-            "error: combination/Multi parameter numbers are not mapped yet; "
-            "only Bank A is supported"
-        )
+    changes, kind = _parameter_map(args.bank)
     entry = banks.by_number(args.bank, args.number)
     dump = device.read_bank_dump(args.bank)
     record = bytearray(dump.records[entry.program_change])
     try:
-        param_change.set_value(record, args.parameter, args.value)
+        param_change.set_value(record, args.parameter, args.value, changes=changes)
     except ValueError as exc:
         raise SystemExit(f"error: {exc}") from exc
     backup_path = writeflow.backup_slot(device, args.bank, entry.number)
-    device.write_program_record(bytes(record), entry.program_change)
+    if kind == "program":
+        device.write_program_record(bytes(record), entry.program_change)
+    else:
+        device.write_combination_record(bytes(record), entry.program_change)
     print(
         f"set parameter {args.parameter} to {args.value} on {entry.display}; "
         f"backup {backup_path}"

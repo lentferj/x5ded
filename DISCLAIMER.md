@@ -91,8 +91,8 @@ restore a backup. Every write is backed up and read back. The TUI shows a
 confirmation screen and records the change for undo. The CLI's `--allow-write`
 flag is the confirmation, and the CLI does not keep an in-memory undo log; its
 recovery path is `x5cli restore` from the backup it made.
-It never writes Bank G (ROM). Program parameter offsets are verified; effect,
-combination and Multi fields are not verified yet and are not exposed.
+It never writes Bank G (ROM). Program and combination parameter offsets are
+verified; effect and Multi fields are not verified yet and are not exposed.
 
 `messages.mode_change` is part of the write fence now: a program write enters
 Program Edit, a combination write enters Combination Edit, and the play mode

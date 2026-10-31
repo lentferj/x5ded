@@ -22,7 +22,23 @@ with `0x40`, and verified the restore. `0x11` was never sent.
 | multi-byte, read-only | 2 | 155, 156 |
 | refused | 1 | 163 → `data format error` |
 
-The machine-readable map is `x5/param_change.py`. **The offsets are
+### Combination parameters
+
+The same probe was run in Combination Edit mode, reading the 136-byte buffer
+with **0x19** (COMBINATION PARAMETER DUMP REQUEST -> 0x49) and restoring with
+0x49. No 0x1A was sent.
+
+| Result | Count |
+|---|---:|
+| mapped to one byte, editable | 86 |
+| mapped to a shared byte, read-only | 57 |
+| multi-byte, read-only | 10 |
+| refused | 11 |
+
+The map is `x5/combination_change.py`. It covers 153 of the 164 probed
+parameter numbers; 128–135, 144, 145 and 157 were refused.
+
+The machine-readable program map is `x5/param_change.py`. **The offsets are
 hardware-verified; the names and value laws are manual guidance.** Parameter
 26 (`OCTAVE`) maps to offset 14, not the manual cross-reference's 66 — the
 probe wins.

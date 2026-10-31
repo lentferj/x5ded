@@ -598,6 +598,21 @@ class X5Bridge:
         )
         return dumps.parse_program_dump(packet)
 
+    def current_combination(self, *, timeout: Optional[float] = None) -> bytes:
+        """The 136 bytes of the combination edit buffer. Silent."""
+        packet = self.request(
+            m.combination_parameter_dump_request(self.channel),
+            m.Function.COMBINATION_PARAMETER_DUMP,
+            timeout=timeout,
+        )
+        data = m.unpack7(packet.payload)
+        if len(data) != dumps.COMBINATION_RECORD:
+            raise ValueError(
+                f"combination edit buffer is {len(data)} bytes, not "
+                f"{dumps.COMBINATION_RECORD}"
+            )
+        return data
+
     # --- operations ----------------------------------------------------------
 
     def multi_setup(self, *, timeout: Optional[float] = None) -> "dumps.MultiDump":

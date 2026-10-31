@@ -1100,12 +1100,22 @@ class TestParameters:
 
             self.channel = 0
             self.records = [bytes(dumps.PROGRAM_RECORD) for _ in range(100)]
+            self.combo_records = [bytes(dumps.COMBINATION_RECORD) for _ in range(100)]
             self.writes: list[tuple[int, bytes]] = []
+            self.combo_writes: list[tuple[int, bytes]] = []
 
         def read_bank_dump(self, bank_id, *, timeout=None):
             from x5 import dumps
             from x5 import messages as m
 
+            if bank_id == "C":
+                return dumps.BulkDump(
+                    function=m.Function.ALL_COMBINATION_DUMP,
+                    bank_id="C",
+                    leading=0,
+                    record_size=dumps.COMBINATION_RECORD,
+                    records=tuple(self.combo_records),
+                )
             assert bank_id == "A"
             return dumps.BulkDump(
                 function=m.Function.ALL_PROGRAM_DUMP,
@@ -1117,6 +1127,9 @@ class TestParameters:
 
         def write_program_record(self, record, destination, *, timeout=None):
             self.writes.append((destination, bytes(record)))
+
+        def write_combination_record(self, record, destination, *, timeout=None):
+            self.combo_writes.append((destination, bytes(record)))
 
     def _backup(self, monkeypatch, tmp_path):
         from x5 import backup
@@ -1139,9 +1152,38 @@ class TestParameters:
             assert "write gate is locked" in status.lower()
             assert device.writes == []
 
-    async def test_bank_c_refused(self):
+    async def test_bank_g_refused(self):
         device = self._ParamFakeDevice()
         app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._current_bank = "G"
+            app._fill("G")
+            table = app.query_one("#slot-table", DataTable)
+            table.focus()
+            table.move_cursor(row=0)
+            await pilot.pause()
+            app.action_params()
+            await _settle(pilot)
+            status = str(app.query_one("#status", Static).content)
+            assert "bank a and bank c" in status.lower()
+            assert device.writes == []
+
+    async def test_combination_set_writes_and_records_original_undo(
+        self, tmp_path, monkeypatch
+    ):
+        from x5 import combination_change
+        from x5ded.app import PromptScreen
+        from x5ded.paramsui import ParamsScreen
+        from x5ded.writeui import WriteConfirmScreen
+
+        device = self._ParamFakeDevice()
+        original = bytearray(device.combo_records[0])
+        combination_change.set_value(original, 0, 5)
+        device.combo_records[0] = bytes(original)
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        self._backup(monkeypatch, tmp_path)
+
         async with app.run_test() as pilot:
             await pilot.pause()
             app._current_bank = "C"
@@ -1151,10 +1193,25 @@ class TestParameters:
             table.move_cursor(row=0)
             await pilot.pause()
             app.action_params()
+            await pilot.pause()
+            assert isinstance(app.screen, ParamsScreen)
+            app.screen.dismiss(0)
             await _settle(pilot)
-            status = str(app.query_one("#status", Static).content)
-            assert "not mapped" in status.lower()
-            assert device.writes == []
+            assert isinstance(app.screen, PromptScreen)
+            app.screen.dismiss("12")
+            await _settle(pilot)
+            assert isinstance(app.screen, WriteConfirmScreen)
+            app.screen.dismiss(True)
+            await _settle(pilot)
+            await _settle(pilot)
+
+        assert len(device.combo_writes) == 1
+        destination, written = device.combo_writes[0]
+        assert destination == 0
+        assert written[40] == 12
+        assert len(app._undo_log) == 1
+        undo = next(iter(app._undo_log))
+        assert undo.payload[2] == bytes(original)
 
     async def test_successful_set_writes_and_records_original_undo(
         self, tmp_path, monkeypatch

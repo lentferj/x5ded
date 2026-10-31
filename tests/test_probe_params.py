@@ -122,3 +122,37 @@ def test_source_has_no_store_calls() -> None:
         and node.func.attr in forbidden
     }
     assert not found, f"probe harness calls a store function: {found}"
+
+
+class ComboFake:
+    channel = 0
+
+    def __init__(self, buffer: bytes) -> None:
+        self.buffer = bytearray(buffer)
+        self.sent: list[int] = []
+
+    def current_combination(self, *, timeout=None):
+        return bytes(self.buffer)
+
+    def request(self, outgoing: bytes, wanted: int, *, timeout=None):
+        packet = m.parse(outgoing)
+        assert packet is not None
+        self.sent.append(packet.function)
+        if packet.function == m.Function.PARAMETER_CHANGE:
+            self.buffer[1] = packet.payload[2]
+            return m.Packet(0, m.Function.DATA_LOAD_COMPLETED, b"")
+        if packet.function == m.Function.COMBINATION_PARAMETER_DUMP:
+            self.buffer = bytearray(m.unpack7(packet.payload))
+            return m.Packet(0, m.Function.DATA_LOAD_COMPLETED, b"")
+        raise AssertionError(f"unexpected function {packet.function:#04x}")
+
+
+def test_combination_probe_reports_diff_and_restores() -> None:
+    original = bytes([0] * dumps.COMBINATION_RECORD)
+    device = ComboFake(original)
+    result = probe_params.probe_combination_one(device, 0, 7)
+    assert result["diff"] == [1]
+    assert result["restored"] is True
+    assert bytes(device.buffer) == original
+    assert m.Function.PARAMETER_CHANGE in device.sent
+    assert m.Function.COMBINATION_PARAMETER_DUMP in device.sent

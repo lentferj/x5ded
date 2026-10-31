@@ -454,9 +454,14 @@ for _number, _bounds in _SIGNED_PARAMS.items():
         )
 
 
-def get_value(record: bytes | bytearray, number: int) -> int | None:
+def get_value(
+    record: bytes | bytearray,
+    number: int,
+    changes: dict[int, ParamChange] | None = None,
+) -> int | None:
     """The current value of parameter ``number``, or None if read-only."""
-    change = PROGRAM_PARAM_CHANGES[number]
+    table = PROGRAM_PARAM_CHANGES if changes is None else changes
+    change = table[number]
     if change.kind in ("multi", "uncertain"):
         return None
     if change.kind == "pair":
@@ -497,9 +502,15 @@ for _number, _change in list(PROGRAM_PARAM_CHANGES.items()):
         )
 
 
-def set_value(record: bytearray, number: int, value: int) -> None:
+def set_value(
+    record: bytearray,
+    number: int,
+    value: int,
+    changes: dict[int, ParamChange] | None = None,
+) -> None:
     """Set parameter ``number`` in ``record``, preserving other bits."""
-    change = PROGRAM_PARAM_CHANGES[number]
+    table = PROGRAM_PARAM_CHANGES if changes is None else changes
+    change = table[number]
     if change.kind in ("multi", "uncertain"):
         raise ValueError(f"parameter {number} is not editable yet")
     if not change.minimum <= value <= change.maximum:

@@ -634,7 +634,7 @@ def test_set_with_allow_write_changes_byte_backs_up_writes_prints_backup(
     assert rec_written[34] == 55
 
 
-def test_set_combination_bank_refused(capsys) -> None:
+def test_set_bank_g_refused(capsys) -> None:
     class FakeDevice:
         description = "fake"
 
@@ -642,10 +642,52 @@ def test_set_combination_bank_refused(capsys) -> None:
         cli._cmd_set(
             FakeDevice(),
             argparse.Namespace(
-                allow_write=True, bank="C", number=0, parameter=18, value=10
+                allow_write=True, bank="G", number=0, parameter=0, value=10
             ),
         )
     assert "error:" in str(exc.value)
+
+
+def test_set_combination_success(tmp_path, capsys, monkeypatch) -> None:
+    from x5 import backup
+    from x5.dumps import BulkDump
+
+    record = bytearray(dumps.COMBINATION_RECORD)
+    records = [bytes(record) for _ in range(100)]
+    bulk = BulkDump(
+        function=m.Function.ALL_COMBINATION_DUMP,
+        bank_id="C",
+        leading=0,
+        record_size=dumps.COMBINATION_RECORD,
+        records=tuple(records),
+    )
+    written = []
+
+    class FakeDevice:
+        description = "fake"
+
+        def read_bank_dump(self, bank_id):
+            assert bank_id == "C"
+            return bulk
+
+        def write_combination_record(self, rec, pc):
+            written.append((bytes(rec), pc))
+
+    backup_dir = tmp_path / "backupdir"
+    backup_dir.mkdir()
+    monkeypatch.setattr(backup, "new_backup_dir", lambda: str(backup_dir))
+    monkeypatch.setattr(backup, "DEFAULT_ROOT", str(tmp_path / "backups"))
+
+    cli._cmd_set(
+        FakeDevice(),
+        argparse.Namespace(allow_write=True, bank="C", number=0, parameter=0, value=12),
+    )
+    out = capsys.readouterr().out
+    assert "set parameter 0 to 12" in out
+    assert len(written) == 1
+    rec, pc = written[0]
+    assert pc == 0
+    assert rec[40] == 12
 
 
 def test_set_out_of_range_value_refused(capsys) -> None:

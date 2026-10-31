@@ -72,7 +72,7 @@ from vinsynlib.ui.modals import (
 )
 from vinsynlib.ui.report import ReportScreen
 from vinsynlib.ui.work import BusyGate, close_when_idle
-from x5 import banks, livenames, param_change, undo, writeflow
+from x5 import banks, combination_change, livenames, param_change, undo, writeflow
 from x5 import catalog as cat
 from x5 import config as cfg
 from x5 import messages as m
@@ -1354,8 +1354,15 @@ class X5dedApp(App):
         )
         self.notify_status("backup saved")
 
+    def _parameter_map(self, bank_id: str):
+        if bank_id == "A":
+            return param_change.PROGRAM_PARAM_CHANGES
+        if bank_id == "C":
+            return combination_change.COMBINATION_PARAM_CHANGES
+        return None
+
     def action_params(self) -> None:
-        """List and edit program parameters for the slot under the cursor."""
+        """List and edit verified parameters for the slot under the cursor."""
         if not self._write_gate.armed:
             self.notify_status("write gate is locked", refused=True)
             return
@@ -1365,49 +1372,58 @@ class X5dedApp(App):
         entry = self._cursor_entry()
         if entry is None:
             return
-        if entry.bank.id != "A":
+        changes = self._parameter_map(entry.bank.id)
+        if changes is None:
             self.notify_status(
-                "combination/Multi parameters are not mapped yet", refused=True
+                "parameter editing is available for Bank A and Bank C only",
+                refused=True,
             )
             return
-        dump = self.device.read_bank_dump("A")
+        dump = self.device.read_bank_dump(entry.bank.id)
         record = dump.records[entry.program_change]
         rows = [
             (
                 number,
                 change.name,
-                "multi-byte"
-                if (value := param_change.get_value(record, number)) is None
+                "read-only"
+                if (value := param_change.get_value(record, number, changes=changes))
+                is None
                 else str(value),
                 f"{change.minimum}-{change.maximum}",
             )
-            for number, change in param_change.PROGRAM_PARAM_CHANGES.items()
+            for number, change in changes.items()
         ]
         self.push_screen(
             ParamsScreen(rows),
-            lambda number: self._parameter_selected(entry, record, number),
+            lambda number: self._parameter_selected(entry, record, number, changes),
         )
 
     def _parameter_selected(
-        self, entry: banks.Slot, record: bytes, number: int | None
+        self,
+        entry: banks.Slot,
+        record: bytes,
+        number: int | None,
+        changes,
     ) -> None:
         if number is None:
             return
-        change = param_change.PROGRAM_PARAM_CHANGES.get(number)
+        change = changes.get(number)
         if change is None:
             self.notify_status(f"parameter {number} is not mapped", refused=True)
             return
-        current = param_change.get_value(record, number)
+        current = param_change.get_value(record, number, changes=changes)
         if current is None:
             self.notify_status(
-                f"parameter {number} is multi-byte; not editable yet", refused=True
+                f"parameter {number} is read-only; not editable yet", refused=True
             )
             return
         self.push_screen(
             PromptScreen(
                 f"{change.name} ({change.minimum}-{change.maximum}):", str(current)
             ),
-            lambda value: self._parameter_value_chosen(entry, number, change, value),
+            lambda value: self._parameter_value_chosen(
+                entry, number, change, value, changes
+            ),
         )
 
     def _parameter_value_chosen(
@@ -1416,6 +1432,7 @@ class X5dedApp(App):
         number: int,
         change: param_change.ParamChange,
         value_text: Optional[str],
+        changes,
     ) -> None:
         if value_text is None:
             return
@@ -1431,26 +1448,28 @@ class X5dedApp(App):
             )
             return
         try:
-            fresh = self.device.read_bank_dump("A").records[entry.program_change]
+            fresh = self.device.read_bank_dump(entry.bank.id).records[
+                entry.program_change
+            ]
         except Exception as exc:
             self.notify_status(f"parameter {number}: read failed: {exc}", refused=True)
             return
         original = bytes(fresh)
         new_record = bytearray(fresh)
         try:
-            param_change.set_value(new_record, number, value)
+            param_change.set_value(new_record, number, value, changes=changes)
         except ValueError as exc:
             self.notify_status(f"parameter {number}: {exc}", refused=True)
             return
         try:
-            backup = writeflow.backup_slot(self.device, "A", entry.number)
+            backup = writeflow.backup_slot(self.device, entry.bank.id, entry.number)
         except Exception as exc:
             self.notify_status(
                 f"parameter {number}: backup failed: {exc}", refused=True
             )
             return
         plan = WritePlan(
-            kind="program",
+            kind="program" if entry.bank.kind == "program" else "combination",
             target=entry.display,
             summary=f"set parameter {number} to {value}",
             backup_path=backup,
@@ -1458,7 +1477,13 @@ class X5dedApp(App):
         self.push_screen(
             WriteConfirmScreen(plan),
             lambda ok: self._parameter_confirmed(
-                entry, original, bytes(new_record), number, value, ok=ok
+                entry,
+                original,
+                bytes(new_record),
+                number,
+                value,
+                changes=changes,
+                ok=ok,
             ),
         )
 
@@ -1470,6 +1495,7 @@ class X5dedApp(App):
         number: int,
         value: int,
         *,
+        changes,
         ok: Optional[bool],
     ) -> None:
         if not ok:
@@ -1477,7 +1503,9 @@ class X5dedApp(App):
         if not self._exchange.acquire(blocking=False):
             self.notify_status("busy", refused=True)
             return
-        self._set_param_worker(entry, original, new_record, number, value)
+        self._set_param_worker(
+            entry, original, new_record, number, value, changes=changes
+        )
 
     @work(thread=True)
     def _set_param_worker(
@@ -1487,11 +1515,18 @@ class X5dedApp(App):
         new_record: bytes,
         number: int,
         value: int,
+        *,
+        changes,
     ) -> None:
         """**MIDI only.** Write the record; the caller claimed the exchange."""
         try:
-            self.device.write_program_record(new_record, entry.program_change)
-            self.call_from_thread(self._set_param_done, entry, original, number, value)
+            if entry.bank.kind == "program":
+                self.device.write_program_record(new_record, entry.program_change)
+            else:
+                self.device.write_combination_record(new_record, entry.program_change)
+            self.call_from_thread(
+                self._set_param_done, entry, original, number, value, changes
+            )
         except Exception as exc:
             self.call_from_thread(
                 self.notify_status, f"parameter {number}: {exc}", refused=True
@@ -1505,8 +1540,13 @@ class X5dedApp(App):
         original: bytes,
         number: int,
         value: int,
+        changes,
     ) -> None:
-        self._record_write("program", entry.program_change, original)
+        self._record_write(
+            "program" if entry.bank.kind == "program" else "combination",
+            entry.program_change,
+            original,
+        )
         self._refill_keeping_place()
         self.notify_status(f"set parameter {number} to {value} on {entry.display}")
 

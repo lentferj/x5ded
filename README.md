@@ -26,8 +26,9 @@ data loss or **hardware damage**. You assume all risk. Full terms:
 **x5ded writes only when you arm the gate.** It can rename a program or
 combination and restore a backup; the gate is locked by default and every
 write is backed up, confirmed, read back and undoable. It never writes Bank G
-(ROM). Program parameters are verified and editable; effect, combination and
-Multi fields are not verified yet and are not exposed. The rest of this family
+(ROM). Program and combination parameters are verified and editable where
+the map says so; effect and Multi fields are not verified and are not
+exposed. The rest of this family
 can write more, and the same caution applies to those tools. A mistake, a bug
 or untested output could still overwrite or corrupt data, or be rejected by
 hardware.
@@ -67,7 +68,8 @@ equipment.
 - **Favourites, ratings, tags and notes**, stored locally and never sent to
   the instrument. `V` filters the list by rating.
 - **Writes when you arm the gate.** `E` renames a program or combination;
-  `P` edits the verified program parameters (153 editable; 10 read-only);
+  `P` edits verified parameters on Bank A (153 editable; 10 read-only)
+  and Bank C (86 editable; 67 read-only);
   `b` backs up the current bank; `z`/`Z` undo.
   Every write is backed up, confirmed, read back and recorded.
   `--allow-write` starts armed; `w` toggles.
@@ -318,12 +320,14 @@ What is shipped:
   then confirm. The flow backs up the slot first, shows the target and the
   backup path, writes, and reads the record back. If the read-back does not
   match, it says so and does not claim success.
-- **Edit program parameters.** Press `P` on a Bank A slot to list the verified
-  parameters, pick an editable one, and enter a value. The same backup,
+- **Edit program or combination parameters.** Press `P` on a Bank A or C
+  slot to list the verified parameters, pick an editable one, and enter a value. The same backup,
   confirmation, read-back and undo fence applies. `x5cli params A 12` lists
-  them; `x5cli set A 12 18 42 --allow-write` writes one. Signed fields use
-  their signed ranges (for example VDF CUTOFF, -99..99). Parameters whose
-  shared-byte bit layout is still ambiguous are listed but read-only.
+  them; `x5cli set A 12 18 42 --allow-write` writes one. Bank C uses the
+  same commands: `x5cli params C 0`, `x5cli set C 0 0 12 --allow-write`.
+  Signed fields use their signed ranges (for example VDF CUTOFF, -99..99).
+  Parameters whose shared-byte bit layout is still ambiguous are listed but
+  read-only.
 - **Back up a bank.** Press `b` to save the current bank's raw records to
   `~/temp/x5ded-backups/<timestamp>/`, or use `x5cli backup A`.
 - **Restore.** `x5cli restore <file> --allow-write` backs up the current bank
@@ -504,7 +508,7 @@ than sending a bank select that would do nothing and reporting success.
 make check        # ruff, mypy, pytest, pip-audit, vulture, deptry, detect-secrets
 make test         # pytest with coverage, term-missing
 make hardware-test  # read-only tests against a real X5D/X5DR (opt-in)
-make hardware-write-test  # opt-in write probe; renames A99 and restores
+make hardware-write-test  # opt-in write probe; A99/C99, restores
 make screenshots  # capture the demo browser into docs/screenshots/
 ```
 

@@ -102,17 +102,18 @@ covered by the bulk-dump test instead.
 
 `tests/test_hardware_write.py` is the write probe. It is opt-in twice over:
 `make hardware-write-test` sets `X5DED_HW_WRITE=1` and passes `--hardware`.
-It backs up Bank A, renames A99 to an invented name, reads the record back,
-and restores the original bytes in `finally`. It also tests the family's undo
-log, a byte parameter and a bitfield, each with restore. It is never part of
-`make check` or CI.
+It backs up the bank, renames A99, sets a byte parameter and a bitfield, and
+sets a combination parameter on C99, reading each back and restoring the
+original bytes in `finally`. It also tests the family's undo log. It is never
+part of `make check` or CI.
 
 The program parameter numbers were verified with the `0x41` edit-buffer probe
 (`tools/probe_params.py`, `docs/PARAMETER_NUMBERS.md`). Parameters 0–162 map
 to offsets; 153 are editable, 10 are read-only (8 shared-byte fields and 2
-multi-byte), and 163 was refused. The probe never sends
-`0x11`, so it cannot store. Combination and Multi tables are still
-manual/uncertain, so those editors are not shipped.
+multi-byte), and 163 was refused. The combination map has 86 editable, 57
+shared-byte read-only and 10 multi-byte. The probe never sends `0x11` or
+`0x1A`, so it cannot store. The Multi table is still manual/uncertain, so
+that editor is not shipped.
 
 ## Screenshots
 

@@ -132,3 +132,27 @@ def test_bitfield_store_and_restore(device) -> None:
     finally:
         device.write_program_record(original, 99)
         assert device.read_bank_dump("A").records[99] == original
+
+
+def test_combination_parameter_store_and_restore(device) -> None:
+    """Set one verified combination parameter on C99, verify, restore."""
+    from x5 import combination_change
+
+    original = device.read_bank_dump("C").records[99]
+    current = combination_change.get_value(original, 0)
+    assert current is not None
+    new_value = 12 if current != 12 else 13
+    new = bytearray(original)
+    combination_change.set_value(new, 0, new_value)
+    writeflow.backup_bank(device, "C")
+
+    try:
+        device.write_combination_record(bytes(new), 99)
+        after = device.read_bank_dump("C").records[99]
+        assert combination_change.get_value(after, 0) == new_value
+        assert after[40] == new_value
+        assert after[:40] == original[:40]
+        assert after[41:] == original[41:]
+    finally:
+        device.write_combination_record(original, 99)
+        assert device.read_bank_dump("C").records[99] == original

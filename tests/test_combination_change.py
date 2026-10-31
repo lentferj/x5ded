@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  x5ded contributors
+#
+# This file is part of x5ded.
+
+"""The hardware-verified combination parameter map."""
+
+from __future__ import annotations
+
+import pytest
+
+from x5 import dumps
+from x5.combination_change import (
+    COMBINATION_PARAM_CHANGES,
+    get_value,
+    set_value,
+)
+
+
+def record() -> bytearray:
+    return bytearray(dumps.COMBINATION_RECORD)
+
+
+def test_map_has_the_probable_parameters() -> None:
+    assert 0 in COMBINATION_PARAM_CHANGES
+    assert 8 in COMBINATION_PARAM_CHANGES
+    assert 128 not in COMBINATION_PARAM_CHANGES
+    assert len(COMBINATION_PARAM_CHANGES) == 153
+
+
+def test_known_offsets() -> None:
+    assert COMBINATION_PARAM_CHANGES[0].offsets == (40,)
+    assert COMBINATION_PARAM_CHANGES[8].offsets == (41,)
+    assert COMBINATION_PARAM_CHANGES[1].offsets == (52,)
+    assert COMBINATION_PARAM_CHANGES[24].kind == "multi"
+
+
+def test_byte_value_round_trip() -> None:
+    data = record()
+    set_value(data, 0, 12)
+    assert get_value(data, 0) == 12
+    assert data[40] == 12
+
+
+def test_shared_offset_is_read_only() -> None:
+    shared = [
+        number
+        for number, change in COMBINATION_PARAM_CHANGES.items()
+        if change.kind == "uncertain"
+    ]
+    assert shared
+    data = record()
+    assert get_value(data, shared[0]) is None
+    with pytest.raises(ValueError, match="not editable"):
+        set_value(data, shared[0], 1)
+
+
+def test_multi_is_read_only() -> None:
+    data = record()
+    assert get_value(data, 24) is None
+    with pytest.raises(ValueError, match="not editable"):
+        set_value(data, 24, 1)

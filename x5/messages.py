@@ -87,6 +87,7 @@ __all__ = [
     "encode_name",
     "program_dump_request",
     "current_program_dump_request",
+    "combination_parameter_dump_request",
     "identity_request",
     "identity_reply_fields",
     "DUMP_REQUEST_ARG",
@@ -140,6 +141,7 @@ class Function:
     #: Dumps the program currently selected, as function 0x40. Takes no
     #: argument and answered immediately every time it was tried.
     CURRENT_PROGRAM_DUMP_REQUEST = 0x10
+    COMBINATION_PARAMETER_DUMP_REQUEST = 0x19
     GLOBAL_DUMP_REQUEST = 0x0E
     MODE_CHANGE = 0x4E
 
@@ -174,6 +176,7 @@ class Function:
         0x0E: "global dump request",
         0x10: "current program dump request",
         0x11: "program write request",
+        0x19: "combination parameter dump request",
         0x1A: "combination write request",
         0x1C: "program dump request",
         0x1D: "combination dump request",
@@ -484,6 +487,15 @@ def combination_dump_request(channel: int = 0) -> bytes:
     return frame(
         Function.COMBINATION_DUMP_REQUEST, [COMBINATION_DUMP_ARG], channel=channel
     )
+
+
+def combination_parameter_dump_request(channel: int = 0) -> bytes:
+    """Ask for the combination edit buffer as 0x49. Read-only, silent.
+
+    Manual p. 178 (14) lists ``19`` as COMBINATION PARAMETER DUMP REQUEST.
+    The reply is function 0x49 and unpacks to exactly 136 bytes.
+    """
+    return frame(Function.COMBINATION_PARAMETER_DUMP_REQUEST, channel=channel)
 
 
 def current_program_dump_request(channel: int = 0) -> bytes:

@@ -292,3 +292,24 @@ class TestMultiDumpRequests:
         assert "multi setup data dump" in m.Function.NAMES.values()
         assert m.Function.name(0x33) == "multi setup data (exp) dump request"
         assert m.Function.name(0x55) == "multi setup data dump"
+
+
+def test_combination_parameter_dump_request_frame() -> None:
+    assert m.combination_parameter_dump_request(0) == bytes(
+        [0xF0, 0x42, 0x30, 0x36, 0x19, 0xF7]
+    )
+
+
+def test_current_combination_unpacks_136_bytes() -> None:
+    from x5 import bridge, dumps
+
+    class Fake:
+        channel = 0
+
+        def request(self, outgoing, wanted, *, timeout=None):
+            payload = m.pack7(bytes(dumps.COMBINATION_RECORD))
+            return m.Packet(0, m.Function.COMBINATION_PARAMETER_DUMP, payload)
+
+    fake = Fake()
+    data = bridge.X5Bridge.current_combination(fake)
+    assert len(data) == dumps.COMBINATION_RECORD

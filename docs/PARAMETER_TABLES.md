@@ -17,7 +17,8 @@ MIDI Data Format section, printed pages 180-184.
 > (`docs/PARAMETER_NUMBERS.md`, `x5/param_change.py`,
 > `x5/combination_change.py`). Offsets are hardware-verified; names and
 > value ranges here are manual guidance. The shipped editor covers Bank A
-> and Bank C; Multi numbers 0–127 are mapped read-only. Shared-byte,
+> and Bank C; the Multi editor covers the verified part fields in
+> `x5/multi_change.py` and writes the live edit buffer only. Shared-byte,
 > multi-byte and effect rows without a verified law stay read-only.
 
 ## Confidence Levels

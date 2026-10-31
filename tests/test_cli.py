@@ -742,3 +742,80 @@ def test_mode_unknown_rejected_by_argparse() -> None:
     with pytest.raises(SystemExit) as exc:
         parser.parse_args(["mode", "prog"])
     assert exc.value.code == 2
+
+
+def test_multi_lists_parts_and_warning(capsys) -> None:
+    from x5 import dumps
+
+    # Build a simple multi dump: 16 parts of 12 bytes each, tail of 16
+    parts = []
+    for i in range(16):
+        part = bytearray(12)
+        part[11] = i  # part number
+        parts.append(bytes(part))
+    tail = bytes([0] * 16)
+    multi = dumps.MultiDump(parts=tuple(parts), tail=tail)
+
+    class FakeDevice:
+        def multi_setup(self):
+            return multi
+
+    args = argparse.Namespace()
+    cli._cmd_multi(FakeDevice(), args)
+    out = capsys.readouterr().out
+    assert "part" in out
+    assert "1" in out
+    assert "edit buffer only; not stored" in out
+
+
+def test_set_multi_writes_with_allow_write(capsys) -> None:
+    from x5 import dumps
+
+    parts = []
+    for i in range(16):
+        part = bytearray(12)
+        part[11] = i
+        parts.append(bytes(part))
+    tail = bytes([0] * 16)
+    multi = dumps.MultiDump(parts=tuple(parts), tail=tail)
+    written = []
+
+    class FakeDevice:
+        def multi_setup(self):
+            return multi
+
+        def write_multi_exp(self, body):
+            written.append(bytes(body))
+
+    args = argparse.Namespace(allow_write=True, part=1, field="level", value=100)
+    cli._cmd_set_multi(FakeDevice(), args)
+    out = capsys.readouterr().out
+    assert len(written) == 1
+    assert len(written[0]) == 208
+    # level is param 16 + (part-1)=16, offset for part 1 level is 1+12*0 = 1
+    assert written[0][1] == 100
+    assert "edit buffer only; not stored" in out
+
+
+def test_set_multi_locked_gate(capsys) -> None:
+    class FakeDevice:
+        def multi_setup(self):
+            raise AssertionError("should not read")
+
+        def write_multi_exp(self, body):
+            raise AssertionError("should not write")
+
+    with pytest.raises(SystemExit) as exc:
+        cli._cmd_set_multi(
+            FakeDevice(),
+            argparse.Namespace(allow_write=False, part=1, field="level", value=100),
+        )
+    assert "error:" in str(exc.value)
+
+
+def test_set_multi_readonly_or_out_of_range(capsys) -> None:
+    # Try setting a field not in allowed choices - argparse should reject
+    parser = cli_build_parser()
+    with pytest.raises(SystemExit) as exc:
+        parser.parse_args(["set-multi", "1", "volume", "100", "--allow-write"])
+    assert exc.value.code == 2

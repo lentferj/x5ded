@@ -521,9 +521,10 @@ Still open:
 - Combination parameters: 86 editable, 57 shared-byte read-only, 10
   multi-byte. The shared-byte bit layouts need the same probe pass as the
   program ones.
-- Multi parameter numbers: 0–127 are hardware-mapped in
-  `docs/MULTI_PARAMETER_NUMBERS.md`; 128–143 are aliases, 144–162 did not
-  change, and 163 was refused. No Multi editor is shipped.
+- Multi: parameter numbers 0–127 are hardware-mapped in
+  `docs/MULTI_PARAMETER_NUMBERS.md`; the live part editor is in
+  `x5/multi_change.py`. 128–143 are aliases, 144–162 did not change, and 163
+  was refused. The X5DR does not store Multi setups.
 - Effect parameters: part of the program table is still *likely* or
   *unreadable*; do not write those offsets without a controlled change.
 - `.sqs` import: still a shared family gap.

@@ -72,7 +72,15 @@ from vinsynlib.ui.modals import (
 )
 from vinsynlib.ui.report import ReportScreen
 from vinsynlib.ui.work import BusyGate, close_when_idle
-from x5 import banks, combination_change, livenames, param_change, undo, writeflow
+from x5 import (
+    banks,
+    combination_change,
+    livenames,
+    multi_change,
+    param_change,
+    undo,
+    writeflow,
+)
 from x5 import catalog as cat
 from x5 import config as cfg
 from x5 import messages as m
@@ -132,6 +140,7 @@ KEY_HINTS = (
     "E rename",
     "P parameters",
     "M unit mode",
+    "m multi",
     "z undo",
     "Z undo all",
     "w write gate",
@@ -219,6 +228,7 @@ class X5dedApp(App):
         Binding("S", "scan_device", "Scan"),
         Binding("E", "rename", "Rename"),
         Binding("P", "params", "Parameters"),
+        Binding("m", "multi", "Multi"),
         Binding("M", "mode_picker", "Unit mode"),
     ]
 
@@ -294,6 +304,8 @@ class X5dedApp(App):
                 self.device.write_program_record(original, destination)
             elif kind == "combination":
                 self.device.write_combination_record(original, destination)
+            elif kind == "multi":
+                self.device.write_multi_exp(original)
             else:
                 raise ValueError(f"unknown record kind: {kind}")
             return True
@@ -1563,6 +1575,152 @@ class X5dedApp(App):
         )
         self._refill_keeping_place()
         self.notify_status(f"set parameter {number} to {value} on {entry.display}")
+
+    # --- Multi edit buffer ----------------------------------------------------
+
+    def action_multi(self) -> None:
+        """List the verified fields in the live Multi edit buffer."""
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        try:
+            original = self._read_multi_body()
+        except Exception as exc:
+            self.notify_status(f"multi: {exc}", refused=True)
+            return
+        rows = [
+            (
+                number,
+                change.name,
+                "read-only"
+                if (value := multi_change.get_value(original, number)) is None
+                else str(value),
+                f"{change.minimum}-{change.maximum}",
+            )
+            for number, change in multi_change.MULTI_PARAM_CHANGES.items()
+        ]
+        self.push_screen(
+            ParamsScreen(rows, title="Multi parameters"),
+            lambda number: self._multi_selected(original, number),
+        )
+
+    def _read_multi_body(self) -> bytes:
+        multi = self.device.multi_setup()
+        return b"".join(multi.parts) + multi.tail
+
+    def _multi_selected(self, original: bytes, number: int | None) -> None:
+        if number is None:
+            return
+        change = multi_change.MULTI_PARAM_CHANGES.get(number)
+        if change is None:
+            self.notify_status(f"multi parameter {number} is not mapped", refused=True)
+            return
+        current = multi_change.get_value(original, number)
+        if current is None:
+            self.notify_status(
+                f"multi parameter {number} is read-only; not editable", refused=True
+            )
+            return
+        self.push_screen(
+            PromptScreen(
+                f"{change.name} ({change.minimum}-{change.maximum}):", str(current)
+            ),
+            lambda value: self._multi_value_chosen(original, number, change, value),
+        )
+
+    def _multi_value_chosen(
+        self,
+        original: bytes,
+        number: int,
+        change: param_change.ParamChange,
+        value_text: Optional[str],
+    ) -> None:
+        if value_text is None:
+            return
+        try:
+            value = int(value_text)
+        except ValueError:
+            self.notify_status(f"multi parameter {number}: not a number", refused=True)
+            return
+        if not change.minimum <= value <= change.maximum:
+            self.notify_status(
+                f"multi parameter {number} is {change.minimum}-{change.maximum}, "
+                f"got {value}",
+                refused=True,
+            )
+            return
+        try:
+            fresh = self._read_multi_body()
+        except Exception as exc:
+            self.notify_status(
+                f"multi parameter {number}: read failed: {exc}", refused=True
+            )
+            return
+        new_body = bytearray(fresh)
+        try:
+            multi_change.set_value(new_body, number, value)
+        except ValueError as exc:
+            self.notify_status(f"multi parameter {number}: {exc}", refused=True)
+            return
+        plan = WritePlan(
+            kind="multi",
+            target="Multi edit buffer",
+            summary=f"set parameter {number} to {value}",
+            backup_path="none (not stored; lost on power-off)",
+        )
+        self.push_screen(
+            WriteConfirmScreen(plan),
+            lambda ok: self._multi_confirmed(
+                fresh, bytes(new_body), number, value, ok=ok
+            ),
+        )
+
+    def _multi_confirmed(
+        self,
+        original: bytes,
+        new_body: bytes,
+        number: int,
+        value: int,
+        *,
+        ok: Optional[bool],
+    ) -> None:
+        if not ok:
+            return
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._multi_worker(original, new_body, number, value)
+
+    @work(thread=True)
+    def _multi_worker(
+        self,
+        original: bytes,
+        new_body: bytes,
+        number: int,
+        value: int,
+    ) -> None:
+        """**MIDI only.** Write the Multi edit buffer; caller holds exchange."""
+        try:
+            with self._busy_gate, self._lock:
+                self.device.write_multi_exp(new_body)
+        except Exception as exc:
+            self.call_from_thread(
+                self.notify_status, f"multi parameter {number}: {exc}", refused=True
+            )
+        else:
+            self.call_from_thread(self._multi_done, original, number, value)
+        finally:
+            self._exchange.release()
+
+    def _multi_done(self, original: bytes, number: int, value: int) -> None:
+        self._record_write("multi", 0, original)
+        self.notify_status(
+            f"multi parameter {number} = {value} in the edit buffer; "
+            "not stored, lost on power-off"
+        )
 
     # --- unit mode picker -----------------------------------------------------
 

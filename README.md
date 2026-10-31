@@ -27,8 +27,8 @@ data loss or **hardware damage**. You assume all risk. Full terms:
 combination and restore a backup; the gate is locked by default and every
 write is backed up, confirmed, read back and undoable. It never writes Bank G
 (ROM). Program and combination parameters are verified and editable where
-the map says so; effect fields and a Multi editor are not exposed. Multi
-parameter numbers 0–127 are mapped read-only. The rest of this family
+the map says so; effect fields are not exposed yet. Multi editing is
+live-only: the X5DR does not store Multi setups. The rest of this family
 can write more, and the same caution applies to those tools. A mistake, a bug
 or untested output could still overwrite or corrupt data, or be rejected by
 hardware.
@@ -337,6 +337,10 @@ What is shipped:
   last mode it requested. `x5cli mode combi`, `x5cli mode pro` and
   `x5cli mode multi` do the same remotely. A mode change can discard an
   unsaved edit buffer on the unit; it does not store anything.
+- **Edit the live Multi setup.** Press `m`, choose a verified part field and
+  enter a value. `x5cli multi` lists the 16 parts; `x5cli set-multi 1 level
+  100 --allow-write` writes one. The unit does not store Multi setups, so the
+  change is lost on power-off.
 - **Back up a bank.** Press `b` to save the current bank's raw records to
   `~/temp/x5ded-backups/<timestamp>/`, or use `x5cli backup A`.
 - **Restore.** `x5cli restore <file> --allow-write` backs up the current bank
@@ -346,17 +350,16 @@ What is shipped:
   have worked.
 - **Bank G is never written.** It is ROM. The code refuses it before sending.
 
-**What is deliberately not shipped:** effect editing and a Multi editor.
-Program and combination offsets are hardware-verified
+**What is deliberately not shipped:** effect editing. Program and
+combination offsets are hardware-verified
 ([docs/PARAMETER_NUMBERS.md](docs/PARAMETER_NUMBERS.md),
 `x5/param_change.py`, `x5/combination_change.py`). Combination fields whose
 shared byte has no verified bit layout stay read-only, as do the two
-multi-byte program parameters (155 and 156). Multi parameter numbers are now
-mapped for 0–127 in
-[docs/MULTI_PARAMETER_NUMBERS.md](docs/MULTI_PARAMETER_NUMBERS.md), but no
-Multi editor is shipped: the X5DR does not store Multi setups, and the shared
-bytes and alias block are not safe to expose. A guessed offset is a corrupted
-patch, so those remain read-only.
+multi-byte program parameters (155 and 156). The Multi editor covers the
+verified part fields in `x5/multi_change.py`; unresolved part bytes stay
+read-only. Multi is an edit buffer only: the X5DR does not store it and the
+setup is lost on power-off. A guessed offset is a corrupted patch, so those
+remain read-only.
 
 The protocol reference, including the two-message write sequence and the
 mode change, is in [docs/WRITE_PROTOCOL.md](docs/WRITE_PROTOCOL.md).
@@ -423,6 +426,7 @@ new sidecar is filled from it once and the old file is left alone.
 | `E` | rename the slot — **writes; gate + confirm + backup** |
 | `P` | edit a verified program or combination parameter — **writes; gate + confirm + backup** |
 | `M` | switch the unit between Combination, Program and Multi — **remote control** |
+| `m` | edit the live Multi setup — **edit buffer only; gate + confirm** |
 | `b` | back up the current bank — **reads only** |
 | `z` / `Z` | undo the last write / undo all — **writes** |
 | `w` | arm or lock the write gate |
@@ -620,10 +624,10 @@ are read-only (8 shared-byte fields, 1 fourteen-bit LSB, and 2 multi-byte),
 and 163 was refused.
 
 The combination scan is in `x5/combination_change.py`: 86 editable, 57
-shared-byte read-only and 10 multi-byte. Multi parameter numbers 0–127 are
-mapped in [docs/MULTI_PARAMETER_NUMBERS.md](docs/MULTI_PARAMETER_NUMBERS.md);
-128–143 are aliases, 144–162 did not change, and 163 was refused. No Multi
-editor is shipped.
+shared-byte read-only and 10 multi-byte. The Multi editor is in
+`x5/multi_change.py`; parameter numbers 0–127 are mapped, 128–143 are
+aliases, 144–162 did not change, and 163 was refused. Multi writes use the
+`0x68` edit buffer only and are lost on power-off.
 
 The probe tools never send `0x11` or `0x1A`; they cannot store. A guessed
 offset is a corrupted patch, and a backup is a safety net, not a substitute

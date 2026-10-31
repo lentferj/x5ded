@@ -134,6 +134,30 @@ def test_bitfield_store_and_restore(device) -> None:
         assert device.read_bank_dump("A").records[99] == original
 
 
+def test_multi_level_and_send_edit_restore(device) -> None:
+    """Edit the live Multi body, read it back, restore it in finally."""
+    from x5 import multi_change
+
+    multi = device.multi_setup()
+    original = b"".join(multi.parts) + multi.tail
+    new = bytearray(original)
+    multi_change.set_value(new, 16, 100)
+    multi_change.set_value(new, 48, 10)
+    try:
+        device.write_multi_exp(bytes(new))
+        after = device.multi_setup()
+        body = b"".join(after.parts) + after.tail
+        assert multi_change.get_value(body, 16) == 100
+        assert multi_change.get_value(body, 48) == 10
+        assert body[1] == 100
+        assert body[5] >> 4 == 10
+    finally:
+        device.write_multi_exp(original)
+        after = device.multi_setup()
+        assert b"".join(after.parts) + after.tail == original
+        device.switch_mode(m.Mode.PROGRAM)
+
+
 def test_combination_parameter_store_and_restore(device) -> None:
     """Set one verified combination parameter on C99, verify, restore."""
     from x5 import combination_change

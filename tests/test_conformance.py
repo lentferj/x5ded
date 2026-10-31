@@ -86,6 +86,7 @@ def test_the_legend_matches_the_family() -> None:
             "E rename",
             "P parameters",
             "M unit mode",
+            "m multi",
             "z undo",
             "Z undo all",
             "w write gate",

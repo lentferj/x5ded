@@ -27,7 +27,15 @@ import sys
 from typing import Callable, Dict, List, Optional
 
 from vinsynlib import cli, midi, render
-from x5 import backup, banks, combination_change, livenames, param_change, writeflow
+from x5 import (
+    backup,
+    banks,
+    combination_change,
+    livenames,
+    multi_change,
+    param_change,
+    writeflow,
+)
 from x5 import catalog as cat
 from x5 import messages as m
 
@@ -336,6 +344,114 @@ def _cmd_scan(device, args) -> None:
     print("Bank G is read-only General MIDI and was skipped.")
 
 
+def _cmd_multi(device, args) -> None:
+    try:
+        multi = device.multi_setup()
+    except (LookupError, RuntimeError, ValueError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    body = bytearray()
+    for p in multi.parts:
+        body.extend(p)
+    body.extend(multi.tail)
+    if len(body) != 208:
+        # fallback
+        body = bytearray(b"".join(multi.parts) + bytes(multi.tail))
+    rows = []
+    for part in range(1, 17):
+        level_p = 16 + (part - 1)
+        pan_p = 32 + (part - 1)
+        sendc_p = 48 + (part - 1)
+        sendd_p = 64 + (part - 1)
+        trans_p = 80 + (part - 1)
+        det_p = 96 + (part - 1)
+        pb_p = 112 + (part - 1)
+        level = multi_change.get_value(body, level_p)
+        pan = multi_change.get_value(body, pan_p)
+        sendc = multi_change.get_value(body, sendc_p)
+        sendd = multi_change.get_value(body, sendd_p)
+        trans = multi_change.get_value(body, trans_p)
+        det = multi_change.get_value(body, det_p)
+        pb = multi_change.get_value(body, pb_p)
+        level_s = str(level) if level is not None else "read-only"
+        pan_s = str(pan) if pan is not None else "read-only"
+        sendc_s = str(sendc) if sendc is not None else "read-only"
+        sendd_s = str(sendd) if sendd is not None else "read-only"
+        trans_s = str(trans) if trans is not None else "read-only"
+        det_s = str(det) if det is not None else "read-only"
+        pb_s = str(pb) if pb is not None else "read-only"
+        rows.append(
+            [
+                str(part),
+                level_s,
+                pan_s,
+                trans_s,
+                det_s,
+                sendc_s,
+                sendd_s,
+                pb_s,
+            ]
+        )
+    print(
+        render.table(
+            [
+                "part",
+                "level",
+                "pan",
+                "transpose",
+                "detune",
+                "send C",
+                "send D",
+                "pitch bend",
+            ],
+            rows,
+        )
+    )
+    print("edit buffer only; not stored")
+
+
+def _cmd_set_multi(device, args) -> None:
+    if not getattr(args, "allow_write", False):
+        raise SystemExit(
+            "error: the write gate is locked; pass --allow-write to set a parameter"
+        )
+    if not 1 <= args.part <= 16:
+        raise SystemExit("error: Multi part must be 1-16")
+    field = args.field
+    mapping = {
+        "level": 16,
+        "pan": 32,
+        "send-c": 48,
+        "send-d": 64,
+        "transpose": 80,
+        "detune": 96,
+        "pitch-bend": 112,
+    }
+    if field not in mapping:
+        raise SystemExit(f"error: parameter {field} is not mapped")
+    pnum = mapping[field] + (args.part - 1)
+    if pnum not in multi_change.MULTI_PARAM_CHANGES:
+        raise SystemExit(f"error: parameter {field} is not mapped")
+    try:
+        multi = device.multi_setup()
+    except (LookupError, RuntimeError, ValueError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    body = bytearray()
+    for p in multi.parts:
+        body.extend(p)
+    body.extend(multi.tail)
+    if len(body) != 208:
+        body = bytearray(b"".join(multi.parts) + bytes(multi.tail))
+    try:
+        multi_change.set_value(body, pnum, args.value)
+    except ValueError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    try:
+        device.write_multi_exp(bytes(body))
+    except (LookupError, RuntimeError, ValueError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    print("edit buffer only; not stored")
+
+
 _COMMANDS: Dict[str, Callable] = {
     "banks": _cmd_banks,
     "list": _cmd_list,
@@ -352,6 +468,8 @@ _COMMANDS: Dict[str, Callable] = {
     "params": _cmd_params,
     "set": _cmd_set,
     "mode": _cmd_mode,
+    "multi": _cmd_multi,
+    "set-multi": _cmd_set_multi,
 }
 
 _OFFLINE = {"banks", "list", "find", "ports"}
@@ -431,6 +549,22 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("value", type=int)
     sp = sub.add_parser("mode", help="switch operating mode")
     sp.add_argument("mode", choices=["combi", "pro", "multi"])
+    sub.add_parser("multi", help="show Multi setup")
+    sp = sub.add_parser("set-multi", help="set a Multi parameter")
+    sp.add_argument("part", type=int)
+    sp.add_argument(
+        "field",
+        choices=[
+            "level",
+            "pan",
+            "transpose",
+            "detune",
+            "send-c",
+            "send-d",
+            "pitch-bend",
+        ],
+    )
+    sp.add_argument("value", type=int)
     return parser
 
 

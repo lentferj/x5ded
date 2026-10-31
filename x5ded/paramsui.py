@@ -47,13 +47,19 @@ class ParamsScreen(ModalScreen[int | None]):
     ParamsScreen DataTable { height: 1fr; }
     """
 
-    def __init__(self, rows: list[tuple[int, str, str, str]]) -> None:
+    def __init__(
+        self,
+        rows: list[tuple[int, str, str, str]],
+        *,
+        title: str = "Program parameters",
+    ) -> None:
         super().__init__()
         self.rows = rows
+        self.title_text = title
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Static("[b]Program parameters[/b]", classes="title")
+            yield Static(f"[b]{self.title_text}[/b]", classes="title")
             yield Static("enter: edit · esc: close", classes="hint")
             table: DataTable[Any] = DataTable(id="params-table", cursor_type="row")
             table.add_column("#", key="num")

@@ -33,6 +33,13 @@ For a range row, `n` is the offset **within** that row: `n = parameter −
 first parameter in the row`. For example, parameter 17 is `1 + 12 × (17 −
 16) = 13`, and parameter 127 is tail byte `192 + (127 − 112) = 207`.
 
+## Editor
+
+The live editor is `x5/multi_change.py`. It edits the verified part level,
+pan, transpose, detune, SEND C/D, and pitch-bend fields. Parameter numbers
+0–15 and 9 stay read-only. There is no store operation: the X5DR keeps Multi
+only in the edit buffer.
+
 ## Shared and unresolved fields
 
 Parameters 48–63 and 64–79 both write the same bytes (`5 + 12n`).

@@ -1250,6 +1250,80 @@ class TestModePicker:
             app._exchange.release()
 
 
+class TestMultiEditor:
+    """The `m` Multi edit-buffer screen, driven through the real callbacks."""
+
+    class _MultiFakeDevice:
+        def __init__(self) -> None:
+            from x5 import dumps
+
+            self.channel = 0
+            self.body = bytearray(dumps.MULTI_RECORD * 16 + dumps.MULTI_TAIL)
+            self.body[11] = 0
+            self.writes = []
+
+        def read_bank_names(self, bank_id, *, timeout=None):
+            if bank_id == "G":
+                raise LookupError("Bank G cannot be dumped")
+            return {i: f"name{i}" for i in range(100)}
+
+        def multi_setup(self, *, timeout=None):
+            from x5 import dumps
+
+            parts = tuple(bytes(self.body[i * 12 : (i + 1) * 12]) for i in range(16))
+            return dumps.MultiDump(parts=parts, tail=bytes(self.body[192:]))
+
+        def write_multi_exp(self, body, *, timeout=None):
+            self.writes.append(bytes(body))
+            self.body[:] = body
+
+    async def test_multi_level_edit_writes_and_records_undo(
+        self, tmp_path, monkeypatch
+    ):
+        from x5ded.paramsui import ParamsScreen
+        from x5ded.writeui import WriteConfirmScreen
+
+        device = self._MultiFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("m")
+            await _settle(pilot)
+            assert isinstance(app.screen, ParamsScreen)
+            app.screen.dismiss(16)
+            await _settle(pilot)
+            app.screen.dismiss("100")
+            await _settle(pilot)
+            assert isinstance(app.screen, WriteConfirmScreen)
+            original = bytes(device.body)
+            app.screen.dismiss(True)
+            await _settle(pilot)
+            await _settle(pilot)
+
+        assert len(device.writes) == 1
+        assert device.writes[0][1] == 100
+        assert device.body[1] == 100
+        assert len(app._undo_log) == 1
+        record = next(iter(app._undo_log))
+        assert record.payload == ("multi", 0, original)
+
+    async def test_multi_rejects_read_only_field(self, tmp_path):
+        from x5ded.paramsui import ParamsScreen
+
+        device = self._MultiFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("m")
+            await _settle(pilot)
+            assert isinstance(app.screen, ParamsScreen)
+            app.screen.dismiss(0)
+            await _settle(pilot)
+            status = str(app.query_one("#status", Static).content)
+            assert "read-only" in status.lower()
+            assert device.writes == []
+
+
 class TestParameters:
     """The `P` program-parameter editor, driven through the real callbacks."""
 

@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  x5ded contributors
+#
+# This file is part of x5ded.
+
+"""The verified Multi edit-buffer fields."""
+
+from __future__ import annotations
+
+from collections import Counter
+
+import pytest
+
+from x5 import dumps
+from x5.multi_change import MULTI_PARAM_CHANGES, get_value, set_value
+
+
+def body() -> bytearray:
+    return bytearray(dumps.MULTI_RECORD * 16 + dumps.MULTI_TAIL)
+
+
+def test_map_has_128_entries() -> None:
+    assert set(MULTI_PARAM_CHANGES) == set(range(128))
+    assert Counter(c.kind for c in MULTI_PARAM_CHANGES.values()) == {
+        "uncertain": 15,
+        "multi": 1,
+        "byte": 32,
+        "bit": 32,
+        "signed": 48,
+    }
+
+
+def test_level_and_pan_round_trip() -> None:
+    data = body()
+    set_value(data, 16, 100)
+    assert get_value(data, 16) == 100
+    assert data[1] == 100
+    set_value(data, 32, 31)
+    assert get_value(data, 32) == 31
+    with pytest.raises(ValueError):
+        set_value(data, 32, 32)
+
+
+def test_send_c_and_send_d_share_a_byte() -> None:
+    data = body()
+    data[5] = 0x22
+    set_value(data, 48, 10)
+    set_value(data, 64, 4)
+    assert data[5] == 0xA4
+    assert get_value(data, 48) == 10
+    assert get_value(data, 64) == 4
+    set_value(data, 48, 0)
+    assert data[5] == 0x04
+
+
+def test_transpose_and_detune_are_signed() -> None:
+    data = body()
+    set_value(data, 80, -24)
+    assert data[2] == 0xE8
+    assert get_value(data, 80) == -24
+    data[2] = 0xE8
+    assert get_value(data, 80) == -24
+    set_value(data, 96, -50)
+    assert data[3] == 0xCE
+    assert get_value(data, 96) == -50
+    with pytest.raises(ValueError):
+        set_value(data, 80, -25)
+
+
+def test_pitch_bend_range_is_signed() -> None:
+    data = body()
+    set_value(data, 112, -12)
+    assert data[192] == 0xF4
+    assert get_value(data, 112) == -12
+    with pytest.raises(ValueError):
+        set_value(data, 112, 13)
+
+
+def test_unverified_blocks_are_read_only() -> None:
+    data = body()
+    assert get_value(data, 0) is None
+    with pytest.raises(ValueError, match="not editable"):
+        set_value(data, 0, 1)
+    assert get_value(data, 9) is None
+    with pytest.raises(ValueError, match="not editable"):
+        set_value(data, 9, 1)

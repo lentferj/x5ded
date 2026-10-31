@@ -285,3 +285,24 @@ class TestMultiWrite:
         body = bytes((index * 7) % 128 for index in range(208))
         with pytest.raises(b.WriteVerificationError):
             bridge.write_multi_exp(body)
+
+
+class TestSwitchMode:
+    def test_switch_mode_accepts_allowed(self) -> None:
+        io = FakeIO()
+        bridge = make_bridge(io)
+        bridge.switch_mode(m.Mode.COMBINATION)
+        bridge.switch_mode(m.Mode.PROGRAM)
+        bridge.switch_mode(m.Mode.MULTI)
+        frames = [m.parse(f) for f in io.sent]
+        assert all(f.function == m.Function.MODE_CHANGE for f in frames)
+        assert frames[0].payload[0] == 0
+        assert frames[1].payload[0] == 2
+        assert frames[2].payload[0] == 4
+
+    def test_switch_mode_rejects_others(self) -> None:
+        io = FakeIO()
+        bridge = make_bridge(io)
+        for bad in (1, 3, 5, -1):
+            with pytest.raises(ValueError):
+                bridge.switch_mode(bad)

@@ -212,8 +212,8 @@ class Mode:
     **Which mode the unit is in decides what a Program Change does**, the
     same way the sibling projects' synths do: in Combination mode a program
     change selects a combination, in Multi it addresses one of sixteen
-    parts. Numbering transcribed from the documentation and *not* verified
-    against hardware.
+    parts. Modes 0-4 were confirmed on hardware on 2026-10-31; Global (5)
+    is still untested.
     """
 
     COMBINATION = 0

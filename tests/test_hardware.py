@@ -138,6 +138,19 @@ def test_multi_0x68_structure(device) -> None:
     assert len(m.frame(packet.function, packet.payload, channel=packet.channel)) == 244
 
 
+def test_mode_switch_round_trip(device) -> None:
+    """Switch through the three play modes and leave the unit in Program.
+
+    A mode change is not a data write: the unit acknowledges 0x4E and does
+    not report its current mode. The covers the remote picker's protocol.
+    """
+    try:
+        for mode in (m.Mode.COMBINATION, m.Mode.MULTI, m.Mode.PROGRAM):
+            device.switch_mode(mode)
+    finally:
+        device.switch_mode(m.Mode.PROGRAM)
+
+
 def test_multi_0x55(device) -> None:
     """The 0x55 setup dump is 35 payload bytes, 41 bytes whole."""
     packet = device.request(

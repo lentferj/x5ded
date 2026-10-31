@@ -131,6 +131,7 @@ KEY_HINTS = (
     "S scan",
     "E rename",
     "P parameters",
+    "M unit mode",
     "z undo",
     "Z undo all",
     "w write gate",
@@ -218,6 +219,7 @@ class X5dedApp(App):
         Binding("S", "scan_device", "Scan"),
         Binding("E", "rename", "Rename"),
         Binding("P", "params", "Parameters"),
+        Binding("M", "mode_picker", "Unit mode"),
     ]
 
     def __init__(
@@ -276,6 +278,8 @@ class X5dedApp(App):
             gate_hook=self._undo_gate,
             status_hook=self.notify_status,
         )
+        #: The last requested unit mode, or PROGRAM (2) if never requested.
+        self._unit_mode = m.Mode.PROGRAM
 
     def _undo_gate(self) -> str | None:
         """Check if the write gate is armed before allowing undo."""
@@ -1559,6 +1563,56 @@ class X5dedApp(App):
         )
         self._refill_keeping_place()
         self.notify_status(f"set parameter {number} to {value} on {entry.display}")
+
+    # --- unit mode picker -----------------------------------------------------
+
+    def _mode_label(self, mode: int) -> str:
+        """Map mode number to user-friendly label for ChoiceScreen."""
+        return m.Mode.NAMES.get(mode, f"mode {mode}")
+
+    def action_mode_picker(self) -> None:
+        """Open a screen to choose the unit's play mode."""
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        modes = [m.Mode.COMBINATION, m.Mode.PROGRAM, m.Mode.MULTI]
+        choices = [self._mode_label(mode) for mode in modes]
+        current_index = modes.index(self._unit_mode) if self._unit_mode in modes else 1
+
+        def apply(choice: int | None) -> None:
+            if choice is None:
+                return
+            mode = modes[choice]
+            if not self._exchange.acquire(blocking=False):
+                self.notify_status("busy", refused=True)
+                return
+            self._mode_worker(mode)
+
+        self.push_screen(
+            ChoiceScreen("Unit mode", choices, current=current_index),
+            apply,
+        )
+
+    @work(thread=True)
+    def _mode_worker(self, mode: int) -> None:
+        """**MIDI only.** The caller claimed the exchange; this frees it."""
+        try:
+            with self._busy_gate, self._lock:
+                self.device.switch_mode(mode)
+        except Exception as exc:
+            self.call_from_thread(self.notify_status, f"mode: {exc}", refused=True)
+        else:
+            self.call_from_thread(self._finish_mode, mode)
+        finally:
+            self._exchange.release()
+
+    def _finish_mode(self, mode: int) -> None:
+        """Remember the mode we asked for; the unit does not report it."""
+        self._unit_mode = mode
+        self.notify_status(
+            f"requested {self._mode_label(mode)} mode; "
+            "the unit does not report its mode"
+        )
 
 
 _HELP = """\

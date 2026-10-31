@@ -104,7 +104,9 @@ covered by the bulk-dump test instead.
 `make hardware-write-test` sets `X5DED_HW_WRITE=1` and passes `--hardware`.
 It backs up the bank, renames A99, sets a byte parameter and a bitfield, and
 sets a combination parameter on C99, reading each back and restoring the
-original bytes in `finally`. It also tests the family's undo log. It is never
+original bytes in `finally`. The read-only hardware suite also switches
+Combination → Multi → Program and restores Program. It tests the family's
+undo log. It is never
 part of `make check` or CI.
 
 The program parameter numbers were verified with the `0x41` edit-buffer probe

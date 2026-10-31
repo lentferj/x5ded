@@ -720,3 +720,25 @@ def test_set_out_of_range_value_refused(capsys) -> None:
             ),
         )
     assert "error:" in str(exc.value)
+
+
+def test_mode_command_maps_names(capsys) -> None:
+    calls = []
+
+    class FakeDevice:
+        def switch_mode(self, mode):
+            calls.append(mode)
+
+    cli._cmd_mode(FakeDevice(), argparse.Namespace(mode="combi"))
+    cli._cmd_mode(FakeDevice(), argparse.Namespace(mode="pro"))
+    cli._cmd_mode(FakeDevice(), argparse.Namespace(mode="multi"))
+    out = capsys.readouterr().out
+    assert calls == [m.Mode.COMBINATION, m.Mode.PROGRAM, m.Mode.MULTI]
+    assert "requested pro mode; the unit does not report its mode" in out
+
+
+def test_mode_unknown_rejected_by_argparse() -> None:
+    parser = cli_build_parser()
+    with pytest.raises(SystemExit) as exc:
+        parser.parse_args(["mode", "prog"])
+    assert exc.value.code == 2

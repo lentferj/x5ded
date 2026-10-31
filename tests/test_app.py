@@ -24,6 +24,7 @@ from vinsynlib.ui import modals as vinsynlib_modals
 from vinsynlib.ui import report as vinsynlib_report
 from x5 import banks, livenames
 from x5 import catalog as cat
+from x5 import messages as m
 from x5ded.app import X5dedApp
 from x5ded.demo import DemoDevice
 
@@ -152,6 +153,38 @@ class _GatedDevice(DemoDevice):
 
             raise DeviceRefused(0x1C)
         return super().read_bank_names(bank_id, timeout=timeout)
+
+
+class FakeDevice:
+    """Fake device with switch_mode that records calls."""
+
+    def __init__(self):
+        self.mode_calls = []
+        self.channel = 0
+
+    def switch_mode(self, mode, *, timeout=None):
+        """Switch mode and record the call."""
+        self.mode_calls.append(mode)
+
+    def identify(self, *, timeout=None):
+        return None
+
+    def select(self, entry):
+        pass
+
+    def read_bank_names(self, bank_id, *, timeout=None):
+        if bank_id == "G":
+            raise LookupError("Bank G cannot be dumped")
+        return {i: f"name{i}" for i in range(100)}
+
+    def read_bank_dump(self, bank_id, *, timeout=None):
+        raise LookupError("Bank cannot be dumped")
+
+    def write_program_record(self, record, destination, *, timeout=None):
+        pass
+
+    def write_combination_record(self, record, destination, *, timeout=None):
+        pass
 
 
 class TestStartupReadsNames:
@@ -1114,6 +1147,107 @@ class TestBackup:
         finally:
             backup_mod.save = orig_save
             writeflow_mod.backup.save = orig_save
+
+    class FakeDevice:
+        """Fake device with switch_mode that records calls."""
+
+        def __init__(self):
+            self.mode_calls = []
+            self.channel = 0
+
+        def switch_mode(self, mode, *, timeout=None):
+            self.mode_calls.append(mode)
+
+        def identify(self, *, timeout=None):
+            return None
+
+        def select(self, entry):
+            pass
+
+        def read_bank_names(self, bank_id, *, timeout=None):
+            if bank_id == "G":
+                raise LookupError("Bank G cannot be dumped")
+            return {i: f"name{i}" for i in range(100)}
+
+        def read_bank_dump(self, bank_id, *, timeout=None):
+            raise LookupError("Bank cannot be dumped")
+
+        def write_program_record(self, record, destination, *, timeout=None):
+            pass
+
+        def write_combination_record(self, record, destination, *, timeout=None):
+            pass
+
+
+class TestModePicker:
+    """The `M` unit-mode picker, driven through the real ChoiceScreen."""
+
+    class _ModeFakeDevice:
+        def __init__(self):
+            self.mode_calls = []
+            self.channel = 0
+
+        def switch_mode(self, mode, *, timeout=None):
+            self.mode_calls.append(mode)
+
+        def read_bank_names(self, bank_id, *, timeout=None):
+            if bank_id == "G":
+                raise LookupError("Bank G cannot be dumped")
+            return {i: f"name{i}" for i in range(100)}
+
+    async def test_mode_picker_opens_choice_screen(self, tmp_path):
+        device = self._ModeFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty())
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("M")
+            await _settle(pilot)
+            assert isinstance(app.screen, vinsynlib_modals.ChoiceScreen)
+
+    async def test_choosing_multi_calls_switch_mode_4(self, tmp_path):
+        device = self._ModeFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=False)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("M")
+            await _settle(pilot)
+            assert isinstance(app.screen, vinsynlib_modals.ChoiceScreen)
+            app.screen.dismiss(2)
+            await _settle(pilot)
+            await _settle(pilot)
+            assert device.mode_calls == [m.Mode.MULTI]
+            assert app._unit_mode == m.Mode.MULTI
+            status = str(app.query_one("#status", Static).content)
+            assert "requested multi mode" in status.lower()
+
+    async def test_choosing_combination_calls_switch_mode_0(self, tmp_path):
+        device = self._ModeFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty())
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("M")
+            await _settle(pilot)
+            app.screen.dismiss(0)
+            await _settle(pilot)
+            await _settle(pilot)
+            assert device.mode_calls == [m.Mode.COMBINATION]
+            assert app._unit_mode == m.Mode.COMBINATION
+
+    async def test_busy_refuses_without_opening_the_picker(self, tmp_path):
+        device = self._ModeFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty())
+        app._exchange.acquire()
+        try:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                await pilot.press("M")
+                await _settle(pilot)
+                status = str(app.query_one("#status", Static).content)
+                assert "busy" in status.lower()
+                assert device.mode_calls == []
+                assert not isinstance(app.screen, vinsynlib_modals.ChoiceScreen)
+        finally:
+            app._exchange.release()
 
 
 class TestParameters:

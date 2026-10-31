@@ -73,6 +73,10 @@ equipment.
   `b` backs up the current bank; `z`/`Z` undo.
   Every write is backed up, confirmed, read back and recorded.
   `--allow-write` starts armed; `w` toggles.
+- **Switches the unit's play mode remotely.** Press `M` and choose
+  Combination, Program or Multi; `x5cli mode combi|pro|multi` does the same
+  from a terminal. The unit does not report its current mode, so the app
+  remembers the last one it requested.
 - **A CLI** (`x5cli`), most of which needs no unit at all.
 
 ## What you need
@@ -328,6 +332,11 @@ What is shipped:
   Signed fields use their signed ranges (for example VDF CUTOFF, -99..99).
   Parameters whose shared-byte bit layout is still ambiguous are listed but
   read-only.
+- **Switch the unit's mode.** Press `M` and choose Combination, Program or
+  Multi. The panel's mode is not reported back, so the app remembers the
+  last mode it requested. `x5cli mode combi`, `x5cli mode pro` and
+  `x5cli mode multi` do the same remotely. A mode change can discard an
+  unsaved edit buffer on the unit; it does not store anything.
 - **Back up a bank.** Press `b` to save the current bank's raw records to
   `~/temp/x5ded-backups/<timestamp>/`, or use `x5cli backup A`.
 - **Restore.** `x5cli restore <file> --allow-write` backs up the current bank
@@ -413,6 +422,7 @@ new sidecar is filled from it once and the old file is left alone.
 | `t` / `n` | tags and a note on a favourite; press `f` first |
 | `E` | rename the slot — **writes; gate + confirm + backup** |
 | `P` | edit a verified program or combination parameter — **writes; gate + confirm + backup** |
+| `M` | switch the unit between Combination, Program and Multi — **remote control** |
 | `b` | back up the current bank — **reads only** |
 | `z` / `Z` | undo the last write / undo all — **writes** |
 | `w` | arm or lock the write gate |

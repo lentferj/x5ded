@@ -700,6 +700,19 @@ class X5Bridge:
 
     # --- write-side operations -------------------------------------------------
 
+    def switch_mode(self, mode: int, *, timeout: Optional[float] = None) -> None:
+        """Switch the unit's operating mode.
+
+        Accepts only COMBINATION (0), PROGRAM (2), MULTI (4). The unit does
+        not report its current mode.
+        """
+        accepted = {m.Mode.COMBINATION, m.Mode.PROGRAM, m.Mode.MULTI}
+        if mode not in accepted:
+            raise ValueError(
+                "mode must be one of COMBINATION (0), PROGRAM (2), MULTI (4)"
+            )
+        self._set_mode(mode, timeout=timeout)
+
     def _set_mode(self, mode: int, *, timeout: Optional[float] = None) -> None:
         """Ask the unit to switch mode; the reply is DATA LOAD COMPLETED.
 

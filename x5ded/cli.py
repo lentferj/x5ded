@@ -292,6 +292,25 @@ def _cmd_set(device, args) -> None:
     )
 
 
+def _cmd_mode(device, args) -> None:
+    mapping = {
+        "combi": m.Mode.COMBINATION,
+        "pro": m.Mode.PROGRAM,
+        "multi": m.Mode.MULTI,
+    }
+    mode = mapping[args.mode]
+    try:
+        device.switch_mode(mode)
+    except (LookupError, RuntimeError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    names = {
+        m.Mode.COMBINATION: "combi",
+        m.Mode.PROGRAM: "pro",
+        m.Mode.MULTI: "multi",
+    }
+    print(f"requested {names[mode]} mode; the unit does not report its mode")
+
+
 def _cmd_scan(device, args) -> None:
     """Read every dumpable bank's names (silent)."""
     print("Scanning Bank A and the Combinations... (silent)")
@@ -332,6 +351,7 @@ _COMMANDS: Dict[str, Callable] = {
     "restore": _cmd_restore,
     "params": _cmd_params,
     "set": _cmd_set,
+    "mode": _cmd_mode,
 }
 
 _OFFLINE = {"banks", "list", "find", "ports"}
@@ -409,6 +429,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("number", type=int)
     sp.add_argument("parameter", type=int)
     sp.add_argument("value", type=int)
+    sp = sub.add_parser("mode", help="switch operating mode")
+    sp.add_argument("mode", choices=["combi", "pro", "multi"])
     return parser
 
 

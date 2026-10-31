@@ -1089,3 +1089,161 @@ class TestBackup:
         finally:
             backup_mod.save = orig_save
             writeflow_mod.backup.save = orig_save
+
+
+class TestParameters:
+    """The `P` program-parameter editor, driven through the real callbacks."""
+
+    class _ParamFakeDevice:
+        def __init__(self) -> None:
+            from x5 import dumps
+
+            self.channel = 0
+            self.records = [bytes(dumps.PROGRAM_RECORD) for _ in range(100)]
+            self.writes: list[tuple[int, bytes]] = []
+
+        def read_bank_dump(self, bank_id, *, timeout=None):
+            from x5 import dumps
+            from x5 import messages as m
+
+            assert bank_id == "A"
+            return dumps.BulkDump(
+                function=m.Function.ALL_PROGRAM_DUMP,
+                bank_id="A",
+                leading=0,
+                record_size=dumps.PROGRAM_RECORD,
+                records=tuple(self.records),
+            )
+
+        def write_program_record(self, record, destination, *, timeout=None):
+            self.writes.append((destination, bytes(record)))
+
+    def _backup(self, monkeypatch, tmp_path):
+        from x5 import backup
+
+        def fake_save(**kwargs):
+            path = tmp_path / "backup.json"
+            path.write_text("{}", encoding="utf-8")
+            return str(path)
+
+        monkeypatch.setattr(backup, "save", fake_save)
+
+    async def test_gate_locked_refuses(self):
+        device = self._ParamFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=False)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.action_params()
+            await _settle(pilot)
+            status = str(app.query_one("#status", Static).content)
+            assert "write gate is locked" in status.lower()
+            assert device.writes == []
+
+    async def test_bank_c_refused(self):
+        device = self._ParamFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._current_bank = "C"
+            app._fill("C")
+            table = app.query_one("#slot-table", DataTable)
+            table.focus()
+            table.move_cursor(row=0)
+            await pilot.pause()
+            app.action_params()
+            await _settle(pilot)
+            status = str(app.query_one("#status", Static).content)
+            assert "not mapped" in status.lower()
+            assert device.writes == []
+
+    async def test_successful_set_writes_and_records_original_undo(
+        self, tmp_path, monkeypatch
+    ):
+        from x5 import param_change
+        from x5ded.app import PromptScreen
+        from x5ded.paramsui import ParamsScreen
+        from x5ded.writeui import WriteConfirmScreen
+
+        device = self._ParamFakeDevice()
+        original = bytearray(device.records[0])
+        param_change.set_value(original, 18, 10)
+        device.records[0] = bytes(original)
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        self._backup(monkeypatch, tmp_path)
+
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            table = app.query_one("#slot-table", DataTable)
+            table.focus()
+            table.move_cursor(row=0)
+            await pilot.pause()
+            app.action_params()
+            await pilot.pause()
+            assert isinstance(app.screen, ParamsScreen)
+            app.screen.dismiss(18)
+            await _settle(pilot)
+            assert isinstance(app.screen, PromptScreen)
+            app.screen.dismiss("42")
+            await _settle(pilot)
+            assert isinstance(app.screen, WriteConfirmScreen)
+            app.screen.dismiss(True)
+            await _settle(pilot)
+            await _settle(pilot)
+
+        assert len(device.writes) == 1
+        destination, written = device.writes[0]
+        assert destination == 0
+        assert written[34] == 42
+        assert len(app._undo_log) == 1
+        undo = next(iter(app._undo_log))
+        assert undo.payload[2] == bytes(original)
+
+    async def test_cancel_value_writes_nothing(self, tmp_path, monkeypatch):
+        from x5ded.app import PromptScreen
+        from x5ded.paramsui import ParamsScreen
+
+        device = self._ParamFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        self._backup(monkeypatch, tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            table = app.query_one("#slot-table", DataTable)
+            table.focus()
+            table.move_cursor(row=0)
+            await pilot.pause()
+            app.action_params()
+            await pilot.pause()
+            assert isinstance(app.screen, ParamsScreen)
+            app.screen.dismiss(18)
+            await _settle(pilot)
+            assert isinstance(app.screen, PromptScreen)
+            app.screen.dismiss(None)
+            await _settle(pilot)
+        assert device.writes == []
+
+    async def test_cancel_confirmation_writes_nothing(self, tmp_path, monkeypatch):
+        from x5ded.app import PromptScreen
+        from x5ded.paramsui import ParamsScreen
+        from x5ded.writeui import WriteConfirmScreen
+
+        device = self._ParamFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        self._backup(monkeypatch, tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            table = app.query_one("#slot-table", DataTable)
+            table.focus()
+            table.move_cursor(row=0)
+            await pilot.pause()
+            app.action_params()
+            await pilot.pause()
+            assert isinstance(app.screen, ParamsScreen)
+            app.screen.dismiss(18)
+            await _settle(pilot)
+            assert isinstance(app.screen, PromptScreen)
+            app.screen.dismiss("42")
+            await _settle(pilot)
+            assert isinstance(app.screen, WriteConfirmScreen)
+            app.screen.dismiss(False)
+            await _settle(pilot)
+        assert device.writes == []

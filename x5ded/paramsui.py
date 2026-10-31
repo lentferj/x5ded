@@ -13,12 +13,13 @@
 # FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
 # details.
 
-"""Program parameter editor: displays verified parameters for a slot."""
+"""The program-parameter list: a modal table and no MIDI."""
 
 from __future__ import annotations
 
 from typing import Any, ClassVar
 
+from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
 from textual.screen import ModalScreen
@@ -27,43 +28,50 @@ from textual.widgets import DataTable, Static
 __all__ = ["ParamsScreen"]
 
 
-class ParamsScreen(ModalScreen[dict[str, Any]]):
-    """List verified parameters for the slot under the cursor."""
+class ParamsScreen(ModalScreen[int | None]):
+    """List the verified parameters; enter returns the selected number."""
 
     BINDINGS: ClassVar[list[Binding]] = [  # type: ignore[assignment]
         Binding("escape", "cancel", "Cancel"),
         Binding("q", "cancel", "Cancel"),
     ]
 
-    def __init__(self, rows: list[tuple[int, str, str, str]], app_ref: Any) -> None:
+    DEFAULT_CSS = """
+    ParamsScreen { align: center middle; }
+    ParamsScreen > Vertical {
+        width: 80; height: 80%; border: thick $accent;
+        background: $surface; padding: 1 2;
+    }
+    ParamsScreen .title { margin-bottom: 1; }
+    ParamsScreen .hint { margin-bottom: 1; color: $text-secondary; }
+    ParamsScreen DataTable { height: 1fr; }
+    """
+
+    def __init__(self, rows: list[tuple[int, str, str, str]]) -> None:
         super().__init__()
         self.rows = rows
-        self.app_ref = app_ref
 
-    def compose(self):
+    def compose(self) -> ComposeResult:
         with Vertical():
             yield Static("[b]Program parameters[/b]", classes="title")
             yield Static("enter: edit · esc: close", classes="hint")
-            table = DataTable()
+            table: DataTable[Any] = DataTable(id="params-table", cursor_type="row")
             table.add_column("#", key="num")
             table.add_column("name", key="name")
             table.add_column("value", key="value")
             table.add_column("range", key="range")
-            for row in self.rows:
-                table.add_row(*row, key=str(row[0]))
+            for number, name, value, value_range in self.rows:
+                table.add_row(str(number), name, value, value_range, key=str(number))
             yield table
 
-    DEFAULT_CSS = """
-    ParamsScreen { align: center middle; }
-    ParamsScreen > Vertical {
-        width: 80; height: auto; border: thick $accent;
-        background: $surface; padding: 1 2;
-    }
-    ParamsScreen .title { margin-bottom: 1; }
-    ParamsScreen .hint { margin-bottom: 1; color: $text-subtle; }
-    DataTable { height: 1fr; }
-    """
+    def on_mount(self) -> None:
+        self.query_one("#params-table", DataTable).focus()
 
-    def on_data_table_row_selected(self, event):
-        param_number = int(event.row_key.value)
-        self.app_ref.app._handle_parameter_selection(param_number, self.rows)
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        value = event.row_key.value
+        if value is None:
+            return
+        self.dismiss(int(value))
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)

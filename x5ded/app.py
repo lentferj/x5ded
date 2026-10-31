@@ -52,7 +52,7 @@ from __future__ import annotations
 import argparse
 import sys
 import threading
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 from textual import work
 from textual.app import App, ComposeResult
@@ -1359,197 +1359,155 @@ class X5dedApp(App):
         if not self._write_gate.armed:
             self.notify_status("write gate is locked", refused=True)
             return
-        if self._busy:
+        if self._busy or self._starting:
             self.notify_status("busy", refused=True)
             return
         entry = self._cursor_entry()
         if entry is None:
             return
-        if entry.bank.id == "G":
+        if entry.bank.id != "A":
             self.notify_status(
                 "combination/Multi parameters are not mapped yet", refused=True
             )
             return
-        if entry.bank.id != "A":
-            self.notify_status("Bank C/G parameters are not mapped yet", refused=True)
-            return
         dump = self.device.read_bank_dump("A")
         record = dump.records[entry.program_change]
-        rows = []
-        for number, change in param_change.PROGRAM_PARAM_CHANGES.items():
-            current = param_change.get_value(record, number)
-            value_str = "multi-byte" if current is None else str(current)
-            rows.append(
-                (
-                    str(number),
-                    change.name,
-                    value_str,
-                    f"{change.minimum}-{change.maximum}",
-                )
+        rows = [
+            (
+                number,
+                change.name,
+                "multi-byte"
+                if (value := param_change.get_value(record, number)) is None
+                else str(value),
+                f"{change.minimum}-{change.maximum}",
             )
-        self.push_screen(ParamsScreen(rows, app_ref=self))
+            for number, change in param_change.PROGRAM_PARAM_CHANGES.items()
+        ]
+        self.push_screen(
+            ParamsScreen(rows),
+            lambda number: self._parameter_selected(entry, record, number),
+        )
 
-    def _handle_parameter_selection(
-        self, param_number: int, rows: List[Tuple[int, str, str, str]]
+    def _parameter_selected(
+        self, entry: banks.Slot, record: bytes, number: int | None
     ) -> None:
-        """Handle the selection of a parameter from the ParamsScreen."""
-        if param_number is None:
+        if number is None:
             return
-
-        # Find the parameter change definition
-        if param_number not in param_change.PROGRAM_PARAM_CHANGES:
-            self.notify_status(f"parameter {param_number} not found", refused=True)
+        change = param_change.PROGRAM_PARAM_CHANGES.get(number)
+        if change is None:
+            self.notify_status(f"parameter {number} is not mapped", refused=True)
             return
-
-        change = param_change.PROGRAM_PARAM_CHANGES[param_number]
-
-        # Read the current record from the device
-        entry = self._cursor_entry()
-        if entry is None:
-            return
-
-        if entry.bank.id != "A":
-            self.notify_status("Bank C/G parameters are not mapped yet", refused=True)
-            return
-
-        dump = self.device.read_bank_dump("A")
-        record = dump.records[entry.program_change]
-
-        # Get the current value
-        current = param_change.get_value(record, param_number)
+        current = param_change.get_value(record, number)
         if current is None:
             self.notify_status(
-                f"parameter {param_number} is multi-byte; not editable yet",
-                refused=True,
+                f"parameter {number} is multi-byte; not editable yet", refused=True
             )
             return
-
-        # Push the prompt screen for editing the value
         self.push_screen(
             PromptScreen(
                 f"{change.name} ({change.minimum}-{change.maximum}):", str(current)
             ),
-            lambda value: self._process_parameter_value(param_number, change, value),
+            lambda value: self._parameter_value_chosen(
+                entry, record, number, change, value
+            ),
         )
 
-    def _process_parameter_value(
+    def _parameter_value_chosen(
         self,
-        param_number: int,
+        entry: banks.Slot,
+        record: bytes,
+        number: int,
         change: param_change.ParamChange,
-        value_str: Optional[str],
+        value_text: Optional[str],
     ) -> None:
-        """Process the value entered for a parameter."""
-        if value_str is None:
+        if value_text is None:
             return
-
         try:
-            value = int(value_str)
+            value = int(value_text)
         except ValueError:
-            self.notify_status(
-                f"parameter {param_number}: invalid integer", refused=True
-            )
+            self.notify_status(f"parameter {number}: not a number", refused=True)
             return
-
         if not change.minimum <= value <= change.maximum:
             self.notify_status(
-                f"parameter {param_number}: must be between "
-                f"{change.minimum}-{change.maximum}, got {value}",
+                f"parameter {number} is {change.minimum}-{change.maximum}, got {value}",
                 refused=True,
             )
             return
-
-        # Read the current record and make a copy
-        entry = self._cursor_entry()
-        if entry is None:
-            return
-
-        dump = self.device.read_bank_dump("A")
-        record = bytearray(dump.records[entry.program_change])
-
-        # Set the value in the record
+        original = bytes(record)
+        new_record = bytearray(record)
         try:
-            param_change.set_value(record, param_number, value)
+            param_change.set_value(new_record, number, value)
         except ValueError as exc:
-            self.notify_status(f"parameter {param_number}: {exc}", refused=True)
+            self.notify_status(f"parameter {number}: {exc}", refused=True)
             return
-
-        # Create backup
         try:
             backup = writeflow.backup_slot(self.device, "A", entry.number)
         except Exception as exc:
             self.notify_status(
-                f"parameter {param_number}: backup failed: {exc}",
-                refused=True,
+                f"parameter {number}: backup failed: {exc}", refused=True
             )
             return
-
-        # Create write plan
         plan = WritePlan(
             kind="program",
             target=entry.display,
-            summary=f"set parameter {param_number} to {value}",
+            summary=f"set parameter {number} to {value}",
             backup_path=backup,
         )
-
-        # Push confirmation screen
         self.push_screen(
             WriteConfirmScreen(plan),
-            lambda ok: self._process_parameter_confirmation(
-                param_number, change, value, entry, record, ok
+            lambda ok: self._parameter_confirmed(
+                entry, original, bytes(new_record), number, value, ok=ok
             ),
         )
 
-    def _process_parameter_confirmation(
+    def _parameter_confirmed(
         self,
-        param_number: int,
-        change: param_change.ParamChange,
-        value: int,
         entry: banks.Slot,
-        record: bytearray,
+        original: bytes,
+        new_record: bytes,
+        number: int,
+        value: int,
+        *,
         ok: Optional[bool],
     ) -> None:
-        """Process the confirmation of a parameter value change."""
         if not ok:
             return
-
         if not self._exchange.acquire(blocking=False):
             self.notify_status("busy", refused=True)
             return
-
-        # Start the parameter worker
-        self._set_param_worker(entry, bytes(record), param_number, value)
+        self._set_param_worker(entry, original, new_record, number, value)
 
     @work(thread=True)
     def _set_param_worker(
-        self, entry: banks.Slot, original: bytes, param_number: int, value: int
+        self,
+        entry: banks.Slot,
+        original: bytes,
+        new_record: bytes,
+        number: int,
+        value: int,
     ) -> None:
-        """Worker thread for setting a parameter."""
+        """**MIDI only.** Write the record; the caller claimed the exchange."""
         try:
-            if entry.bank.kind == "program":
-                self.device.write_program_record(original, entry.program_change)
-            else:
-                self.device.write_combination_record(original, entry.program_change)
-
-            # Call the done handler on success
-            self.call_from_thread(
-                self._set_param_done, entry, original, param_number, value
-            )
+            self.device.write_program_record(new_record, entry.program_change)
         except Exception as exc:
             self.call_from_thread(
-                self.notify_status, f"parameter {param_number}: {exc}", refused=True
+                self.notify_status, f"parameter {number}: {exc}", refused=True
             )
+            return
         finally:
             self._exchange.release()
+        self.call_from_thread(self._set_param_done, entry, original, number, value)
 
     def _set_param_done(
-        self, entry: banks.Slot, original: bytes, param_number: int, value: int
+        self,
+        entry: banks.Slot,
+        original: bytes,
+        number: int,
+        value: int,
     ) -> None:
-        """Callback after successfully setting a parameter."""
         self._record_write("program", entry.program_change, original)
         self._refill_keeping_place()
-        self.notify_status(
-            f"set parameter {param_number} to {value} on {entry.display}"
-        )
+        self.notify_status(f"set parameter {number} to {value} on {entry.display}")
 
 
 _HELP = """\

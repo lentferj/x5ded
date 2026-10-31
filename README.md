@@ -67,8 +67,8 @@ equipment.
 - **Favourites, ratings, tags and notes**, stored locally and never sent to
   the instrument. `V` filters the list by rating.
 - **Writes when you arm the gate.** `E` renames a program or combination;
-  `P` edits the verified program parameters (105 editable; 48 shared-byte
-  fields are read-only); `b` backs up the current bank; `z`/`Z` undo.
+  `P` edits the verified program parameters (153 editable; 10 read-only);
+  `b` backs up the current bank; `z`/`Z` undo.
   Every write is backed up, confirmed, read back and recorded.
   `--allow-write` starts armed; `w` toggles.
 - **A CLI** (`x5cli`), most of which needs no unit at all.
@@ -598,9 +598,8 @@ the edit buffer only; the X5DR does not store Multi setups.
 
 The program parameter numbers were verified by a `0x41` edit-buffer scan:
 [docs/PARAMETER_NUMBERS.md](docs/PARAMETER_NUMBERS.md) and
-`x5/param_change.py`. Parameters 0–162 map to offsets; 105 are editable,
-48 share a byte and are read-only, 155/156 are multi-byte and not editable,
-and 163 was refused. The probe never sent `0x11`, so it did not store
+`x5/param_change.py`. Parameters 0–162 map to offsets; 153 are editable, 10 are read-only
+(8 shared-byte fields and 2 multi-byte), and 163 was refused. The probe never sent `0x11`, so it did not store
 anything.
 
 The combination and Multi tables are still manual/uncertain

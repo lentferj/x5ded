@@ -15,8 +15,8 @@ with `0x40`, and verified the restore. `0x11` was never sent.
 | Result | Count | Notes |
 |---|---:|---|
 | mapped to one byte, editable | 105 | e.g. 3 → 21, 18 → 34 |
-| mapped to a byte shared by 2–4 parameters, read-only | 48 | offset confirmed, bit layout not |
-| mapped to a bitfield, editable | 7 | 1/2 → offset 11; 11/15/16 → 29; 29/30 → 82 |
+| mapped to a bitfield, editable | 47 | 1/2 → offset 11; 45–48 → 79; 78 → 41 (0–5); 145 → 88 (0–5) |
+| mapped to a byte shared by 2–4 parameters, read-only | 8 | offset confirmed, bit layout still ambiguous |
 | mapped to a 14-bit pair, editable | 1 | 24 → offsets 12/13 (LSB/MSB) |
 | multi-byte, read-only | 2 | 155, 156 |
 | refused | 1 | 163 → `data format error` |

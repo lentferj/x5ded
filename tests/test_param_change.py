@@ -71,11 +71,31 @@ def test_multi_byte_is_not_editable() -> None:
         set_value(data, 155, 1)
 
 
-def test_shared_byte_is_read_only() -> None:
+def test_unresolved_shared_byte_is_read_only() -> None:
     data = record()
-    assert get_value(data, 45) is None
+    assert get_value(data, 96) is None
     with pytest.raises(ValueError, match="not editable"):
-        set_value(data, 45, 1)
+        set_value(data, 96, 1)
+
+
+def test_resolved_shared_bits_preserve_siblings() -> None:
+    data = record()
+    set_value(data, 45, 1)
+    set_value(data, 46, 1)
+    assert get_value(data, 45) == 1
+    assert get_value(data, 46) == 1
+    assert data[79] & 0b11 == 0b11
+    set_value(data, 45, 0)
+    assert get_value(data, 45) == 0
+    assert get_value(data, 46) == 1
+
+
+def test_clamped_three_bit_field() -> None:
+    data = record()
+    set_value(data, 78, 5)
+    assert get_value(data, 78) == 5
+    with pytest.raises(ValueError):
+        set_value(data, 78, 6)
 
 
 def test_out_of_range_byte_is_refused() -> None:

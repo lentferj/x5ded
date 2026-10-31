@@ -81,6 +81,8 @@ def probe_one(
             for offset in range(dumps.PROGRAM_RECORD)
             if before[offset] != after[offset]
         ]
+        result["before"] = before.hex()
+        result["after"] = after.hex()
     except (bridge.DeviceRefused, TimeoutError) as exc:
         result["error"] = str(exc)
     finally:

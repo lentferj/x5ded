@@ -500,8 +500,9 @@ The `write-path` branch adds the P3 fence:
 The `param-verify` branch mapped the program parameter numbers with a safe
 `0x41` edit-buffer probe:
 
-- 163 parameters (0–162) map to record offsets; 105 are editable, 48
-  share a byte and are read-only, and 163 is refused with `data format error`.
+- 163 parameters (0–162) map to record offsets; 153 are editable, 10 are
+  read-only (8 shared-byte fields and 2 multi-byte), and 163 is refused with
+  `data format error`.
 - 155 and 156 are multi-byte and not editable yet; 24 is a 14-bit pair at
   offsets 12/13.
 - The map is `x5/param_change.py`; the verified number reference is

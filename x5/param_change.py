@@ -329,6 +329,66 @@ PROGRAM_PARAM_CHANGES: dict[int, ParamChange] = {
 }
 
 
+# The shared-byte probe resolved these groups: one bit per parameter, or a
+# small field with a known shift/mask and a clamped maximum. The remaining
+# shared bytes stay "uncertain".
+_BIT_LAYOUTS: dict[int, tuple[int, int, int, int]] = {
+    45: (79, 0, 1, 1),
+    46: (79, 1, 1, 1),
+    47: (79, 2, 1, 1),
+    48: (79, 3, 1, 1),
+    53: (78, 0, 1, 1),
+    54: (78, 1, 1, 1),
+    55: (78, 2, 1, 1),
+    56: (78, 3, 1, 1),
+    66: (81, 0, 1, 1),
+    67: (81, 1, 1, 1),
+    68: (81, 2, 1, 1),
+    69: (81, 3, 1, 1),
+    74: (80, 0, 1, 1),
+    75: (80, 1, 1, 1),
+    76: (80, 2, 1, 1),
+    77: (80, 3, 1, 1),
+    78: (41, 0, 7, 5),
+    83: (41, 7, 1, 1),
+    50: (85, 0, 3, 3),
+    71: (85, 4, 3, 3),
+    112: (126, 0, 1, 1),
+    113: (126, 1, 1, 1),
+    114: (126, 2, 1, 1),
+    115: (126, 3, 1, 1),
+    117: (132, 0, 3, 3),
+    138: (132, 4, 3, 3),
+    120: (125, 0, 1, 1),
+    121: (125, 1, 1, 1),
+    122: (125, 2, 1, 1),
+    123: (125, 3, 1, 1),
+    133: (128, 0, 1, 1),
+    134: (128, 1, 1, 1),
+    135: (128, 2, 1, 1),
+    136: (128, 3, 1, 1),
+    141: (127, 0, 1, 1),
+    142: (127, 1, 1, 1),
+    143: (127, 2, 1, 1),
+    144: (127, 3, 1, 1),
+    145: (88, 0, 7, 5),
+    150: (88, 7, 1, 1),
+}
+for _number, (_offset, _shift, _mask, _maximum) in _BIT_LAYOUTS.items():
+    _change = PROGRAM_PARAM_CHANGES[_number]
+    PROGRAM_PARAM_CHANGES[_number] = ParamChange(
+        _change.number,
+        (_offset,),
+        _change.name,
+        "bit",
+        _shift,
+        _mask,
+        0,
+        _maximum,
+        _change.range_text,
+    )
+
+
 def get_value(record: bytes | bytearray, number: int) -> int | None:
     """The current value of parameter ``number``, or None if read-only."""
     change = PROGRAM_PARAM_CHANGES[number]

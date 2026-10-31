@@ -10,6 +10,32 @@
 
 ---
 
+## Hardware probe, 2026-10-31
+
+A full `0x41` edit-buffer scan on the attached X5DR mapped parameters
+**0–162** to record offsets. Each probe read the 164-byte edit buffer, sent
+one `0x41`, read it again, diffed the bytes, reloaded the original record
+with `0x40`, and verified the restore. `0x11` was never sent.
+
+| Result | Count | Notes |
+|---|---:|---|
+| mapped to one byte | 148 | e.g. 3 → 21, 18 → 34 |
+| mapped to a bitfield | 7 | 1/2 → offset 11; 11/15/16 → 29; 29/30 → 82 |
+| mapped to a 14-bit pair | 1 | 24 → offsets 12/13 (LSB/MSB) |
+| multi-byte / not editable yet | 2 | 155, 156 |
+| refused | 1 | 163 → `data format error` |
+
+The machine-readable map is `x5/param_change.py`. **The offsets are
+hardware-verified; the names and value laws are manual guidance.** Parameter
+26 (`OCTAVE`) maps to offset 14, not the manual cross-reference's 66 — the
+probe wins.
+
+The manual TABLE 7 numbers below were transcribed from the page; they are
+*manual-verified*, not hardware-verified. The probe above is the authority
+for the offset.
+
+---
+
 ## Confidence Levels
 
 - **verified** — the page clearly prints the parameter number, name, and cross-reference offset as a readable triad, and the offset matches the corresponding TABLE 1/2/4 entry.

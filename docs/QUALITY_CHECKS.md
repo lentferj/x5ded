@@ -104,12 +104,14 @@ covered by the bulk-dump test instead.
 `make hardware-write-test` sets `X5DED_HW_WRITE=1` and passes `--hardware`.
 It backs up Bank A, renames A99 to an invented name, reads the record back,
 and restores the original bytes in `finally`. It also tests the family's undo
-log by re-sending the original. It is never part of `make check` or CI.
+log, a byte parameter and a bitfield, each with restore. It is never part of
+`make check` or CI.
 
-The parameter tables are transcribed in `docs/PARAMETER_TABLES.md`. Only the
-name fields and the Multi part index are verified; the rest is marked
-*likely* or *unreadable*. No parameter/effect/per-channel editor is shipped
-until those rows are verified against the unit.
+The program parameter numbers were verified with the `0x41` edit-buffer probe
+(`tools/probe_params.py`, `docs/PARAMETER_NUMBERS.md`). Parameters 0–162 map
+to offsets; 155/156 are multi-byte; 163 was refused. The probe never sends
+`0x11`, so it cannot store. Combination and Multi tables are still
+manual/uncertain, so those editors are not shipped.
 
 ## Screenshots
 

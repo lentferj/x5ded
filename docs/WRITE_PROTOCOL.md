@@ -14,6 +14,9 @@ Verified on the attached X5DR (write-path branch):
 - `0x40` Program Parameter Dump answered `0x23`.
 - `0x11` Program Write Request answered `0x21`.
 - Read-back verified; rename and exact restore verified; undo verified.
+- 2026-10-31: a full `0x41` edit-buffer scan mapped program parameters
+  0–162 to offsets; 155/156 are multi-byte, 163 was refused. No `0x11` was
+  sent during the scan.
 
 The combination (mode 1) and Multi (mode 4) write paths remain unverified.
 
@@ -29,7 +32,7 @@ The combination (mode 1) and Multi (mode 4) write paths remain unverified.
 | **0x1A** | COMBINATION WRITE REQUEST | Host → Unit | 2 bytes (`00 pp`) | — | 0x21 / 0x22 | **Stores the edit buffer to internal memory** at combination `pp` (0–99). Manual p. 178 (12) "Receives this message, writes the data and transmits Func=21 or Func=22". |
 | **0x55** | MULTI SETUP DATA DUMP | Host → Unit | 35 bytes (34 packed + 1 leading) | 29 bytes | 0x23 / 0x24 | Loads the **edit buffer only** (Multi-mode effect settings). The X5DR **does not store Multi setups** to internal memory. Manual p. 177 (17) "Receives this message & data…"; NOTE 6 (p. 180) "MULTI SETUP DATA (IN INTERNAL MEMORY) DUMP FORMAT" but the write direction only loads the buffer. |
 | **0x68** | MULTI SETUP DATA(exp) DUMP | Host → Unit | 238 bytes | 208 bytes | 0x23 / 0x24 | Loads the **edit buffer only** (16 part records + 16 pitch-bend ranges). **Not stored** to internal memory. Manual p. 179 (18) "These message & data are not compatible with 05R/W… Receives this message, writes the data and transmits Func=23 or Func=24" — the "writes the data" here means into the edit buffer; no internal Multi memory exists. |
-| **0x41** | PARAMETER CHANGE | Host → Unit | Variable (7-byte packed groups per NOTE 12) | — | 0x23 / 0x24 | Changes a single parameter **in the edit buffer** of the current mode (Program Edit, Combination Edit, or Multi). Manual p. 179 (23) "Receives this message & data, select & change a Parameter". |
+| **0x41** | PARAMETER CHANGE | Host → Unit | 4 bytes: parameter LSB, parameter MSB, value LSB, value MSB | — | 0x23 / 0x24 | Changes a single parameter **in the edit buffer** of the current mode (Program Edit, Combination Edit, or Multi). Manual p. 179 (23), NOTE 12. |
 | **0x53** | DRUM KIT PARAMETER CHANGE | Host → Unit | Variable (8-byte packed groups per NOTE 12) | — | 0x23 / 0x24 | Changes a single Drum Kit parameter **in the edit buffer** (Global mode). Manual p. 180 (24). |
 | **0x4E** | MODE CHANGE | Host → Unit | 2 bytes (`mode 00`) | — | 0x23 / 0x24 | Changes the unit's operating mode. Manual p. 179 (22) "Receives this message & data, changes the Mode". Mode values: 0=Combination, 1=Combination Edit, 2=Program, 3=Program Edit, 4=Multi, 5=Global (from `x5/messages.py` `Mode` enum, transcribed from manual; **unverified on hardware**). |
 
@@ -112,7 +115,7 @@ The manual's Function Code List (printed p. 172, "2-5 System Exclusive Messages 
 | 0x1A Combination Write Request | O in C | **Combination Edit mode (1)** likely required. | **Unverified — still unverified as of 2026-10-30** |
 | 0x55 Multi Setup Data Dump | O in M | **Multi mode (4)** — the buffer is the Multi setup. | **Unverified — still unverified as of 2026-10-30** |
 | 0x68 Multi Setup Data(exp) Dump | O in M | **Multi mode (4)**. | **Unverified — still unverified as of 2026-10-30** |
-| 0x41 Parameter Change | O in P, C, M | The current edit mode (Program Edit, Combination Edit, or Multi). | **Unverified — test on hardware** |
+| 0x41 Parameter Change | O in P, C, M | The current edit mode (Program Edit, Combination Edit, or Multi). | **Verified in Program Edit on 2026-10-31; Combination/Multi untested** |
 | 0x53 Drum Kit Parameter Change | O in G | **Global mode (5)** — Drum Kits are edited in Global. | **Unverified — test on hardware** |
 | 0x4E Mode Change | O in all (G, C, P, M) | Any mode; changes the mode. | **Verified for modes 2 and 3 on 2026-10-30; other modes untested** |
 
@@ -122,9 +125,8 @@ The manual's Function Code List (printed p. 172, "2-5 System Exclusive Messages 
 
 ## 5. The Write Set Still Never Sent
 
-The following function codes are **documented in the manual** and **implemented in `x5/messages.py`** but **have never been transmitted by `x5ded`** (as of 2026-10-30, `0x11`, `0x1A` and `0x4E` are now sent by x5ded as part of the write fence):
+As of 2026-10-31, `0x11`, `0x1A`, `0x4E` and `0x41` have all been sent by x5ded: `0x11`/`0x1A`/`0x4E` by the write fence, and `0x41` by the edit-buffer probe (never as a store). The only write-side code still never sent is:
 
-- **0x41** PARAMETER CHANGE
 - **0x53** DRUM KIT PARAMETER CHANGE
 
 **Principle:** *Knowing a code is not a reason to send it.* The read path was verified by receiving dumps the unit *voluntarily sent* (or answered to read-only requests). The write path changes the instrument's state. Until each message is tested on hardware with a scratch slot and a backup, it remains **untested protocol knowledge**, not a validated operation. (Applied to the remaining set above.)
@@ -157,7 +159,7 @@ Before sending any write-side message for the first time:
 | 0x1A Combination Write Request payload `00 pp` | p. 178 (12) | Clear |
 | 0x55 Multi Setup Data Dump = 29 bytes → 34 packed | p. 180 NOTE 6: "29Bytes = 7×4+1 → 8×4+(1+1) = 34Bytes" | Clear |
 | 0x68 Multi Setup Data(exp) Dump = 208 bytes → 238 packed | p. 180 NOTE 7: "208Bytes = 7×29+5 → 8×29+(1+5) = 238Bytes" | Clear |
-| 0x41 Parameter Change format (7-byte groups, NOTE 12) | p. 179 (23), p. 180 NOTE 12 | Clear structure; parameter numbers need TABLE 7–9 (unread images). |
+| 0x41 Parameter Change format (4-byte parameter/value pair) | p. 179 (23), p. 180 NOTE 12 | Clear; program parameter numbers 0–162 verified 2026-10-31; combination/Multi numbering still open. |
 | 0x53 Drum Kit Parameter Change format (8-byte groups, NOTE 12) | p. 180 (24), NOTE 12 | Clear structure; parameter numbers need TABLE 10 (unread image). |
 | 0x4E Mode Change payload `mode 00` | p. 179 (22), NOTE 11 | Mode values from `x5/messages.py` `Mode` enum; **not verified against manual table**. |
 | ACK/NAK codes 0x21–0x24, 0x26 | p. 176–177 Transmit/Receive tables, p. 180 (27)–(30) | Clear |
@@ -181,7 +183,7 @@ Before sending any write-side message for the first time:
 2. **Mode requirement for 0x49/0x1A:** Must the unit be in Combination Edit mode (1)?
 3. **Mode requirement for 0x55/0x68:** Must the unit be in Multi mode (4)?
 4. **0x4E Mode Change:** Modes 2 and 3 are verified on 2026-10-30; the other four values remain untested.
-5. **0x41 Parameter Change:** Does it require the corresponding edit mode? What is the exact parameter numbering (TABLE 7–9)?
+5. **0x41 Parameter Change:** Program Edit and parameter numbers 0–162 are verified (2026-10-31); Combination Edit/Multi mode and their numbering remain open.
 6. **Write protection:** Does the unit have a "Memory Protect" Global setting that blocks 0x11/0x1A? (Manual p. 152 mentions "Memory Protect" in Global mode.)
 7. **0x55/0x68 write-back:** If the edit buffer is loaded via 0x55/0x68, does the front-panel DATA DUMP page then send the updated data? (I.e., is the edit buffer the source for the dump page?)
 8. **Bulk write-back:** Sending 0x4C (All Program Dump) or 0x4D (All Combination Dump) *to* the unit — does it accept them? The manual lists them as Transmitted only (p. 177), but the Function Code List shows them as Received in some modes (columns have O marks).

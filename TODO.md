@@ -495,12 +495,29 @@ The `write-path` branch adds the P3 fence:
   restores; it passed on the attached X5DR, including the undo path.
 - Bank G is refused before any send. Multi setups are not stored by the X5DR.
 
+## Parameter verification, 2026-10-31
+
+The `param-verify` branch mapped the program parameter numbers with a safe
+`0x41` edit-buffer probe:
+
+- 163 parameters (0–162) map to record offsets; 163 is refused with
+  `data format error`.
+- 155 and 156 are multi-byte and not editable yet; 24 is a 14-bit pair at
+  offsets 12/13.
+- The map is `x5/param_change.py`; the verified number reference is
+  `docs/PARAMETER_NUMBERS.md`, and the manual table transcription is
+  `docs/PARAMETER_TABLES.md`.
+- `x5cli params`/`set` and the TUI `P` editor use the map through the
+  existing backup/confirm/read-back/undo fence.
+- `make hardware-write-test` now covers a byte parameter and a bitfield,
+  each restored in `finally`.
+
 Still open:
 
-- Parameter/effect/per-channel editing. `docs/PARAMETER_TABLES.md` has the
-  manual transcription, but only the name fields and the Multi part index are
-  verified. The rest is *likely* or *unreadable*; do not write those offsets
-  until a controlled front-panel change confirms them.
+- Combination and Multi parameter numbers: TABLE 8/9 are still
+  manual/uncertain. The program probe does not transfer to them.
+- Effect parameters: part of the program table is still *likely* or
+  *unreadable*; do not write those offsets without a controlled change.
 - Multi editor: TABLE 3/4 fields are not verified; only a raw round-trip is
   possible.
 - `.sqs` import: still a shared family gap.

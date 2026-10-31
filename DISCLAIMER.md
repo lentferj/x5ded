@@ -86,13 +86,13 @@ cursor never sends MIDI.
 
 **It writes only when the gate is armed.** The gate is locked by default;
 `--allow-write` starts it armed and `w` toggles it. The shipped write path can
-rename a program or combination and restore a backup. Every write is backed up
-and read back. The TUI shows a confirmation screen and records the change for
-undo. The CLI's `--allow-write` flag is the confirmation, and the CLI does not
-keep an in-memory undo log; its recovery path is `x5cli restore` from the
-backup it made.
-It never writes Bank G (ROM), and it does not write parameters, effects or Multi
-fields: those manual tables are not verified yet.
+rename a program or combination, edit a verified program parameter, and
+restore a backup. Every write is backed up and read back. The TUI shows a
+confirmation screen and records the change for undo. The CLI's `--allow-write`
+flag is the confirmation, and the CLI does not keep an in-memory undo log; its
+recovery path is `x5cli restore` from the backup it made.
+It never writes Bank G (ROM). Program parameter offsets are verified; effect,
+combination and Multi fields are not verified yet and are not exposed.
 
 `messages.mode_change` is part of the write fence now: a program write enters
 Program Edit, a combination write enters Combination Edit, and the play mode

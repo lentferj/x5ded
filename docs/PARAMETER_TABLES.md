@@ -12,11 +12,12 @@ MIDI Data Format section, printed pages 180-184.
 | Unit state | `/home/lentferj/temp/x5dr-backup/20261030-142458/unit-state.json` | Multi 0x68 parts (16 x 12 bytes) and 16-byte tail; Multi 0x55 payload |
 | Current map | `x5/params.py` | Conservative parameter map (names + part index only) |
 
-> **Write gate:** only the name fields and the Multi part index are verified
-> against the unit. Every row marked *likely* is research, not a parameter
-> law; do not use it to write parameters until it is verified with a
-> controlled change on hardware. The shipped write path is limited to
-> whole-record rename, backup/restore and undo.
+> **Write gate:** the program parameter *numbers* 0–162 were verified by a
+> `0x41` edit-buffer probe (`docs/PARAMETER_NUMBERS.md`,
+> `x5/param_change.py`). The offsets are hardware-verified; the names and
+> value ranges here are manual guidance. Combination/Multi rows and the
+> remaining *likely*/*unreadable* rows are not writable. The shipped editor
+> is program-only, plus rename, backup/restore and undo.
 
 ## Confidence Levels
 

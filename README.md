@@ -26,10 +26,11 @@ data loss or **hardware damage**. You assume all risk. Full terms:
 **x5ded writes only when you arm the gate.** It can rename a program or
 combination and restore a backup; the gate is locked by default and every
 write is backed up, confirmed, read back and undoable. It never writes Bank G
-(ROM), and it does not write parameters, effects or Multi fields — those
-tables are not verified yet. The rest of this family can write more, and the
-same caution applies to those tools. A mistake, a bug or untested output could
-still overwrite or corrupt data, or be rejected by hardware.
+(ROM). Program parameters are verified and editable; effect, combination and
+Multi fields are not verified yet and are not exposed. The rest of this family
+can write more, and the same caution applies to those tools. A mistake, a bug
+or untested output could still overwrite or corrupt data, or be rejected by
+hardware.
 
 Before you use any of these tools, **make good, current backups of all your
 files** — and of any existing banks on your instrument and storage media.
@@ -66,8 +67,9 @@ equipment.
 - **Favourites, ratings, tags and notes**, stored locally and never sent to
   the instrument. `V` filters the list by rating.
 - **Writes when you arm the gate.** `E` renames a program or combination;
-  `b` backs up the current bank; `z`/`Z` undo. Every write is backed up,
-  confirmed, read back and recorded. `--allow-write` starts armed; `w` toggles.
+  `P` edits the 163 verified program parameters; `b` backs up the current
+  bank; `z`/`Z` undo. Every write is backed up, confirmed, read back and
+  recorded. `--allow-write` starts armed; `w` toggles.
 - **A CLI** (`x5cli`), most of which needs no unit at all.
 
 ## What you need
@@ -315,6 +317,10 @@ What is shipped:
   then confirm. The flow backs up the slot first, shows the target and the
   backup path, writes, and reads the record back. If the read-back does not
   match, it says so and does not claim success.
+- **Edit program parameters.** Press `P` on a Bank A slot to list the 163
+  verified parameters, pick one, and enter a value. The same backup,
+  confirmation, read-back and undo fence applies. `x5cli params A 12` lists
+  them; `x5cli set A 12 18 42 --allow-write` writes one.
 - **Back up a bank.** Press `b` to save the current bank's raw records to
   `~/temp/x5ded-backups/<timestamp>/`, or use `x5cli backup A`.
 - **Restore.** `x5cli restore <file> --allow-write` backs up the current bank
@@ -324,14 +330,14 @@ What is shipped:
   have worked.
 - **Bank G is never written.** It is ROM. The code refuses it before sending.
 
-**What is deliberately not shipped:** parameter, effect, per-channel and
-Multi-field editing. The manual's parameter tables are not verified against
-this unit yet, and writing a guessed offset is a corrupted patch. The
-research transcription is in
-[docs/PARAMETER_TABLES.md](docs/PARAMETER_TABLES.md); only the name fields and
-the Multi part index are marked verified. Multi setup writes (`0x55`/`0x68`)
-are not exposed as an editor because the X5DR does not store Multi setups and
-the part fields are not verified.
+**What is deliberately not shipped:** effect, combination and Multi-field
+editing. The program parameter offsets are hardware-verified
+([docs/PARAMETER_NUMBERS.md](docs/PARAMETER_NUMBERS.md), `x5/param_change.py`),
+but the combination and Multi tables are still manual/uncertain, and two
+program parameters (155 and 156) are multi-byte and not editable. Multi setup
+writes (`0x55`/`0x68`) are not exposed as an editor because the X5DR does not
+store Multi setups and the part fields are not verified. A guessed offset is
+a corrupted patch, so those remain read-only.
 
 The protocol reference, including the two-message write sequence and the
 mode change, is in [docs/WRITE_PROTOCOL.md](docs/WRITE_PROTOCOL.md).
@@ -396,6 +402,7 @@ new sidecar is filled from it once and the old file is left alone.
 | `V` | filter the list by rating |
 | `t` / `n` | tags and a note on a favourite; press `f` first |
 | `E` | rename the slot — **writes; gate + confirm + backup** |
+| `P` | edit a verified program parameter — **writes; gate + confirm + backup** |
 | `b` | back up the current bank — **reads only** |
 | `z` / `Z` | undo the last write / undo all — **writes** |
 | `w` | arm or lock the write gate |
@@ -420,6 +427,8 @@ x5cli select A 12           # send a program change ON THE UNIT
 x5cli backup A              # back up Bank A (read-only)
 x5cli backup A 12           # back up one slot (read-only)
 x5cli rename A 12 --name "New Name" --allow-write  # WRITE a new name
+x5cli params A 12                                  # list the verified parameters
+x5cli set A 12 18 42 --allow-write                 # WRITE parameter 18 = 42
 x5cli restore <file> --allow-write                 # WRITE the backup back
 ```
 
@@ -584,12 +593,16 @@ refusal. The shipped write path uses `0x40`/`0x11` for programs and
 edit mode and followed by a read-back. The Multi `0x55`/`0x68` messages load
 the edit buffer only; the X5DR does not store Multi setups.
 
-The manual's parameter tables are transcribed in
-[docs/PARAMETER_TABLES.md](docs/PARAMETER_TABLES.md). Only the name fields and
-the Multi part index are verified against this unit. The rest is marked
-*likely* or *unreadable*, so no parameter/effect/per-channel editor is
-shipped. A guessed offset is a corrupted patch, and a backup is a safety net,
-not a substitute for knowing the byte.
+The program parameter numbers were verified by a `0x41` edit-buffer scan:
+[docs/PARAMETER_NUMBERS.md](docs/PARAMETER_NUMBERS.md) and
+`x5/param_change.py`. Parameters 0–162 map to offsets; 155 and 156 are
+multi-byte and not editable; 163 was refused. The probe never sent `0x11`,
+so it did not store anything.
+
+The combination and Multi tables are still manual/uncertain
+([docs/PARAMETER_TABLES.md](docs/PARAMETER_TABLES.md)), so those editors are
+not shipped. A guessed offset is a corrupted patch, and a backup is a safety
+net, not a substitute for knowing the byte.
 
 ## Licence
 

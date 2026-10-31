@@ -26,6 +26,10 @@ Record sizes (verified from hardware dumps):
 - Multi 0x55:    29 bytes  (TABLE 3, NOTE 6)
 - Multi 0x68:   208 bytes  (TABLE 4, NOTE 7) = 16 parts x 12 + 16 tail
 
+The program parameter-number -> offset map is hardware-verified in
+:mod:`x5.param_change`; this module is the offset/name map and stays
+conservative about fields the unit has not confirmed.
+
 Manual reference: X5DR Owner's Manual Appendix, MIDI Data Format section.
 """
 

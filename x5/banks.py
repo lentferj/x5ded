@@ -65,10 +65,39 @@ __all__ = [
     "slot",
     "lookup",
     "MULTI_PARTS",
+    "BANK_SELECT",
+    "DRUM_BANK_SELECT",
+    "DRUM_PROGRAMS",
+    "bank_select",
 ]
 
 #: A multi setup has sixteen parts.
 MULTI_PARTS = 16
+
+BANK_SELECT: dict[str, tuple[int, int]] = {"A": (0, 0), "G": (56, 0)}
+DRUM_BANK_SELECT = (62, 0)
+DRUM_PROGRAMS: dict[int, int] = {
+    129: 0,
+    130: 16,
+    131: 25,
+    132: 32,
+    133: 40,
+    134: 64,
+    135: 24,
+    136: 48,
+}
+
+
+def bank_select(entry: Slot) -> tuple[int, int, int] | None:
+    if entry.bank_id == "C":
+        return None
+    if entry.bank_id == "A":
+        return (0, 0, entry.program_change)
+    if entry.bank_id == "G":
+        if entry.number >= 129:
+            return (62, 0, DRUM_PROGRAMS[entry.number])
+        return (56, 0, entry.program_change)
+    return None
 
 
 class Kind:

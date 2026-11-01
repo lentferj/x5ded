@@ -40,6 +40,15 @@ The combination write path is verified on C99 (2026-10-31). The Multi write path
 | **0x53** | DRUM KIT PARAMETER CHANGE | Host → Unit | Variable (8-byte packed groups per NOTE 12) | — | 0x23 / 0x24 | Changes a single Drum Kit parameter **in the edit buffer** (Global mode). Manual p. 180 (24). |
 | **0x4E** | MODE CHANGE | Host → Unit | 2 bytes (`mode 00`) | — | 0x23 / 0x24 | Changes the unit's operating mode. Manual p. 179 (22) "Receives this message & data, changes the Mode". Mode values: 0=Combination, 1=Combination Edit, 2=Program, 3=Program Edit, 4=Multi, 5=Global (from `x5/messages.py` `Mode` enum; modes 0–4 verified on hardware 2026-10-31, Global 5 untested). |
 
+## Bank Select on program selection (Enter)
+
+Enter sends Control Change Bank Select before the Program Change, per the
+Owner's Manual "MIDI Bank Select" table: Bank A is CC#0=0/CC#32=0 with PC
+0–99; Bank G melodic (G01–G128) is CC#0=56 with PC 0–127; the drum kits
+G129–G136 are CC#0=62 with drum program numbers G129:0, G130:16, G131:25,
+G132:32, G133:40, G134:64, G135:24, G136:48 (transcribed exactly, including
+the non-monotonic G133/G135). Combinations send a bare Program Change.
+
 ### Status Reply Codes (from manual pp. 176–177, 180)
 
 | Code | Name | Meaning |

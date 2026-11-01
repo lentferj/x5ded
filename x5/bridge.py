@@ -685,17 +685,24 @@ class X5Bridge:
     def select(self, entry: banks.Slot, *, channel: Optional[int] = None) -> None:
         """Select a program or combination. **This changes the sound.**
 
-        A bare Program Change. Note what is *not* sent: a Bank Select. The
-        X5D's banks are not reached that way -- the bank is chosen on the
-        unit, and a freshly powered X5D sits in Bank G whatever a sequencer
-        sends. x5ded therefore sends the program change and says which bank
-        it assumed, rather than sending a bank select that would do nothing
-        and reporting success.
+        Bank Select (CC#0/CC#32) is sent for programs per the Owner's Manual
+        table before the Program Change. Combinations use a bare Program
+        Change.
         """
         target = self.channel if channel is None else channel
         if not 0 <= target <= 15:
             raise ValueError(f"channel {target} is outside 0-15")
-        self._out.send_message([0xC0 | target, entry.program_change])
+        sel = banks.bank_select(entry)
+        if sel is None:
+            self._out.send_message([0xC0 | target, entry.program_change])
+            time.sleep(SEND_GAP)
+            return
+        cc0, cc32, pc = sel
+        self._out.send_message([0xB0 | target, 0x00, cc0])
+        time.sleep(SEND_GAP)
+        self._out.send_message([0xB0 | target, 0x20, cc32])
+        time.sleep(SEND_GAP)
+        self._out.send_message([0xC0 | target, pc])
         time.sleep(SEND_GAP)
 
     # --- write-side operations -------------------------------------------------

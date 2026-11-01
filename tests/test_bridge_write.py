@@ -306,3 +306,70 @@ class TestSwitchMode:
         for bad in (1, 3, 5, -1):
             with pytest.raises(ValueError):
                 bridge.switch_mode(bad)
+
+
+class FakeOut:
+    def __init__(self) -> None:
+        self.sent: list[list[int]] = []
+
+    def send_message(self, data) -> None:
+        self.sent.append(list(data))
+
+
+class TestSelect:
+    def test_a_program_sends_bank_select_then_pc(self) -> None:
+        from x5 import banks
+
+        bridge = b.X5Bridge.__new__(b.X5Bridge)
+        bridge.channel = 0
+        bridge.timeout = 0.01
+        out = FakeOut()
+        bridge._out = out
+        slot = banks.slot("A", 7)
+        bridge.select(slot)
+        assert out.sent == [[0xB0, 0x00, 0x00], [0xB0, 0x20, 0x00], [0xC0, 0x07]]
+
+    def test_g_melodic_sends_bank_select_then_pc(self) -> None:
+        from x5 import banks
+
+        bridge = b.X5Bridge.__new__(b.X5Bridge)
+        bridge.channel = 0
+        bridge.timeout = 0.01
+        out = FakeOut()
+        bridge._out = out
+        slot = banks.by_number("G", 1)
+        bridge.select(slot)
+        assert out.sent == [
+            [0xB0, 0x00, 0x38],
+            [0xB0, 0x20, 0x00],
+            [0xC0, slot.program_change],
+        ]
+
+    def test_g129_and_g135(self) -> None:
+        from x5 import banks
+
+        bridge = b.X5Bridge.__new__(b.X5Bridge)
+        bridge.channel = 0
+        bridge.timeout = 0.01
+        out = FakeOut()
+        bridge._out = out
+        slot = banks.by_number("G", 129)
+        bridge.select(slot)
+        assert out.sent == [[0xB0, 0x00, 0x3E], [0xB0, 0x20, 0x00], [0xC0, 0x00]]
+
+        out.sent.clear()
+        slot = banks.by_number("G", 135)
+        bridge.select(slot)
+        assert out.sent == [[0xB0, 0x00, 0x3E], [0xB0, 0x20, 0x00], [0xC0, 0x18]]
+
+    def test_combination_bare_pc_only(self) -> None:
+        from x5 import banks
+
+        bridge = b.X5Bridge.__new__(b.X5Bridge)
+        bridge.channel = 0
+        bridge.timeout = 0.01
+        out = FakeOut()
+        bridge._out = out
+        slot = banks.slot("C", 5)
+        bridge.select(slot)
+        assert out.sent == [[0xC0, 0x05]]

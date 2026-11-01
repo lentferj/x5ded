@@ -306,11 +306,10 @@ It is the only thing in x5ded that does, and it is bound to one key on
 purpose.
 
 If the result is always a General MIDI drum kit no matter which program you
-pick, that is not a fault: the X5D's banks are chosen **on the unit**, not over
-MIDI, and a freshly powered X5D sits in Bank G whatever a sequencer sends.
-Choose Bank A on the instrument itself and try again. x5ded tells you which
-bank it assumed rather than sending a bank select that would do nothing and
-reporting success.
+pick, check the bank: a freshly powered X5D sits in Bank G whatever a
+sequencer sends. x5ded sends Bank Select before every Program Change (Bank A:
+CC#0=0/CC#32=0, Bank G: CC#0=56, drums G129-136: CC#0=62 with the manual's
+drum program numbers), so Enter now switches the bank as well.
 
 Favourites, ratings, tags and notes (`f`, `*`, `t`, `n`) are stored locally and
 are never sent to the instrument. `V` filters the list by rating.
@@ -418,7 +417,7 @@ new sidecar is filled from it once and the old file is left alone.
 | `rename: ...` / `backup: ...` | the read, backup or read-back failed | the message names the step; the unit may still hold the old bytes |
 | a bulk read refuses, sometimes | a known and unexplained fault — see [DISCLAIMER.md](DISCLAIMER.md) | try again, or press `r` on that bank. Mode, recent traffic and timing are all candidates and none has been ruled in |
 | `no all program dump came back` (a timeout) | nothing came back, and nothing said no | an interface that cannot carry a message that long drops long System Exclusive, which Korg's own documentation warns about. Try another interface |
-| the unit plays a program, but not the one you picked | the bank is chosen on the unit, not over MIDI | choose Bank A on the instrument's own panel |
+| the unit plays a program, but not the one you picked | the bank follows the last Bank Select on the channel | Enter on the slot sends Bank Select + Program Change; check the MIDI filter settings |
 | every name is a number | no catalog and no names read yet | wait for the startup read, press `r` on Bank A, press `S`, or [build a catalog](#names-are-not-included) |
 | every name in a bank carries a `*` | the catalog and the unit disagree about most of that bank — it was built from a different dump | the status line and `i` name the file it came from; rebuild from a matching dump, or ignore it — [the unit is the baseline](#a-catalog-that-does-not-describe-your-instrument) |
 | `could not save the names to …` | the cache could not be written — often a read-only install | the names are on screen all the same; they just will not come back next time |
@@ -528,15 +527,15 @@ from 0, so `G001` goes out as program change **0**. On Bank A and the
 combinations the two are equal — which is exactly why conflating them
 survives casual testing. x5ded carries both and converts nowhere.
 
-### A program change is not a bank change
+### Selecting a sound also selects its bank
 
-The X5D's banks are **not** reached by Bank Select. The bank is chosen on the
-unit, and a freshly powered X5D sits in Bank G whatever a sequencer sends. So
-"my sequencer only ever plays GM sounds" is the expected behaviour of an X5D
-nobody has switched to Bank A, not a fault.
-
-x5ded sends the program change and tells you which bank it assumed, rather
-than sending a bank select that would do nothing and reporting success.
+Enter sends Bank Select (CC#0/CC#32) followed by the Program Change, per the
+Owner's Manual: Bank A is CC#0=0/CC#32=0 with PC 0-99, Bank G melodic is
+CC#0=56 with PC 0-127, and the drum kits G129-136 are CC#0=62 with the
+manual's drum program numbers (0, 16, 25, 32, 40, 64, 24, 48). A freshly
+powered X5D still sits in Bank G whatever a sequencer sends, so "my sequencer
+only ever plays GM sounds" remains the expected behaviour of an untouched
+unit — but Enter now switches banks explicitly.
 
 ## Development checks
 

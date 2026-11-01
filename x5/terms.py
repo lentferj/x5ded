@@ -28,12 +28,10 @@ everywhere a user reads, and "program change" stays where the code builds a
 wire message -- :mod:`x5.banks` and :mod:`x5.messages`. The wire's word is
 the instrument's and it belongs in the wire.
 
-**The X5's banks are not reached by Bank Select.** They are chosen on the
-unit, and a freshly powered X5D sits in Bank G whatever a sequencer sends.
-``bank`` is therefore the container even though ``MSB``/``LSB`` mean
-something else here than on an E-MU: ``send_bank_select`` is recorded below
-as one of this tool's own concepts, because the family has no opinion about
-an instrument whose banks are not addressable.
+**The X5's banks are reached by Bank Select.** Bank A, Bank G melodic, and
+the Bank G drum presets are selected with CC#0/CC#32 as specified in the
+Owner's Manual; ``bank`` is the container chosen by those explicit messages
+rather than implicitly.
 """
 
 from __future__ import annotations

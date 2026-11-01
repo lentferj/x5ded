@@ -92,6 +92,8 @@ class MultiScreen(ModalScreen[int | None]):
             80 + (part - 1),
             96 + (part - 1),
             112 + (part - 1),
+            200 + (part - 1),
+            300 + (part - 1),
         ]
 
     def _summary(self, part: int) -> str:
@@ -100,6 +102,14 @@ class MultiScreen(ModalScreen[int | None]):
             number = _FIELDS[key] + part - 1
             value = multi_change.get_value(self.body, number)
             values.append(f"{key} {value if value is not None else '?'}")
+        # Add channel and switch from byte 11
+        channel_number = 200 + part - 1
+        channel = multi_change.get_value(self.body, channel_number)
+        channel_text = f"ch {channel}" if channel is not None else "ch ?"
+        switch_number = 300 + part - 1
+        switch = multi_change.get_value(self.body, switch_number)
+        switch_text = "ON" if switch == 0 else "OFF" if switch == 1 else "?"
+        values.extend([channel_text, switch_text])
         return " · ".join(values)
 
     def _rebuild(self, keep: str | None = None) -> None:
@@ -113,9 +123,9 @@ class MultiScreen(ModalScreen[int | None]):
                 f"PART {part}",
                 self._summary(part),
                 "expanded" if expanded else "collapsed",
-                "7 fields · enter to collapse"
+                "9 fields · enter to collapse"
                 if expanded
-                else "7 fields · enter to expand",
+                else "9 fields · enter to expand",
                 key=f"part{part}",
             )
             if not expanded:

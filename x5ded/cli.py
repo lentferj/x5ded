@@ -366,6 +366,8 @@ def _cmd_multi(device, args) -> None:
         trans_p = 80 + (part - 1)
         det_p = 96 + (part - 1)
         pb_p = 112 + (part - 1)
+        ch_p = 200 + (part - 1)
+        sw_p = 300 + (part - 1)
         level = multi_change.get_value(body, level_p)
         pan = multi_change.get_value(body, pan_p)
         sendc = multi_change.get_value(body, sendc_p)
@@ -373,6 +375,8 @@ def _cmd_multi(device, args) -> None:
         trans = multi_change.get_value(body, trans_p)
         det = multi_change.get_value(body, det_p)
         pb = multi_change.get_value(body, pb_p)
+        ch = multi_change.get_value(body, ch_p)
+        sw = multi_change.get_value(body, sw_p)
         level_s = str(level) if level is not None else "read-only"
         pan_s = str(pan) if pan is not None else "read-only"
         sendc_s = str(sendc) if sendc is not None else "read-only"
@@ -380,6 +384,15 @@ def _cmd_multi(device, args) -> None:
         trans_s = str(trans) if trans is not None else "read-only"
         det_s = str(det) if det is not None else "read-only"
         pb_s = str(pb) if pb is not None else "read-only"
+        ch_s = "?" if ch is None else str(ch)
+        if sw is None:
+            sw_s = "?"
+        elif sw == 0:
+            sw_s = "ON"
+        elif sw == 1:
+            sw_s = "OFF"
+        else:
+            sw_s = str(sw)
         rows.append(
             [
                 str(part),
@@ -390,6 +403,8 @@ def _cmd_multi(device, args) -> None:
                 sendc_s,
                 sendd_s,
                 pb_s,
+                ch_s,
+                sw_s,
             ]
         )
     print(
@@ -403,11 +418,34 @@ def _cmd_multi(device, args) -> None:
                 "send C",
                 "send D",
                 "pitch bend",
+                "ch",
+                "on",
             ],
             rows,
         )
     )
     print("edit buffer only; not stored")
+
+
+def _multi_field_number(field: str, part: int, value: int) -> int:
+    mapping = {
+        "level": 16,
+        "pan": 32,
+        "send-c": 48,
+        "send-d": 64,
+        "transpose": 80,
+        "detune": 96,
+        "pitch-bend": 112,
+        "channel": 200,
+        "switch": 300,
+    }
+    if field not in mapping:
+        raise SystemExit(f"error: parameter {field} is not mapped")
+    if field == "channel" and not 1 <= value <= 16:
+        raise SystemExit("error: channel must be 1-16")
+    if field == "switch" and value not in (0, 1):
+        raise SystemExit("error: switch must be 0 (ON) or 1 (OFF)")
+    return mapping[field] + (part - 1)
 
 
 def _cmd_set_multi(device, args) -> None:
@@ -417,21 +455,9 @@ def _cmd_set_multi(device, args) -> None:
         )
     if not 1 <= args.part <= 16:
         raise SystemExit("error: Multi part must be 1-16")
-    field = args.field
-    mapping = {
-        "level": 16,
-        "pan": 32,
-        "send-c": 48,
-        "send-d": 64,
-        "transpose": 80,
-        "detune": 96,
-        "pitch-bend": 112,
-    }
-    if field not in mapping:
-        raise SystemExit(f"error: parameter {field} is not mapped")
-    pnum = mapping[field] + (args.part - 1)
+    pnum = _multi_field_number(args.field, args.part, args.value)
     if pnum not in multi_change.MULTI_PARAM_CHANGES:
-        raise SystemExit(f"error: parameter {field} is not mapped")
+        raise SystemExit(f"error: parameter {args.field} is not mapped")
     try:
         multi = device.multi_setup()
     except (LookupError, RuntimeError, ValueError) as exc:
@@ -440,8 +466,6 @@ def _cmd_set_multi(device, args) -> None:
     for p in multi.parts:
         body.extend(p)
     body.extend(multi.tail)
-    if len(body) != 208:
-        body = bytearray(b"".join(multi.parts) + bytes(multi.tail))
     try:
         multi_change.set_value(body, pnum, args.value)
     except ValueError as exc:
@@ -663,6 +687,8 @@ def build_parser() -> argparse.ArgumentParser:
             "send-c",
             "send-d",
             "pitch-bend",
+            "channel",
+            "switch",
         ],
     )
     sp.add_argument("value", type=int)

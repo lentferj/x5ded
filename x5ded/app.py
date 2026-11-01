@@ -266,7 +266,7 @@ class X5dedApp(App):
         self._lock = threading.RLock()
         self._busy_gate = BusyGate()
         self._exchange = threading.Lock()
-        self._bank_ids: List[str] = banks.bank_ids()
+        self._bank_ids: List[str] = [*banks.bank_ids(), "M"]
         self._current_bank = self._bank_ids[0]
         self._current: List[banks.Slot] = []
         self._filling = False
@@ -852,6 +852,23 @@ class X5dedApp(App):
     def _fill(self, bank_id: str) -> None:
         table = self.query_one("#slot-table", DataTable)
         self._current_bank = bank_id
+        if bank_id == "M":
+            self._current = banks.slots("M")
+            self._filling = True
+            try:
+                table.clear()
+                for part in self._current:
+                    table.add_row(
+                        "",
+                        part.display,
+                        f"Part {part.number}",
+                        "",
+                        key=part.key,
+                    )
+            finally:
+                self._filling = False
+            self._detail(0)
+            return
         self._current = self._visible(bank_id)
         # Only needed outside the all-favourites view, where every row
         # carries its own bank and the marker is looked up per row below.
@@ -892,6 +909,12 @@ class X5dedApp(App):
             self.query_one("#detail", Static).update("")
             return
         entry = self._current[row]
+        if entry.bank.id == "M":
+            self.query_one("#detail", Static).update(
+                f"[b]Multi part {entry.number}[/b]\n"
+                "Live 16-part setup. Press Enter or m to edit it."
+            )
+            return
         name = self.catalog.display_name(entry.bank_id, entry.program_change)
         note = ""
         if entry.bank.id == "G":
@@ -925,7 +948,10 @@ class X5dedApp(App):
     def on_data_table_row_selected(self, event) -> None:
         """Enter on a slot. It arrives here, not as a binding."""
         if event.data_table.id == "slot-table":
-            self.action_select()
+            if self._current_bank == "M":
+                self.action_multi()
+            else:
+                self.action_select()
 
     def action_switch_pane(self) -> None:
         left = self.query_one("#bank-table", DataTable)
@@ -938,6 +964,9 @@ class X5dedApp(App):
         table = self.query_one("#slot-table", DataTable)
         row = table.cursor_row
         if not 0 <= row < len(self._current):
+            return
+        if self._current_bank == "M":
+            self.action_multi()
             return
         if self._busy:
             self.notify_status("busy", refused=True)
@@ -1407,9 +1436,6 @@ class X5dedApp(App):
 
     def action_params(self) -> None:
         """List and edit verified parameters for the slot under the cursor."""
-        if not self._write_gate.armed:
-            self.notify_status("write gate is locked", refused=True)
-            return
         if self._busy or self._starting:
             self.notify_status("busy", refused=True)
             return
@@ -1460,6 +1486,9 @@ class X5dedApp(App):
             self.notify_status(
                 f"parameter {number} is read-only; not editable yet", refused=True
             )
+            return
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
             return
         self.push_screen(
             PromptScreen(
@@ -1598,9 +1627,6 @@ class X5dedApp(App):
 
     def action_fx(self) -> None:
         """List the verified effect parameters of the slot under the cursor."""
-        if not self._write_gate.armed:
-            self.notify_status("write gate is locked", refused=True)
-            return
         if self._busy or self._starting:
             self.notify_status("busy", refused=True)
             return
@@ -1656,6 +1682,9 @@ class X5dedApp(App):
         row = next((p for p in block.params(slot) if p.index == index), None)
         if row is None:
             self.notify_status(f"FX {slot}.{index} is not mapped", refused=True)
+            return
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
             return
         self.push_screen(
             PromptScreen(
@@ -1788,9 +1817,6 @@ class X5dedApp(App):
 
     def action_multi(self) -> None:
         """List the verified fields in the live Multi edit buffer."""
-        if not self._write_gate.armed:
-            self.notify_status("write gate is locked", refused=True)
-            return
         if self._busy or self._starting:
             self.notify_status("busy", refused=True)
             return
@@ -1820,6 +1846,9 @@ class X5dedApp(App):
             self.notify_status(
                 f"multi parameter {number} is read-only; not editable", refused=True
             )
+            return
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
             return
         self.push_screen(
             PromptScreen(

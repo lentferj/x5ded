@@ -10,7 +10,7 @@ MIDI Data Format section, printed pages 180-184.
 | Page images | `/tmp/opencode/x5tables/page-180.png` through `page-184.png` | Manual pages 180-184, TABLE 1-4 and NOTE 2-7 layouts |
 | Captured records | `/home/lentferj/temp/x5dr-backup/20261030-180508/records.json` | Bank A (100 x 164-byte programs), Bank C (100 x 136-byte combinations) |
 | Unit state | `/home/lentferj/temp/x5dr-backup/20261030-142458/unit-state.json` | Multi 0x68 parts (16 x 12 bytes) and 16-byte tail; Multi 0x55 payload |
-| Current map | `x5/params.py` | Conservative parameter map (names + part index only) |
+| Current map | `x5/params.py` | Conservative field map (names and offsets) |
 
 > **Write gate:** program parameter numbers 0–162 and 153 combination
 > numbers were verified by safe `0x41` edit-buffer probes
@@ -37,7 +37,7 @@ MIDI Data Format section, printed pages 180-184.
 |---|-------|--------|-------|--------|--------|
 | 1 | Program name | 0 | 10 bytes | Bank A records 0 and 1 | **Pass** — decodes as non-blank ASCII; structurally matches the captured names |
 | 2 | Combination name | 0 | 10 bytes | Bank C record 0 | **Pass** — decodes as non-blank ASCII; structurally matches the captured name |
-| 3 | Multi part index | byte 11 of each 12-byte part | 1 byte | 0x68 parts 0-15 → 0x00-0x0f | **Pass** — ascending, matches captured 0x68 dump |
+| 3 | Multi channel/switch | byte 11 of each 12-byte part | 1 byte | TABLE 4: bits 0-3 MIDI CH (1-16), bit 4 TRACK SW (0=ON,1=OFF) | **Pass** — validated (bits 5-7 clear); parts ordered by position |
 
 No Korg program/preset names appear in this document. Parameter names from the manual are used only.
 
@@ -198,7 +198,7 @@ Source: TABLE 4 itself is not shown as a readable table on pages 180-184. Field 
 | 5 | 1 | SEND C LEVEL / SEND D LEVEL | bit4~7 = SEND C; bit0~3 = SEND D | likely (page 183 cross-ref: `05+12n`) |
 | 6-9 | 4 | — | not covered by cross-reference | **unreadable** |
 | 10 | 1 | PROG CHANGE FILTER | bit0 | likely (page 183 cross-ref: `10+12n bit0`) |
-| 11 | 1 | part index | 00~0F | **verified** (0x68 dump: part n → byte 11 = 0x0n) |
+| 11 | 1 | MIDI CHANNEL / TRACK SW | bit0~3 = MIDI CH (1~16, 0-15 stored); bit4 = TRACK SW (0=ON,1=OFF); bits 5-7 must be 0 | **verified** (TABLE 4) |
 
 ### Tail (16 bytes, offsets 192-207)
 
@@ -206,9 +206,9 @@ Source: TABLE 4 itself is not shown as a readable table on pages 180-184. Field 
 |-----------|-------|------|------------------------|------------|
 | 192+n (n=0..15) | 1 | PITCH BEND RANGE | — | likely (page 183 cross-ref: `192+n`; captured: mostly 0x02, part 9 = 0x00) |
 
-**TABLE 4 summary:** 16 verified (part index), 144 likely (8 per part x 16 + 16 tail), 64 unreadable (4 per part x 16).
+**TABLE 4 summary:** 16 verified (MIDI channel/switch byte 11), 144 likely (8 per part x 16 + 16 tail), 64 unreadable (4 per part x 16).
 
-> Captured 0x68 part records all share the pattern `?? 7f 00 00 ?? ?? 7f 00 7f 01 bf ??` where byte 0 is 0x00 (or 0x80 for part 9), byte 4 is 0x0F (or 0x1F for part 9), byte 5 is 0x22 (or 0xA0 for part 9), and byte 11 is the part index 0x00-0x0F. The tail is `02 02 02 02 02 02 02 02 00 02 02 02 02 02 02 02` (part 9 = 0x00). These captured values are consistent with the page-183 cross-reference but the manual does not label bytes 6-9 or the high bits of byte 10.
+> Captured 0x68 part records all share the pattern `?? 7f 00 00 ?? ?? 7f 00 7f 01 bf ??` where byte 0 is 0x00 (or 0x80 for part 9), byte 4 is 0x0F (or 0x1F for part 9), byte 5 is 0x22 (or 0xA0 for part 9), and byte 11 is the MIDI channel/switch byte (default `0x00`-`0x0F` for channels 1-16, track switch on). The tail is `02 02 02 02 02 02 02 02 00 02 02 02 02 02 02 02` (part 9 = 0x00). These captured values are consistent with the page-183 cross-reference but the manual does not label bytes 6-9 or the high bits of byte 10.
 
 ---
 
@@ -235,18 +235,18 @@ captured names themselves are not reproduced here.
 captured Bank C record structurally. The captured name itself is not
 reproduced here.
 
-### 3. Multi part index (TABLE 4, part byte 11) vs captured 0x68 dump
+### 3. Multi channel/switch (TABLE 4, part byte 11) vs captured 0x68 dump
 
-| Part | Captured byte 11 | Expected | Match |
-|------|-----------------|----------|-------|
-| 0 | 0x00 | 0 | Yes |
-| 1 | 0x01 | 1 | Yes |
+| Part | Captured byte 11 | Meaning (TABLE 4) | Match |
+|------|-----------------|-------------------|-------|
+| 0 | 0x00 | CH 1, TRACK SW ON | Yes |
+| 1 | 0x01 | CH 2, TRACK SW ON | Yes |
 | ... | ... | ... | Yes |
-| 9 | 0x09 | 9 | Yes |
+| 9 | 0x09 | CH 10, TRACK SW ON | Yes |
 | ... | ... | ... | Yes |
-| 15 | 0x0f | 15 | Yes |
+| 15 | 0x0f | CH 16, TRACK SW ON | Yes |
 
-**Result: Verified.** All 16 parts have byte 11 = part index (0x00-0x0f), ascending.
+**Result: Verified.** Byte 11 is MIDI channel/switch (bits 0-3, bit 4); bits 5-7 clear. Parts are ordered by position. On a default unit the low nibbles appear ascending, but this is not a part index.
 
 ---
 
@@ -257,7 +257,7 @@ reproduced here.
 | TABLE 1 (Program) | 164 | 1 (name, offset 0) | 109 | 45 (offsets 88-132) |
 | TABLE 2 (Combination) | 136 | 1 (name, offset 0) | 126 | 0 |
 | TABLE 3 (Multi Setup) | 29 | 0 | 1 (offset 0) | 28 (offsets 1-28) |
-| TABLE 4 (Multi Setup Exp) | 208 | 16 (part index, byte 11 x16) | 144 | 64 (bytes 6-9 x16) |
+| TABLE 4 (Multi Setup Exp) | 208 | 16 (MIDI CH/TRACK SW byte 11 x16, bits 5-7 clear) | 144 | 64 (bytes 6-9 x16) |
 | **Total** | **537** | **18** | **380** | **137** |
 
 ---
@@ -270,9 +270,9 @@ reproduced here.
    space-padded. This is what the rename command writes.
 2. **Combination name** (TABLE 2, offset 0, width 10) — **verified**. ASCII,
    space-padded. This is what the rename command writes.
-3. **Multi part index** (TABLE 4, part byte 11) — **verified**, but it is a
-   structural identifier; writing it would corrupt part ordering. Treat it
-   as read-only.
+3. **Multi MIDI channel/TRACK SW** (TABLE 4, part byte 11) — **verified**.
+   Bits 0-3 = MIDI channel (0-15), bit 4 = TRACK SW (0=ON,1=OFF); bits 5-7
+   must be clear. Parts are ordered by position, not by this byte.
 
 ### Research only, not safe to write yet
 

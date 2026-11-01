@@ -97,6 +97,10 @@ class DemoDevice:
         self.selected_log: List[banks.Slot] = []
         self.received: List[bytes] = []
         self._closed = False
+        #: The live 16-part Multi body. Parts default to channel=part-1, ON.
+        self.multi = bytearray(dumps.MULTI_RECORD * 16 + dumps.MULTI_TAIL)
+        for _part in range(16):
+            self.multi[_part * dumps.MULTI_RECORD + 11] = _part
 
     def close(self) -> None:
         self._closed = True
@@ -190,6 +194,22 @@ class DemoDevice:
         # all 7-bit would let a broken packing implementation pass.
         record[m.NAME_LEN] = 0x80 | (number & 0x7F)
         return bytes(record)
+
+    def multi_setup(self, *, timeout: Optional[float] = None):
+        parts = tuple(
+            bytes(
+                self.multi[
+                    index * dumps.MULTI_RECORD : (index + 1) * dumps.MULTI_RECORD
+                ]
+            )
+            for index in range(16)
+        )
+        return dumps.MultiDump(parts=parts, tail=bytes(self.multi[192:]))
+
+    def write_multi_exp(self, body, *, timeout: Optional[float] = None):
+        if len(body) != 208:
+            raise ValueError(f"multi body must be 208 bytes, got {len(body)}")
+        self.multi[:] = body
 
     def read_bank_names(
         self, bank_id: str, *, timeout: Optional[float] = None

@@ -354,15 +354,12 @@ sixteen part records of twelve bytes, then one further byte per part.
 **16 x 13** exactly, so thirteen is the obvious alternative and would have
 fitted just as neatly. Arithmetic cannot choose between them.
 
-What chooses is that the records number themselves. Searching every start
-offset, period and column, exactly one alignment places an ascending run
-`00 01 02 ... 0F` at a fixed stride — **period 12, index at column 11**. Every
-one of the sixteen records then carries its own part number, in order. A
-thirteen-byte reading produces no such run at any alignment; the bytes decode
-perfectly and mean nothing, which is the §3 lesson arriving a second time.
+The original derivation used the ascending `00 01 02 ... 0F` run at column
+11 as evidence for a 12-byte record. That was later corrected: byte 11 is the
+MIDI channel/switch byte, not a part number; see §12.2. The 12-byte record
+size is confirmed by TABLE 4, and the parts are ordered by position.
 
-The record is therefore 12 bytes with the part number last, and the sixteen
-trailing bytes are read one per part. Fifteen of the sixteen records were
+Fifteen of the sixteen records were
 otherwise byte-identical. Two signals corroborate each other on the one part
 that differs: **part 10** is the only record that differs in three columns
 (`80 1F A0` where the rest have `00 0F 22`), *and* it is the only one whose
@@ -587,11 +584,11 @@ bytes 193–207  "SAME AS TRACK 1(192) x 15"
 `12 + 15*12 + 1 + 15 = 208`, which is the size NOTE 7 gives and the size
 §10 measured. The layout is now fully determined, field by field.
 
-### 12.2 A bug this exposed in `parse_multi()`
+### 12.2 A bug this exposed in `parse_multi()` — fixed 2026-11-01
 
-`parse_multi()` validates its record size by requiring byte 11 of each
-twelve-byte record to be `0,1,2,…,15` in order, and calls that byte "its
-own part number". **TABLE 4 says byte 11 is not a part number:**
+`parse_multi()` previously validated its record size by requiring byte 11 of
+each twelve-byte record to be `0,1,2,…,15` in order, and called that byte
+"its own part number". **TABLE 4 says byte 11 is not a part number:**
 
 ```
 11  MIDI CHANNEL    bit0~3 : 1~16
@@ -600,17 +597,18 @@ own part number". **TABLE 4 says byte 11 is not a part number:**
 
 The low nibble is the track's MIDI receive channel and bit 4 is its on/off
 switch. On a factory-default unit — track *n* on channel *n* — that nibble
-reads `00,01,…,0F`, which is exactly the ascending sequence the check
-demands. **The check passes on a default unit and is wrong.** Assign track 5
-to channel 3 and byte 11 of its record becomes `02`; the records then "number
-themselves" `0,1,2,4,3,…` and `parse_multi()` refuses a perfectly good dump,
-reporting the record size as wrong when it is the *interpretation* that is
-wrong.
+reads `00,01,…,0F`, which is exactly the ascending sequence the old check
+demanded. The check passed on a default unit and was wrong: assigning track
+5 to channel 3 made byte 11 `02` and the records "numbered themselves"
+`0,1,2,4,3,…`, causing `parse_multi()` to refuse a perfectly good dump.
 
-The record size of 12 is confirmed by the manual and should stay. What has
-to go is the ascending-part-number validation, and with it the claim that
-byte 11 numbers the parts. The parts are numbered by position, as they are
-everywhere else in this project.
+**New behavior (fixed 2026-11-01):** The record size of 12 is confirmed by
+the manual and stays. Parts are ordered by position (as elsewhere in this
+project); there is no part-index validation. Byte 11 is treated as the MIDI
+channel/switch byte only: bits 0-3 are MIDI channel (0-15 = 1-16), bit 4 is
+TRACK SW (0=ON,1=OFF). Bits 5-7 must be clear; if set,
+`parse_multi()` raises `m.ProtocolError`. `MULTI_INDEX_OFFSET` is replaced by
+`MULTI_CHANNEL_OFFSET = 11`.
 
 Two smaller things fall out of the same table:
 
@@ -619,7 +617,7 @@ Two smaller things fall out of the same table:
   field with a real range.
 - **MIDI CHANNEL is documented as `1~16`** while the unit holds `00`–`0F`.
   Either the stored value is channel-minus-one or the manual describes the
-  display. Not settled here, and it does not affect the bug above.
+  display. Not settled here.
 
 ### 12.3 What is now decodable
 

@@ -47,7 +47,7 @@ class TestStartup:
     async def test_both_panes_fill(self, app):
         async with app.run_test() as pilot:
             await pilot.pause()
-            assert app.query_one("#bank-table").row_count == 3
+            assert app.query_one("#bank-table").row_count == 4
             assert app.query_one("#slot-table").row_count == 100
 
     async def test_legend_does_not_take_over_the_window(self, app):
@@ -1315,6 +1315,133 @@ class TestMultiEditor:
             self.writes.append(bytes(body))
             self.body[:] = body
 
+    async def test_default_collapsed_summary_includes_channel_and_switch(
+        self, tmp_path
+    ):
+        """Test that collapsed summary includes ch 1 and ON for part 1."""
+        from x5ded.multiscreen import MultiScreen
+
+        device = self._MultiFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("m")
+            await _settle(pilot)
+            assert isinstance(app.screen, MultiScreen)
+
+            # Test the _summary method directly
+            summary = app.screen._summary(1)
+
+            # Check that summary includes ch 1 and ON (channel 0 -> ch 1,
+            # switch 0 -> ON)
+            assert "ch 1" in summary, f"Expected 'ch 1' in summary: {summary}"
+            assert "ON" in summary, f"Expected 'ON' in summary: {summary}"
+
+    async def test_channel_and_switch_can_be_edited(self, tmp_path):
+        """Test that channel and switch can be edited via callbacks."""
+        from x5ded.multiscreen import MultiScreen
+
+        device = self._MultiFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("m")
+            await _settle(pilot)
+            assert isinstance(app.screen, MultiScreen)
+
+            # Expand all parts to make channel and switch visible
+            app.screen.action_toggle_all()
+            await _settle(pilot)
+
+            # Channel field is number 200 (part 1)
+            # Test that _part_fields includes 200 for part 1
+            part1_fields = app.screen._part_fields(1)
+            assert 200 in part1_fields, (
+                f"Expected field 200 in part 1 fields: {part1_fields}"
+            )
+
+            # Switch field is number 300 (part 1)
+            # Test that _part_fields includes 300 for part 1
+            assert 300 in part1_fields, (
+                f"Expected field 300 in part 1 fields: {part1_fields}"
+            )
+
+            # Test that expanded rows for channel/switch use the names/ranges from
+            # multi_change.MULTI_PARAM_CHANGES
+            from x5 import multi_change
+
+            # Check that channel 200 is in MULTI_PARAM_CHANGES
+            assert 200 in multi_change.MULTI_PARAM_CHANGES, (
+                "Channel 200 should be in MULTI_PARAM_CHANGES"
+            )
+            # Check that switch 300 is in MULTI_PARAM_CHANGES
+            assert 300 in multi_change.MULTI_PARAM_CHANGES, (
+                "Switch 300 should be in MULTI_PARAM_CHANGES"
+            )
+
+            # Verify the channel range text makes clear 0-15 = MIDI 1-16
+            channel_change = multi_change.MULTI_PARAM_CHANGES[200]
+            assert channel_change.range_text == "bits 0-3 · 1-16", (
+                f"Expected channel range text 'bits 0-3', got: "
+                f"{channel_change.range_text}"
+            )
+
+            # Verify the switch range text is accurate
+            switch_change = multi_change.MULTI_PARAM_CHANGES[300]
+            assert switch_change.range_text == "bit 4", (
+                f"Expected switch range text 'bit 4', got: {switch_change.range_text}"
+            )
+
+            # Verify byte 11 has channel=0 (0-15 = 1-16) and switch=0 (0=ON, 1=OFF)
+            # for part 1
+            # For part 1, channel is at byte 11, bit 0-3 (offset 0)
+            # For part 1, switch is at byte 11, bit 4 (offset 4)
+            # Default should be channel=0 (MIDI 1) and switch=0 (ON)
+            assert device.body[11] == 0, (
+                f"Expected byte 11 to be 0 for default channel=0, switch=0, "
+                f"got {hex(device.body[11])}"
+            )
+
+    async def test_channel_and_switch_edits_share_byte_11(self, tmp_path, monkeypatch):
+        from x5ded.multiscreen import MultiScreen
+        from x5ded.writeui import WriteConfirmScreen
+
+        device = self._MultiFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        TestParameters()._backup(monkeypatch, tmp_path)
+
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("m")
+            await _settle(pilot)
+            assert isinstance(app.screen, MultiScreen)
+            app.screen.action_toggle_all()
+            await _settle(pilot)
+            app.screen.dismiss(200)  # part 1 channel
+            await _settle(pilot)
+            app.screen.dismiss("4")
+            await _settle(pilot)
+            assert isinstance(app.screen, WriteConfirmScreen)
+            app.screen.dismiss(True)
+            await _settle(pilot)
+            await _settle(pilot)
+            assert device.body[11] == 0x03
+
+            await pilot.press("m")
+            await _settle(pilot)
+            app.screen.action_toggle_all()
+            await _settle(pilot)
+            app.screen.dismiss(300)  # part 1 switch
+            await _settle(pilot)
+            app.screen.dismiss("1")
+            await _settle(pilot)
+            assert isinstance(app.screen, WriteConfirmScreen)
+            app.screen.dismiss(True)
+            await _settle(pilot)
+            await _settle(pilot)
+
+        assert device.body[11] == 0x13  # channel 4, switch OFF
+
     async def test_multi_level_edit_writes_and_records_undo(
         self, tmp_path, monkeypatch
     ):
@@ -1377,7 +1504,7 @@ class TestMultiEditor:
             assert table.row_count == 16
             await pilot.press("enter")
             await _settle(pilot)
-            assert table.row_count == 16 + 7
+            assert table.row_count == 16 + 9
             await pilot.press("enter")
             await _settle(pilot)
             assert table.row_count == 16
@@ -1396,10 +1523,32 @@ class TestMultiEditor:
             assert table.row_count == 16
             app.screen.action_toggle_all()
             await _settle(pilot)
-            assert table.row_count == 16 + 16 * 7
+            assert table.row_count == 16 + 16 * 9
             app.screen.action_toggle_all()
             await _settle(pilot)
             assert table.row_count == 16
+
+
+class TestMultiBrowser:
+    """The browser's live Multi view: one row per part, no stored bank."""
+
+    async def test_multi_bank_lists_sixteen_parts_and_opens_the_editor(self):
+        from x5ded.multiscreen import MultiScreen
+
+        app = X5dedApp(DemoDevice(), catalog=cat.empty(), allow_write=True)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            app._fill("M")
+            await pilot.pause()
+            table = app.query_one("#slot-table", DataTable)
+            assert table.row_count == 16
+            assert table.get_cell_at((0, 1)) == "M01"
+            assert table.get_cell_at((15, 1)) == "M16"
+            app.query_one("#slot-table").focus()
+            table.move_cursor(row=0)
+            await pilot.press("enter")
+            await _settle(pilot)
+            assert isinstance(app.screen, MultiScreen)
 
 
 class TestFxEditor:
@@ -1490,12 +1639,17 @@ class TestParameters:
 
         monkeypatch.setattr(backup, "save", fake_save)
 
-    async def test_gate_locked_refuses(self):
+    async def test_gate_locked_refuses_the_edit_but_still_lists(self):
+        from x5ded.paramsui import ParamsScreen
+
         device = self._ParamFakeDevice()
         app = X5dedApp(device, catalog=cat.empty(), allow_write=False)
         async with app.run_test() as pilot:
             await pilot.pause()
             app.action_params()
+            await _settle(pilot)
+            assert isinstance(app.screen, ParamsScreen)
+            app.screen.dismiss(18)
             await _settle(pilot)
             status = str(app.query_one("#status", Static).content)
             assert "write gate is locked" in status.lower()

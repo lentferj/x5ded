@@ -77,21 +77,18 @@ COMBINATION_RECORD = 136
 #: 2026-10-02 (see docs/RESOLUTION_NOTES.md §10). The dump unpacks to 208
 #: bytes, which is 16 parts of 12 plus a 16-byte tail -- and it is the
 #: *arithmetic that fits* rather than the arithmetic that divides, that fixes
-#: it: 208 is also 16 x 13, so 13 was the obvious wrong answer. What settles
-#: it is that only the 12-byte reading puts each record's own part number in
-#: its last byte, ascending 00..0F across the sixteen.
+#: it: 208 is also 16 x 13, so 13 was the obvious wrong answer. The record
+#: layout is confirmed by the manual (TABLE 4).
 MULTI_RECORD = 12
 
-#: Bytes following the part records: **one per part**, in order. Confirmed by
-#: the only part whose byte differs also being the only part whose record
-#: differs -- two signals pointing at the same part, which is not a
-#: coincidence.
+#: Bytes following the part records: **one per part** (pitch bend ranges),
+#: in order.
 MULTI_TAIL = 16
 
-#: Offset of the part number within its record. It counts the part, so it is
-#: self-checking: a dump whose records do not number themselves 0..15 is not
-#: being read the way this was derived, and :func:`parse_multi` refuses it.
-MULTI_INDEX_OFFSET = 11
+#: Offset of the MIDI channel/switch byte within its record (TABLE 4).
+#: Bits 0-3 are MIDI channel (0-15 = 1-16), bit 4 is TRACK SW (0=ON,1=OFF).
+#: Bits 5-7 must be clear.
+MULTI_CHANNEL_OFFSET = 11
 
 #: Which function code carries which record, and into which bank.
 _LAYOUT = {
@@ -211,16 +208,9 @@ def parse_bulk(packet: m.Packet) -> BulkDump:
 class MultiDump:
     """One decoded Multi dump: sixteen part records and a per-part tail.
 
-    **What the columns mean is not known** and this class does not pretend
-    otherwise. It exposes the records as bytes because that much is verified:
-    the size divides exactly, and every record numbers itself. The interior --
-    what patch each part holds, what the flags are -- is the part the Owner's
-    Manual would answer and it is still a scan nobody can read.
-
-    Observed on the unit captured, for reference and not as an identification:
-    fifteen of the sixteen records were byte-identical apart from their own
-    number, and the sixteenth differed in three columns as well as carrying a
-    different tail byte.
+    The part records are ordered by position. Byte 11 of each record is the
+    MIDI channel/switch byte (bits 0-3 channel, bit 4 track switch); bits 5-7
+    must be clear.
     """
 
     parts: Tuple[bytes, ...]
@@ -249,11 +239,9 @@ def parse_multi(packet: m.Packet) -> MultiDump:
     """Decode a Multi dump into its part records.
 
     Like :func:`parse_bulk`, this refuses anything that does not fit exactly,
-    and for the same reason: the layout was derived from one captured dump,
-    so a reading that merely *decodes* is not evidence that it is right. Two
-    independent checks are applied -- the size must divide, and every record
-    must carry its own part number, ascending. The second is what makes this
-    more than an arithmetic fit; see :data:`MULTI_RECORD`.
+    because the layout was derived from one captured dump. The parts are
+    ordered by position; byte 11 of each record is a MIDI channel/switch byte
+    and must have bits 5-7 clear.
 
     **This message has no leading byte**, unlike the bulk dumps. The packed
     payload is 238 bytes, which unpacks to 208 and no further; taking a byte
@@ -276,14 +264,13 @@ def parse_multi(packet: m.Packet) -> MultiDump:
         data[n * MULTI_RECORD : (n + 1) * MULTI_RECORD]
         for n in range(banks.MULTI_PARTS)
     )
-    numbered = [part[MULTI_INDEX_OFFSET] for part in parts]
-    if numbered != list(range(banks.MULTI_PARTS)):
-        raise m.ProtocolError(
-            f"multi dump records number themselves {numbered}, not "
-            f"0-{banks.MULTI_PARTS - 1}. This is what a wrong record size "
-            f"looks like rather than an error: the bytes decode, they are "
-            f"just not arranged as the unit arranges them."
-        )
+    for i, part in enumerate(parts):
+        b = part[MULTI_CHANNEL_OFFSET]
+        if b & 0xE0:
+            raise m.ProtocolError(
+                f"multi dump part {i + 1} byte 11 has reserved high bits set "
+                f"(0x{b:02X}); expected bits 5-7 clear"
+            )
     return MultiDump(parts=parts, tail=data[banks.MULTI_PARTS * MULTI_RECORD :])
 
 

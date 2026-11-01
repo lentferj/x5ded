@@ -19,13 +19,16 @@ def body() -> bytearray:
     return bytearray(dumps.MULTI_RECORD * 16 + dumps.MULTI_TAIL)
 
 
-def test_map_has_128_entries() -> None:
-    assert set(MULTI_PARAM_CHANGES) == set(range(128))
+def test_map_has_160_entries() -> None:
+    assert set(MULTI_PARAM_CHANGES) == (
+        set(range(128)) | set(range(200, 216)) | set(range(300, 316))
+    )
+    assert len(MULTI_PARAM_CHANGES) == 160
     assert Counter(c.kind for c in MULTI_PARAM_CHANGES.values()) == {
         "uncertain": 15,
         "multi": 1,
         "byte": 32,
-        "bit": 32,
+        "bit": 64,
         "signed": 48,
     }
 
@@ -84,3 +87,49 @@ def test_unverified_blocks_are_read_only() -> None:
     assert get_value(data, 9) is None
     with pytest.raises(ValueError, match="not editable"):
         set_value(data, 9, 1)
+
+
+def test_channel_round_trip() -> None:
+    data = body()
+    data[11] = 0x10  # bit 4 set, low nibble 0
+    set_value(data, 200, 1)
+    assert get_value(data, 200) == 1
+    assert data[11] == 0x10
+    set_value(data, 200, 16)
+    assert get_value(data, 200) == 16
+    assert data[11] == 0x1F
+
+
+def test_track_switch_round_trip() -> None:
+    data = body()
+    data[11] = 0x05  # low nibble 5
+    set_value(data, 300, 0)
+    assert get_value(data, 300) == 0
+    assert data[11] == 0x05
+    set_value(data, 300, 1)
+    assert get_value(data, 300) == 1
+    assert data[11] == 0x15
+
+
+def test_channel_and_switch_share_byte() -> None:
+    data = body()
+    set_value(data, 200, 8)
+    set_value(data, 300, 1)
+    assert get_value(data, 200) == 8
+    assert get_value(data, 300) == 1
+    assert data[11] == 0x17
+    set_value(data, 200, 4)
+    assert data[11] == 0x13
+    assert get_value(data, 300) == 1
+
+
+def test_channel_switch_range_validation() -> None:
+    data = body()
+    with pytest.raises(ValueError):
+        set_value(data, 200, 17)
+    with pytest.raises(ValueError):
+        set_value(data, 200, 0)
+    with pytest.raises(ValueError):
+        set_value(data, 300, 2)
+    with pytest.raises(ValueError):
+        set_value(data, 300, -1)

@@ -202,6 +202,8 @@ def test_multi_level_and_send_edit_restore(device) -> None:
     multi_change.set_value(new, 16, 100)
     multi_change.set_value(new, 48, 10)
     multi_change.set_value(new, 64, 4)
+    multi_change.set_value(new, 200, 5)
+    multi_change.set_value(new, 300, 1)
     try:
         device.write_multi_exp(bytes(new))
         after = device.multi_setup()
@@ -209,8 +211,11 @@ def test_multi_level_and_send_edit_restore(device) -> None:
         assert multi_change.get_value(body, 16) == 100
         assert multi_change.get_value(body, 48) == 10
         assert multi_change.get_value(body, 64) == 4
+        assert multi_change.get_value(body, 200) == 5
+        assert multi_change.get_value(body, 300) == 1
         assert body[1] == 100
         assert body[5] == 0xA4
+        assert body[11] == 0x14  # channel 5, switch OFF
     finally:
         device.write_multi_exp(original)
         after = device.multi_setup()

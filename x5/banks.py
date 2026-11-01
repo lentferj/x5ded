@@ -58,6 +58,7 @@ __all__ = [
     "BANK_A",
     "BANK_G",
     "COMBI",
+    "MULTI",
     "bank",
     "bank_ids",
     "slots",
@@ -154,9 +155,20 @@ COMBI = Bank(
     writable=True,
 )
 
+#: The live 16-part Multi setup. It is not a stored bank and deliberately
+#: absent from BANKS/bank_ids(); the browser adds it as a live view.
+MULTI = Bank(
+    id="M",
+    label="Multi (live)",
+    kind="multi",
+    count=16,
+    first_number=1,
+    writable=True,
+)
+
 BANKS: Tuple[Bank, ...] = (BANK_A, BANK_G, COMBI)
 
-_BY_ID: Dict[str, Bank] = {entry.id: entry for entry in BANKS}
+_BY_ID: Dict[str, Bank] = {entry.id: entry for entry in (*BANKS, MULTI)}
 
 
 def bank(bank_id: str) -> Bank:

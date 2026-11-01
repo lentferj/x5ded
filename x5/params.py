@@ -155,7 +155,7 @@ MULTI_PARAMS: tuple[Param, ...] = (
 # MULTI 0x68 BODY (208 bytes) -- TABLE 4, NOTE 7
 # Structure: 16 part records (12 bytes each) + 16 tail bytes.
 # Verified: Each part record's byte 11 = part number (0..15), ascending.
-#           Per dumps.MULTI_INDEX_OFFSET and captured 0x68 dump.
+#           Per dumps.MULTI_CHANNEL_OFFSET and captured 0x68 dump.
 # Verified: Tail byte 9 (part 9) = 0x00 while others = 0x02; part 9's
 #           record also differs at bytes 0,4,5. Two signals -> same part.
 # Unverified: Meaning of part record bytes 0-10, and tail byte meaning.
@@ -233,7 +233,9 @@ MULTI_EXP_PARAMS: tuple[Param, ...] = (
         minimum=0,
         maximum=15,
         decoded=True,
-        note="TABLE 4 row implied; verified: dumps.MULTI_INDEX_OFFSET + captured 0x68",
+        note=(
+            "TABLE 4 row implied; verified: dumps.MULTI_CHANNEL_OFFSET + captured 0x68"
+        ),
     ),
     # Tail: 16 bytes at offsets 192..207 (one per part)
     Param(

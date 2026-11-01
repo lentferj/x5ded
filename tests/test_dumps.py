@@ -126,13 +126,13 @@ class TestSingleProgramDump:
             dumps.parse_program_dump(packet)
 
 
-def _multi(records=None, tail=None, size=None):
+def _multi(records=None, tail=None, size=None, channel=0x02):
     """A synthetic Multi dump. Defaults to a well-formed one."""
     n = banks.MULTI_PARTS
     body = bytearray()
     for i in range(n):
         rec = bytearray(dumps.MULTI_RECORD)
-        rec[dumps.MULTI_INDEX_OFFSET] = i  # every record numbers itself
+        rec[dumps.MULTI_CHANNEL_OFFSET] = channel & 0x1F  # channel/switch byte
         if records:
             rec = bytearray(records[i])
         body.extend(rec)
@@ -141,32 +141,21 @@ def _multi(records=None, tail=None, size=None):
 
 
 class TestMultiDump:
-    """Sixteen parts of twelve bytes, plus one tail byte per part.
-
-    Derived from a real X5DR dump captured 2026-10-02; see
-    docs/RESOLUTION_NOTES.md §10. 208 bytes unpacks to exactly sixteen
-    twelves plus sixteen, and only that reading puts each part's own number
-    in its last byte.
-    """
+    """Sixteen parts of twelve bytes, plus one tail byte per part."""
 
     def test_it_gives_sixteen_parts(self):
         multi = dumps.parse_multi(_multi())
         assert multi.count == banks.MULTI_PARTS == 16
         assert len(multi.parts) == 16
 
-    def test_each_record_carries_its_own_part_number(self):
-        multi = dumps.parse_multi(_multi())
-        assert [p[dumps.MULTI_INDEX_OFFSET] for p in multi.parts] == list(range(16))
-
     def test_the_tail_is_one_byte_per_part(self):
         multi = dumps.parse_multi(_multi())
         assert len(multi.tail) == dumps.MULTI_TAIL == 16
 
     def test_parts_are_addressed_from_one(self):
-        """The unit counts parts from 1; the wire numbers them from 0."""
         multi = dumps.parse_multi(_multi())
-        assert multi.record(1)[dumps.MULTI_INDEX_OFFSET] == 0
-        assert multi.record(16)[dumps.MULTI_INDEX_OFFSET] == 15
+        assert multi.record(1)[dumps.MULTI_CHANNEL_OFFSET] == 0x02
+        assert multi.record(16)[dumps.MULTI_CHANNEL_OFFSET] == 0x02
 
     def test_a_part_outside_the_setup_is_refused(self):
         multi = dumps.parse_multi(_multi())
@@ -185,21 +174,25 @@ class TestMultiDump:
         with pytest.raises(m.ProtocolError, match="not the 208"):
             dumps.parse_multi(_multi(size=208 - dumps.MULTI_RECORD))
 
-    def test_records_that_do_not_number_themselves_are_refused(self):
-        """The check that makes this more than an arithmetic fit.
+    def test_a_changed_channel_is_accepted(self):
+        multi = dumps.parse_multi(_multi(channel=0x02))
+        for part in multi.parts:
+            assert part[dumps.MULTI_CHANNEL_OFFSET] == 0x02
+        assert len(multi.parts) == 16
 
-        Thirteen-byte records also divide 208 exactly, and 13 was the obvious
-        wrong answer. What gives it away is that the part numbers then fall
-        where they do not ascend -- which decodes perfectly and means nothing.
-        """
+    def test_a_dump_with_same_valid_channel_for_every_part_parses(self):
+        multi = dumps.parse_multi(_multi(channel=0x03))
+        for part in multi.parts:
+            assert part[dumps.MULTI_CHANNEL_OFFSET] == 0x03
+        assert multi.tail == bytes([2] * dumps.MULTI_TAIL)
+
+    def test_reserved_high_bits_are_refused(self):
         body = bytearray()
-        for i in range(banks.MULTI_PARTS):
-            rec = bytearray(dumps.MULTI_RECORD + 1)
-            rec[dumps.MULTI_INDEX_OFFSET] = i
+        for _ in range(banks.MULTI_PARTS):
+            rec = bytearray(dumps.MULTI_RECORD)
+            rec[dumps.MULTI_CHANNEL_OFFSET] = 0x20  # bit 5 set
             body.extend(rec)
+        body.extend(bytes([2] * dumps.MULTI_TAIL))
         packet = m.parse(m.frame(m.Function.MULTI_DUMP, list(m.pack7(bytes(body)))))
-        # 16 x 13 = 208, so this passes the size check and must fail the
-        # numbering one.
-        assert len(m.unpack7(packet.payload)) == 208
-        with pytest.raises(m.ProtocolError, match="not 0-15"):
+        with pytest.raises(m.ProtocolError, match="reserved high bits"):
             dumps.parse_multi(packet)

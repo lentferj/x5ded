@@ -32,6 +32,9 @@ class ParamChange:
     minimum: int = 0
     maximum: int = 127
     range_text: str = ""
+    #: Added to the raw value for display, and subtracted on write. The Multi
+    #: channel uses this to show 1-16 while the wire stores 0-15.
+    display_offset: int = 0
 
 
 PROGRAM_PARAM_CHANGES: dict[int, ParamChange] = {
@@ -485,13 +488,16 @@ def get_value(
         return None
     if change.kind == "pair":
         low, high = change.offsets
-        return record[low] | (record[high] << 7)
+        return (record[low] | (record[high] << 7)) + change.display_offset
     if change.kind == "bit":
-        return (record[change.offsets[0]] >> change.shift) & change.mask
+        raw = (record[change.offsets[0]] >> change.shift) & change.mask
+        return raw + change.display_offset
     value = record[change.offsets[0]]
     if change.kind == "signed":
-        return value - 256 if value >= 128 else value
-    return value & 0x7F
+        value = value - 256 if value >= 128 else value
+    else:
+        value &= 0x7F
+    return value + change.display_offset
 
 
 # A byte shared by more than one parameter number is not a whole-byte field:
@@ -536,18 +542,19 @@ def set_value(
         raise ValueError(
             f"parameter {number} is {change.minimum}-{change.maximum}, got {value}"
         )
+    raw = value - change.display_offset
     if change.kind == "pair":
         low, high = change.offsets
-        record[low] = value & 0x7F
-        record[high] = (value >> 7) & 0x7F
+        record[low] = raw & 0x7F
+        record[high] = (raw >> 7) & 0x7F
         return
     if change.kind == "signed":
-        record[change.offsets[0]] = value & 0xFF
+        record[change.offsets[0]] = raw & 0xFF
         return
     if change.kind == "bit":
         offset = change.offsets[0]
         record[offset] = (record[offset] & ~(change.mask << change.shift)) | (
-            (value & change.mask) << change.shift
+            (raw & change.mask) << change.shift
         )
         return
-    record[change.offsets[0]] = value & 0x7F
+    record[change.offsets[0]] = raw & 0x7F

@@ -1442,6 +1442,34 @@ class TestMultiEditor:
 
         assert device.body[11] == 0x13  # channel 4, switch OFF
 
+    async def test_program_picker_sets_part_program(self, tmp_path, monkeypatch):
+        from x5ded.choices import ChoiceScreen
+        from x5ded.multiscreen import MultiScreen
+        from x5ded.writeui import WriteConfirmScreen
+
+        device = self._MultiFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        TestParameters()._backup(monkeypatch, tmp_path)
+
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("m")
+            await _settle(pilot)
+            assert isinstance(app.screen, MultiScreen)
+            app.screen.action_toggle_all()
+            await _settle(pilot)
+            app.screen.dismiss(400)  # part 1 program
+            await _settle(pilot)
+            assert isinstance(app.screen, ChoiceScreen)
+            app.screen.dismiss(12)
+            await _settle(pilot)
+            assert isinstance(app.screen, WriteConfirmScreen)
+            app.screen.dismiss(True)
+            await _settle(pilot)
+            await _settle(pilot)
+
+        assert device.body[0] == 12
+
     async def test_multi_level_edit_writes_and_records_undo(
         self, tmp_path, monkeypatch
     ):
@@ -1504,7 +1532,7 @@ class TestMultiEditor:
             assert table.row_count == 16
             await pilot.press("enter")
             await _settle(pilot)
-            assert table.row_count == 16 + 9
+            assert table.row_count == 16 + 10
             await pilot.press("enter")
             await _settle(pilot)
             assert table.row_count == 16
@@ -1523,7 +1551,7 @@ class TestMultiEditor:
             assert table.row_count == 16
             app.screen.action_toggle_all()
             await _settle(pilot)
-            assert table.row_count == 16 + 16 * 9
+            assert table.row_count == 16 + 16 * 10
             app.screen.action_toggle_all()
             await _settle(pilot)
             assert table.row_count == 16

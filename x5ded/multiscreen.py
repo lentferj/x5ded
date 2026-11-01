@@ -94,6 +94,7 @@ class MultiScreen(ModalScreen[int | None]):
             112 + (part - 1),
             200 + (part - 1),
             300 + (part - 1),
+            400 + (part - 1),
         ]
 
     def _summary(self, part: int) -> str:
@@ -110,6 +111,8 @@ class MultiScreen(ModalScreen[int | None]):
         switch = multi_change.get_value(self.body, switch_number)
         switch_text = "ON" if switch == 0 else "OFF" if switch == 1 else "?"
         values.extend([channel_text, switch_text])
+        program = multi_change.get_value(self.body, 400 + part - 1)
+        values.append(f"prog {program}" if program is not None else "prog ?")
         return " · ".join(values)
 
     def _rebuild(self, keep: str | None = None) -> None:
@@ -123,9 +126,9 @@ class MultiScreen(ModalScreen[int | None]):
                 f"PART {part}",
                 self._summary(part),
                 "expanded" if expanded else "collapsed",
-                "9 fields · enter to collapse"
+                "10 fields · enter to collapse"
                 if expanded
-                else "9 fields · enter to expand",
+                else "10 fields · enter to expand",
                 key=f"part{part}",
             )
             if not expanded:

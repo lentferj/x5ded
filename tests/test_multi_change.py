@@ -21,13 +21,16 @@ def body() -> bytearray:
 
 def test_map_has_160_entries() -> None:
     assert set(MULTI_PARAM_CHANGES) == (
-        set(range(128)) | set(range(200, 216)) | set(range(300, 316))
+        set(range(128))
+        | set(range(200, 216))
+        | set(range(300, 316))
+        | set(range(400, 416))
     )
-    assert len(MULTI_PARAM_CHANGES) == 160
+    assert len(MULTI_PARAM_CHANGES) == 176
     assert Counter(c.kind for c in MULTI_PARAM_CHANGES.values()) == {
         "uncertain": 15,
         "multi": 1,
-        "byte": 32,
+        "byte": 48,
         "bit": 64,
         "signed": 48,
     }
@@ -87,6 +90,15 @@ def test_unverified_blocks_are_read_only() -> None:
     assert get_value(data, 9) is None
     with pytest.raises(ValueError, match="not editable"):
         set_value(data, 9, 1)
+
+
+def test_program_round_trip() -> None:
+    data = body()
+    set_value(data, 400, 99)
+    assert data[0] == 99
+    assert get_value(data, 400) == 99
+    with pytest.raises(ValueError):
+        set_value(data, 400, 100)
 
 
 def test_channel_round_trip() -> None:

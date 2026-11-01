@@ -1860,6 +1860,9 @@ class X5dedApp(App):
     def _multi_selected(self, original: bytes, number: int | None) -> None:
         if number is None:
             return
+        if 400 <= number <= 415:
+            self._multi_program_selected(original, number - 400 + 1)
+            return
         change = multi_change.MULTI_PARAM_CHANGES.get(number)
         if change is None:
             self.notify_status(f"multi parameter {number} is not mapped", refused=True)
@@ -1878,6 +1881,53 @@ class X5dedApp(App):
                 f"{change.name} ({change.minimum}-{change.maximum}):", str(current)
             ),
             lambda value: self._multi_value_chosen(original, number, change, value),
+        )
+
+    def _multi_program_selected(self, original: bytes, part: int) -> None:
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+        slots = banks.slots("A")
+        choices = [
+            f"A{slot.number:02d} {self.catalog.display_name('A', slot.program_change)}"
+            for slot in slots
+        ]
+        current = multi_change.get_value(original, 400 + part - 1)
+        current_index = (
+            current if current is not None and 0 <= current < len(choices) else 0
+        )
+        self.push_screen(
+            ChoiceScreen(
+                f"Program for Multi part {part}", choices, current=current_index
+            ),
+            lambda choice: self._multi_program_chosen(part, choice),
+        )
+
+    def _multi_program_chosen(self, part: int, program: int | None) -> None:
+        if program is None:
+            return
+        try:
+            original = self._read_multi_body()
+        except Exception as exc:
+            self.notify_status(f"multi part {part}: read failed: {exc}", refused=True)
+            return
+        new_body = bytearray(original)
+        try:
+            multi_change.set_value(new_body, 400 + part - 1, program)
+        except ValueError as exc:
+            self.notify_status(f"multi part {part}: {exc}", refused=True)
+            return
+        plan = WritePlan(
+            kind="multi",
+            target=f"Multi part {part}",
+            summary=f"set program A{program:02d}",
+            backup_path="none (not stored; lost on power-off)",
+        )
+        self.push_screen(
+            WriteConfirmScreen(plan),
+            lambda ok: self._multi_confirmed(
+                original, bytes(new_body), 400 + part - 1, program, ok=ok
+            ),
         )
 
     def _multi_value_chosen(
@@ -1966,6 +2016,12 @@ class X5dedApp(App):
 
     def _multi_done(self, original: bytes, number: int, value: int) -> None:
         self._record_write("multi", 0, original)
+        if 400 <= number <= 415:
+            self.notify_status(
+                f"Multi part {number - 399} program = A{value:02d}; "
+                "not stored, lost on power-off"
+            )
+            return
         self.notify_status(
             f"multi parameter {number} = {value} in the edit buffer; "
             "not stored, lost on power-off"

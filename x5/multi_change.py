@@ -136,6 +136,17 @@ for _part in range(16):
         range_text="bit 4",
     )
 
+for _part in range(16):
+    _add(
+        400 + _part,
+        12 * _part,
+        f"PART {_part + 1}: PROGRAM (Bank A)",
+        "byte",
+        minimum=0,
+        maximum=99,
+        range_text="Bank A 0-99",
+    )
+
 # Parameter 9 touched two bytes in the probe; keep it read-only.
 MULTI_PARAM_CHANGES[9] = ParamChange(
     9, (108, 118), "PART 10: two-byte field (unverified)", "multi", 0, 0, 0, 0, ""

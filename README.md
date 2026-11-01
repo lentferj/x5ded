@@ -344,8 +344,9 @@ What is shipped:
 - **Edit the live Multi setup.** Press `m`, or choose the **Multi (live)**
   row in the browser and press Enter. The 16 parts start collapsed; **Enter**
   expands or collapses the part under the cursor and **`c`** expands or
-  collapses all of them. Each part shows its MIDI channel and ON/OFF switch,
-  plus level, pan, transpose, detune, SEND C/D and pitch bend. `x5cli multi`
+  collapses all of them. Each part shows its MIDI channel, ON/OFF switch,
+  Bank A program, level, pan, transpose, detune, SEND C/D and pitch bend.
+  Enter on the program row opens the Bank A sound list. `x5cli multi`
   lists the 16 parts; `x5cli set-multi 1 channel 4 --allow-write` and
   `x5cli set-multi 1 switch 1 --allow-write` edit the channel/switch. The
   unit does not store Multi setups, so the change is lost on power-off.

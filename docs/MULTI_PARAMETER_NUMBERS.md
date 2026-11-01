@@ -35,9 +35,11 @@ first parameter in the row`. For example, parameter 17 is `1 + 12 × (17 −
 
 ## Editor
 
-The live editor is `x5/multi_change.py`. It edits the verified part level,
-pan, transpose, detune, SEND C/D, pitch-bend, MIDI channel and ON/OFF
-fields. Parameter numbers 0–15 and 9 stay read-only. The MIDI channel is
+The live editor is `x5/multi_change.py`. It edits the verified part Bank A
+program, level, pan, transpose, detune, SEND C/D, pitch-bend, MIDI channel
+and ON/OFF fields. The Bank A picker uses the main catalog names. Bank G
+selection is not exposed because its Multi program-byte encoding is not yet
+verified. Parameter numbers 0–15 and 9 stay read-only. The MIDI channel is
 bits 0–3 (0–15 = 1–16) and the track switch is bit 4 (0=ON, 1=OFF) of part
 byte 11. There is no store operation: the X5DR keeps Multi only in the edit
 buffer.

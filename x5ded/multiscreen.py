@@ -17,6 +17,8 @@ from textual.widgets import DataTable, Static
 
 from x5 import multi_change
 
+from .gate import EditGate
+
 __all__ = ["MultiScreen"]
 
 _FIELDS = {
@@ -41,6 +43,7 @@ class MultiScreen(ModalScreen[int | None]):
         Binding("escape", "cancel", "Cancel"),
         Binding("q", "cancel", "Cancel"),
         Binding("c", "toggle_all", "Collapse/expand all"),
+        Binding("w", "toggle_gate", "Write gate"),
     ]
 
     DEFAULT_CSS = """
@@ -58,12 +61,12 @@ class MultiScreen(ModalScreen[int | None]):
     MultiScreen DataTable { height: 1fr; }
     """
 
-    def __init__(self, body: bytes, *, allow_write: bool = False) -> None:
+    def __init__(self, body: bytes, *, gate: EditGate) -> None:
         super().__init__()
         if len(body) != 208:
             raise ValueError(f"Multi body must be 208 bytes, got {len(body)}")
         self.body = bytes(body)
-        self._allow_write = allow_write
+        self._gate = gate
         self._expanded: set[int] = set()
         self._table: DataTable[Any] | None = None
 
@@ -72,7 +75,7 @@ class MultiScreen(ModalScreen[int | None]):
             yield Static("[b]Multi parameters[/b]", classes="title")
             yield Static(
                 "enter: expand/collapse a part or edit a field · "
-                "c: collapse/expand all · esc: close",
+                "c: collapse/expand all · w: write gate · esc: close",
                 classes="hint",
             )
             table: DataTable[Any] = DataTable(id="multi-table", cursor_type="row")
@@ -88,6 +91,7 @@ class MultiScreen(ModalScreen[int | None]):
         self._rebuild()
         if self._table is not None:
             self._table.focus()
+        self._say(self._gate.describe())
 
     def _part_fields(self, part: int) -> list[int]:
         return [
@@ -160,8 +164,8 @@ class MultiScreen(ModalScreen[int | None]):
         if key is None:
             return
         key = str(key)
-        if key.startswith("field") and not self._allow_write:
-            self._say("write gate is locked; close with esc, press w, then reopen m")
+        if key.startswith("field") and not self._gate.armed:
+            self._say("write gate is locked; press w to arm it")
             return
         if key.startswith("part"):
             part = int(key[4:])
@@ -185,6 +189,13 @@ class MultiScreen(ModalScreen[int | None]):
         else:
             self._expanded = set(range(1, 17))
         self._rebuild()
+
+    def action_toggle_gate(self) -> None:
+        self._gate.toggle()
+        if self._gate.armed:
+            self._say("write gate ARMED")
+        else:
+            self._say("write gate locked")
 
     def action_cancel(self) -> None:
         self.dismiss(None)

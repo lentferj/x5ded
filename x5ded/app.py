@@ -93,6 +93,7 @@ from .choices import ChoiceScreen
 from .gate import EditGate
 from .multiscreen import MultiScreen
 from .paramsui import ParamsScreen
+from .soundpicker import SoundPickerScreen
 from .startup import StartupScreen
 
 # The legend's wrapping and the widget that draws it are the family's; see
@@ -1849,7 +1850,7 @@ class X5dedApp(App):
             self.notify_status(f"multi: {exc}", refused=True)
             return
         self.push_screen(
-            MultiScreen(original, allow_write=self._write_gate.armed),
+            MultiScreen(original, gate=self._write_gate),
             lambda number: self._multi_selected(original, number),
         )
 
@@ -1888,17 +1889,16 @@ class X5dedApp(App):
             self.notify_status("write gate is locked", refused=True)
             return
         slots = banks.slots("A")
-        choices = [
-            f"A{slot.number:02d} {self.catalog.display_name('A', slot.program_change)}"
-            for slot in slots
-        ]
         current = multi_change.get_value(original, 400 + part - 1)
         current_index = (
-            current if current is not None and 0 <= current < len(choices) else 0
+            current if current is not None and 0 <= current < len(slots) else 0
         )
         self.push_screen(
-            ChoiceScreen(
-                f"Program for Multi part {part}", choices, current=current_index
+            SoundPickerScreen(
+                slots,
+                catalog=self.catalog,
+                favorites=self.favorites,
+                current=current_index,
             ),
             lambda choice: self._multi_program_chosen(part, choice),
         )

@@ -346,7 +346,10 @@ What is shipped:
   expands or collapses the part under the cursor and **`c`** expands or
   collapses all of them. Each part shows its MIDI channel, ON/OFF switch,
   Bank A program, level, pan, transpose, detune, SEND C/D and pitch bend.
-  Enter on the program row opens the Bank A sound list. `x5cli multi`
+  Enter on the program row opens the Bank A sound list; **`F`** switches
+  between all sounds and favourites, **`V`** sets the rating filter, and
+  **`f`** toggles the favourite on the selected row. **`w`** toggles the
+  write gate inside the Multi window. `x5cli multi`
   lists the 16 parts; `x5cli set-multi 1 channel 4 --allow-write` and
   `x5cli set-multi 1 switch 1 --allow-write` edit the channel/switch. The
   unit does not store Multi setups, so the change is lost on power-off.

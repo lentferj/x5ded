@@ -1404,6 +1404,7 @@ class TestMultiEditor:
 
     async def test_locked_gate_keeps_multi_open_and_says_why(self, tmp_path):
         from x5ded.multiscreen import MultiScreen
+        from x5ded.soundpicker import SoundPickerScreen
 
         device = self._MultiFakeDevice()
         app = X5dedApp(device, catalog=cat.empty(), allow_write=False)
@@ -1429,6 +1430,21 @@ class TestMultiEditor:
             status = str(app.screen.query_one("#multi-status", Static).content)
             assert "write gate is locked" in status.lower()
             assert device.writes == []
+            await pilot.press("w")
+            await _settle(pilot)
+            status = str(app.screen.query_one("#multi-status", Static).content)
+            assert "armed" in status.lower()
+            table = app.screen.query_one("#multi-table", DataTable)
+            row = next(
+                index
+                for index in range(table.row_count)
+                if table.get_cell_at((index, 0)) == "400"
+            )
+            table.move_cursor(row=row)
+            await pilot.pause()
+            await pilot.press("enter")
+            await _settle(pilot)
+            assert isinstance(app.screen, SoundPickerScreen)
 
     async def test_channel_and_switch_edits_share_byte_11(self, tmp_path, monkeypatch):
         from x5ded.multiscreen import MultiScreen
@@ -1471,8 +1487,8 @@ class TestMultiEditor:
         assert device.body[11] == 0x13  # channel 4, switch OFF
 
     async def test_program_picker_sets_part_program(self, tmp_path, monkeypatch):
-        from x5ded.choices import ChoiceScreen
         from x5ded.multiscreen import MultiScreen
+        from x5ded.soundpicker import SoundPickerScreen
         from x5ded.writeui import WriteConfirmScreen
 
         device = self._MultiFakeDevice()
@@ -1488,7 +1504,7 @@ class TestMultiEditor:
             await _settle(pilot)
             app.screen.dismiss(400)  # part 1 program
             await _settle(pilot)
-            assert isinstance(app.screen, ChoiceScreen)
+            assert isinstance(app.screen, SoundPickerScreen)
             app.screen.dismiss(12)
             await _settle(pilot)
             assert isinstance(app.screen, WriteConfirmScreen)

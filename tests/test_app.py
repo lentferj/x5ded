@@ -49,6 +49,17 @@ class TestStartup:
             assert app.query_one("#bank-table").row_count == 3
             assert app.query_one("#slot-table").row_count == 100
 
+    async def test_legend_does_not_take_over_the_window(self, app):
+        from x5ded.app import KeyHints
+
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            hints = app.query_one(KeyHints)
+            panes = app.query_one("#panes")
+            assert hints.size.height <= 8
+            assert panes.size.height > hints.size.height
+
 
 class TestCursorIsSilent:
     """The property that decides whether this can sit open next to a

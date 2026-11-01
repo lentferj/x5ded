@@ -451,6 +451,17 @@ class X5dedApp(App):
         self._read_all_banks()
         # Offer to scan for names if there is no catalog at all
         self.set_timer(0.6, self._maybe_offer_scan)
+        # KeyHints renders in on_mount before the first layout has given it a
+        # real width. At width 0 it wraps to a very tall block; only a later
+        # resize corrects it. Re-render after the first layout so the opening
+        # frame already has the legend at its proper height.
+        self.call_after_refresh(self._refresh_legend)
+
+    def _refresh_legend(self) -> None:
+        """Re-wrap the legend once its real width is known."""
+        hints = self.query_one(KeyHints)
+        hints.on_resize()
+        hints.refresh(layout=True)
 
     # --- restoring and refreshing names --------------------------------------
 

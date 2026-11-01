@@ -287,6 +287,8 @@ conversations interleaved on one cable, and neither gets a clean answer.
 
 **You do not have to do this step.** As the browser comes up it asks the unit
 for Bank A and the Combinations in the background — silently, in one message
+each. While that is running, a modal progress bar shows which bank is being
+read and how far it has got; the browser is not usable until it finishes.
 each, selecting nothing — and the names appear in place a moment later. Press
 `r` on any bank to ask again now.
 

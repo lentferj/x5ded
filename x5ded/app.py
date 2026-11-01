@@ -93,6 +93,7 @@ from .choices import ChoiceScreen
 from .gate import EditGate
 from .multiscreen import MultiScreen
 from .paramsui import ParamsScreen
+from .startup import StartupScreen
 
 # The legend's wrapping and the widget that draws it are the family's; see
 # src/vinsynlib/keys.py and src/vinsynlib/ui/hints.py, which carry the
@@ -278,6 +279,7 @@ class X5dedApp(App):
         #: line so "the unit refused" is never silently the same screen as
         #: "we asked and it answered".
         self._startup_read = "none"
+        self._startup_screen: StartupScreen | None = None
         #: Scan state
         self._scanning = False
         self._scan_cancel = threading.Event()
@@ -495,6 +497,9 @@ class X5dedApp(App):
             return
         self._starting = True
         self._startup_read = "pending"
+        readable = [b for b in banks.bank_ids() if b != "G"]
+        self._startup_screen = StartupScreen(len(readable))
+        self.push_screen(self._startup_screen)
         self._read_all_worker()
 
     @work(thread=True)
@@ -502,11 +507,15 @@ class X5dedApp(App):
         """**MIDI only** -- names, tables and disk are touched on the main thread."""
         got: List[str] = []
         refused: List[str] = []
-        for bank_id in banks.bank_ids():
-            # G is General MIDI and has no dump; asking would draw a refusal
-            # the user cannot act on. `r` says the same thing in words.
-            if bank_id == "G":
-                continue
+        readable = [b for b in banks.bank_ids() if b != "G"]
+        for index, bank_id in enumerate(readable):
+            label = banks.bank(bank_id).label
+            self.call_from_thread(
+                self._startup_progress,
+                index,
+                len(readable),
+                f"Reading {label}…",
+            )
             try:
                 with self._busy_gate, self._lock:
                     names = self.device.read_bank_names(bank_id)
@@ -514,9 +523,15 @@ class X5dedApp(App):
                 continue
             except Exception as exc:
                 refused.append(f"{bank_id}: {exc}")
-                continue
-            self.call_from_thread(self._adopt, bank_id, names)
-            got.append(bank_id)
+            else:
+                self.call_from_thread(self._adopt, bank_id, names)
+                got.append(bank_id)
+            self.call_from_thread(
+                self._startup_progress,
+                index + 1,
+                len(readable),
+                f"Read {label}",
+            )
         self.call_from_thread(self._startup_done, got, refused)
 
     def _has_cached_names(self) -> bool:
@@ -544,8 +559,16 @@ class X5dedApp(App):
             for b in stale
         )
 
+    def _startup_progress(self, done: int, total: int, line: str) -> None:
+        if self._startup_screen is not None:
+            self._startup_screen.set_progress(done, line)
+
     def _startup_done(self, got: List[str], refused: List[str]) -> None:
         self._starting = False
+        screen = self._startup_screen
+        self._startup_screen = None
+        if screen is not None and self.screen is screen:
+            screen.dismiss(None)
         stale = (
             " -- showing the names saved last time"
             if self._has_cached_names()

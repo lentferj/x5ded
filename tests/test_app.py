@@ -1318,7 +1318,7 @@ class TestMultiEditor:
     async def test_multi_level_edit_writes_and_records_undo(
         self, tmp_path, monkeypatch
     ):
-        from x5ded.paramsui import ParamsScreen
+        from x5ded.multiscreen import MultiScreen
         from x5ded.writeui import WriteConfirmScreen
 
         device = self._MultiFakeDevice()
@@ -1327,7 +1327,9 @@ class TestMultiEditor:
             await pilot.pause()
             await pilot.press("m")
             await _settle(pilot)
-            assert isinstance(app.screen, ParamsScreen)
+            assert isinstance(app.screen, MultiScreen)
+            app.screen.action_toggle_all()
+            await _settle(pilot)
             app.screen.dismiss(16)
             await _settle(pilot)
             app.screen.dismiss("100")
@@ -1346,7 +1348,7 @@ class TestMultiEditor:
         assert record.payload == ("multi", 0, original)
 
     async def test_multi_rejects_read_only_field(self, tmp_path):
-        from x5ded.paramsui import ParamsScreen
+        from x5ded.multiscreen import MultiScreen
 
         device = self._MultiFakeDevice()
         app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
@@ -1354,12 +1356,50 @@ class TestMultiEditor:
             await pilot.pause()
             await pilot.press("m")
             await _settle(pilot)
-            assert isinstance(app.screen, ParamsScreen)
+            assert isinstance(app.screen, MultiScreen)
             app.screen.dismiss(0)
             await _settle(pilot)
             status = str(app.query_one("#status", Static).content)
             assert "read-only" in status.lower()
             assert device.writes == []
+
+    async def test_enter_expands_and_collapses_one_part(self, tmp_path):
+        from x5ded.multiscreen import MultiScreen
+
+        device = self._MultiFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("m")
+            await _settle(pilot)
+            assert isinstance(app.screen, MultiScreen)
+            table = app.screen.query_one("#multi-table", DataTable)
+            assert table.row_count == 16
+            await pilot.press("enter")
+            await _settle(pilot)
+            assert table.row_count == 16 + 7
+            await pilot.press("enter")
+            await _settle(pilot)
+            assert table.row_count == 16
+
+    async def test_multi_starts_collapsed_and_c_toggles_all(self, tmp_path):
+        from x5ded.multiscreen import MultiScreen
+
+        device = self._MultiFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("m")
+            await _settle(pilot)
+            assert isinstance(app.screen, MultiScreen)
+            table = app.screen.query_one("#multi-table", DataTable)
+            assert table.row_count == 16
+            app.screen.action_toggle_all()
+            await _settle(pilot)
+            assert table.row_count == 16 + 16 * 7
+            app.screen.action_toggle_all()
+            await _settle(pilot)
+            assert table.row_count == 16
 
 
 class TestFxEditor:

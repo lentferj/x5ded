@@ -91,6 +91,7 @@ from x5ded.writeui import WriteConfirmScreen, WritePlan
 from .buildinfo import build_epilog, build_line
 from .choices import ChoiceScreen
 from .gate import EditGate
+from .multiscreen import MultiScreen
 from .paramsui import ParamsScreen
 
 # The legend's wrapping and the widget that draws it are the family's; see
@@ -1798,19 +1799,8 @@ class X5dedApp(App):
         except Exception as exc:
             self.notify_status(f"multi: {exc}", refused=True)
             return
-        rows = [
-            (
-                number,
-                change.name,
-                "read-only"
-                if (value := multi_change.get_value(original, number)) is None
-                else str(value),
-                f"{change.minimum}-{change.maximum}",
-            )
-            for number, change in multi_change.MULTI_PARAM_CHANGES.items()
-        ]
         self.push_screen(
-            ParamsScreen(rows, title="Multi parameters"),
+            MultiScreen(original),
             lambda number: self._multi_selected(original, number),
         )
 

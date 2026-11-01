@@ -338,9 +338,11 @@ What is shipped:
   last mode it requested. `x5cli mode combi`, `x5cli mode pro` and
   `x5cli mode multi` do the same remotely. A mode change can discard an
   unsaved edit buffer on the unit; it does not store anything.
-- **Edit the live Multi setup.** Press `m`, choose a verified part field and
-  enter a value. `x5cli multi` lists the 16 parts; `x5cli set-multi 1 level
-  100 --allow-write` writes one. The unit does not store Multi setups, so the
+- **Edit the live Multi setup.** Press `m`. The 16 parts start collapsed;
+  **Enter** expands or collapses the part under the cursor and **`c`**
+  expands or collapses all of them. Choose a verified field and enter a
+  value. `x5cli multi` lists the 16 parts; `x5cli set-multi 1 level 100
+  --allow-write` writes one. The unit does not store Multi setups, so the
   change is lost on power-off.
 - **Edit FX parameters.** Press `x` on a Bank A or C slot, choose a verified
   effect row and enter a value. `x5cli fx A 12` lists the rows;

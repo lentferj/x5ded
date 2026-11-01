@@ -44,6 +44,22 @@ def app():
 
 
 class TestStartup:
+    async def test_catalog_paints_before_the_background_read(self, tmp_path):
+        """The first frame has catalog names; no startup modal blocks it."""
+        device = _GatedDevice()
+        app = X5dedApp(
+            device,
+            catalog=cat.Catalog([cat.Entry("A", 0, "Book Name")]),
+            live_path=str(tmp_path / "live-names.json"),
+        )
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert app.screen.__class__.__name__ == "Screen"
+            table = app.query_one("#slot-table", DataTable)
+            assert table.get_cell_at((0, 2)) == "Book Name"
+            device.gate.set()
+            await _settle(pilot)
+
     async def test_both_panes_fill(self, app):
         async with app.run_test() as pilot:
             await pilot.pause()

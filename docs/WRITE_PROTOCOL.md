@@ -49,6 +49,12 @@ G129–G136 are CC#0=62 with drum program numbers G129:0, G130:16, G131:25,
 G132:32, G133:40, G134:64, G135:24, G136:48 (transcribed exactly, including
 the non-monotonic G133/G135). Combinations send a bare Program Change.
 
+**The unit must be willing to receive Bank Select.** Global 2C MIDI FILTER
+PRG set to NUM receives Program Change but ignores Bank Select (the symptom
+is PC numbers landing in the current bank, e.g. drum PCs 0/16/32/48 playing
+melodic G01/G17/G33/G49); set it to ENA. The X5DR also ignores both message
+types while in Program Edit mode.
+
 ### Status Reply Codes (from manual pp. 176–177, 180)
 
 | Code | Name | Meaning |

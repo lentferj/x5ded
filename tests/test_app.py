@@ -1402,6 +1402,34 @@ class TestMultiEditor:
                 f"got {hex(device.body[11])}"
             )
 
+    async def test_locked_gate_keeps_multi_open_and_says_why(self, tmp_path):
+        from x5ded.multiscreen import MultiScreen
+
+        device = self._MultiFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=False)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("m")
+            await _settle(pilot)
+            assert isinstance(app.screen, MultiScreen)
+            app.screen.action_toggle_all()
+            await _settle(pilot)
+            table = app.screen.query_one("#multi-table", DataTable)
+            table.focus()
+            row = next(
+                index
+                for index in range(table.row_count)
+                if table.get_cell_at((index, 0)) == "400"
+            )
+            table.move_cursor(row=row)
+            await pilot.pause()
+            await pilot.press("enter")
+            await _settle(pilot)
+            assert isinstance(app.screen, MultiScreen)
+            status = str(app.screen.query_one("#multi-status", Static).content)
+            assert "write gate is locked" in status.lower()
+            assert device.writes == []
+
     async def test_channel_and_switch_edits_share_byte_11(self, tmp_path, monkeypatch):
         from x5ded.multiscreen import MultiScreen
         from x5ded.writeui import WriteConfirmScreen

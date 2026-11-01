@@ -51,14 +51,19 @@ class MultiScreen(ModalScreen[int | None]):
     }
     MultiScreen .title { margin-bottom: 1; }
     MultiScreen .hint { margin-bottom: 1; color: $text-secondary; }
+    MultiScreen .status { height: auto; color: $text; padding: 0 1; }
+    MultiScreen .status.refused {
+        background: $error; color: $text; text-style: bold;
+    }
     MultiScreen DataTable { height: 1fr; }
     """
 
-    def __init__(self, body: bytes) -> None:
+    def __init__(self, body: bytes, *, allow_write: bool = False) -> None:
         super().__init__()
         if len(body) != 208:
             raise ValueError(f"Multi body must be 208 bytes, got {len(body)}")
         self.body = bytes(body)
+        self._allow_write = allow_write
         self._expanded: set[int] = set()
         self._table: DataTable[Any] | None = None
 
@@ -77,6 +82,7 @@ class MultiScreen(ModalScreen[int | None]):
             table.add_column("range", key="range")
             self._table = table
             yield table
+            yield Static("", id="multi-status", classes="status")
 
     def on_mount(self) -> None:
         self._rebuild()
@@ -154,6 +160,9 @@ class MultiScreen(ModalScreen[int | None]):
         if key is None:
             return
         key = str(key)
+        if key.startswith("field") and not self._allow_write:
+            self._say("write gate is locked; close with esc, press w, then reopen m")
+            return
         if key.startswith("part"):
             part = int(key[4:])
             if part in self._expanded:
@@ -163,6 +172,12 @@ class MultiScreen(ModalScreen[int | None]):
             self._rebuild(keep=key)
         elif key.startswith("field"):
             self.dismiss(int(key[5:]))
+
+    def _say(self, message: str) -> None:
+        try:
+            self.query_one("#multi-status", Static).update(message)
+        except Exception:
+            pass
 
     def action_toggle_all(self) -> None:
         if len(self._expanded) == 16:

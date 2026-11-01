@@ -1849,7 +1849,7 @@ class X5dedApp(App):
             self.notify_status(f"multi: {exc}", refused=True)
             return
         self.push_screen(
-            MultiScreen(original),
+            MultiScreen(original, allow_write=self._write_gate.armed),
             lambda number: self._multi_selected(original, number),
         )
 

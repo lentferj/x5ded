@@ -317,28 +317,46 @@ class FakeOut:
 
 
 class TestSelect:
-    def test_a_program_sends_bank_select_then_pc(self) -> None:
-        from x5 import banks
+    def _bridge(self):
+        from x5 import messages as m
 
         bridge = b.X5Bridge.__new__(b.X5Bridge)
         bridge.channel = 0
         bridge.timeout = 0.01
         out = FakeOut()
         bridge._out = out
+        modes: list[int] = []
+
+        def fake_request(outgoing, wanted, *, timeout=None):
+            packet = m.parse(outgoing)
+            assert packet is not None
+            assert packet.function == m.Function.MODE_CHANGE
+            modes.append(packet.payload[0])
+            return m.Packet(
+                channel=0, function=m.Function.DATA_LOAD_COMPLETED, payload=b""
+            )
+
+        bridge.request = fake_request  # type: ignore[method-assign]
+        return bridge, out, modes
+
+    def test_a_program_switches_to_program_mode_then_selects(self) -> None:
+        from x5 import banks
+        from x5 import messages as m
+
+        bridge, out, modes = self._bridge()
         slot = banks.slot("A", 7)
         bridge.select(slot)
+        assert modes == [m.Mode.PROGRAM]
         assert out.sent == [[0xB0, 0x00, 0x00], [0xB0, 0x20, 0x00], [0xC0, 0x07]]
 
     def test_g_melodic_sends_bank_select_then_pc(self) -> None:
         from x5 import banks
+        from x5 import messages as m
 
-        bridge = b.X5Bridge.__new__(b.X5Bridge)
-        bridge.channel = 0
-        bridge.timeout = 0.01
-        out = FakeOut()
-        bridge._out = out
+        bridge, out, modes = self._bridge()
         slot = banks.by_number("G", 1)
         bridge.select(slot)
+        assert modes == [m.Mode.PROGRAM]
         assert out.sent == [
             [0xB0, 0x00, 0x38],
             [0xB0, 0x20, 0x00],
@@ -348,11 +366,7 @@ class TestSelect:
     def test_g129_and_g135(self) -> None:
         from x5 import banks
 
-        bridge = b.X5Bridge.__new__(b.X5Bridge)
-        bridge.channel = 0
-        bridge.timeout = 0.01
-        out = FakeOut()
-        bridge._out = out
+        bridge, out, _modes = self._bridge()
         slot = banks.by_number("G", 129)
         bridge.select(slot)
         assert out.sent == [[0xB0, 0x00, 0x3E], [0xB0, 0x20, 0x00], [0xC0, 0x00]]
@@ -362,14 +376,25 @@ class TestSelect:
         bridge.select(slot)
         assert out.sent == [[0xB0, 0x00, 0x3E], [0xB0, 0x20, 0x00], [0xC0, 0x18]]
 
-    def test_combination_bare_pc_only(self) -> None:
+    def test_combination_switches_to_combi_mode_then_bare_pc(self) -> None:
         from x5 import banks
+        from x5 import messages as m
 
-        bridge = b.X5Bridge.__new__(b.X5Bridge)
-        bridge.channel = 0
-        bridge.timeout = 0.01
-        out = FakeOut()
-        bridge._out = out
+        bridge, out, modes = self._bridge()
         slot = banks.slot("C", 5)
         bridge.select(slot)
+        assert modes == [m.Mode.COMBINATION]
         assert out.sent == [[0xC0, 0x05]]
+
+    def test_refused_mode_switch_sends_nothing_audible(self) -> None:
+        from x5 import banks
+
+        bridge, out, _modes = self._bridge()
+
+        def refuse(*args, **kwargs):
+            raise TimeoutError("fake silence")
+
+        bridge.request = refuse  # type: ignore[method-assign]
+        with pytest.raises(TimeoutError):
+            bridge.select(banks.slot("A", 7))
+        assert out.sent == []

@@ -41,10 +41,11 @@ unit anything -- rather than opening on numbers and repainting itself a
 moment later, which reads as a glitch. A refusal keeps the cached names and
 says so; it never blanks them.
 
-**A program change is not a bank change.** The X5D's banks are chosen on the
-unit, not by Bank Select, and a freshly powered X5D sits in Bank G whatever
-a sequencer sends. So Enter sends a program change and says which bank it
-assumed, rather than claiming to have selected something it cannot reach.
+**Enter also selects the bank.** The X5D sits in Bank G when freshly powered,
+whatever a sequencer sends. So Enter first switches the unit to the matching
+play mode, then sends Bank Select plus the Program Change (Bank A: CC#0=0,
+Bank G melodic: CC#0=56, drums G129-136: CC#0=62); combinations use a bare
+Program Change in Combination Play mode.
 """
 
 from __future__ import annotations
@@ -2115,11 +2116,11 @@ x5ded reads every bank it can be asked for as it starts, in the background
 and silently, and keeps what it read for next time — so the names are usually
 already on screen when you arrive. `r` re-reads one bank now.
 
-**A program change is not a bank change.** The X5D's banks are chosen on the
-unit, not over MIDI, and a freshly powered X5D sits in Bank G whatever a
-sequencer sends. So "my sequencer only plays GM sounds" is the expected
-behaviour of an X5D nobody has switched to Bank A -- not a fault. x5ded
-sends the program change and says which bank it assumed.
+**Enter also selects the bank.** The X5D sits in Bank G when freshly powered,
+whatever a sequencer sends. So Enter first switches the unit to the matching
+play mode, then sends Bank Select plus the Program Change (Bank A: CC#0=0,
+Bank G melodic: CC#0=56, drums G129-136: CC#0=62); combinations use a bare
+Program Change in Combination Play mode.
 
 Moving the cursor sends nothing at all.
 """

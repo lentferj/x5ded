@@ -42,7 +42,7 @@ The combination write path is verified on C99 (2026-10-31). The Multi write path
 
 ## Bank Select on program selection (Enter)
 
-Enter sends Control Change Bank Select before the Program Change, per the
+Enter switches the unit to the matching play mode (Program Play for Bank A/G, Combination Play for combinations), then sends Control Change Bank Select before the Program Change, per the
 Owner's Manual "MIDI Bank Select" table: Bank A is CC#0=0/CC#32=0 with PC
 0–99; Bank G melodic (G01–G128) is CC#0=56 with PC 0–127; the drum kits
 G129–G136 are CC#0=62 with drum program numbers G129:0, G130:16, G131:25,

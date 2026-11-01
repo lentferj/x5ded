@@ -685,13 +685,19 @@ class X5Bridge:
     def select(self, entry: banks.Slot, *, channel: Optional[int] = None) -> None:
         """Select a program or combination. **This changes the sound.**
 
-        Bank Select (CC#0/CC#32) is sent for programs per the Owner's Manual
-        table before the Program Change. Combinations use a bare Program
-        Change.
+        The unit is switched to the matching play mode first, since it does
+        not report its mode: Program Play (2) for Bank A/G, Combination Play
+        (0) for combinations. Then Bank Select (CC#0/CC#32) is sent for
+        programs per the Owner's Manual table before the Program Change.
+        Combinations use a bare Program Change. A refused mode switch aborts
+        before anything audible is sent.
         """
         target = self.channel if channel is None else channel
         if not 0 <= target <= 15:
             raise ValueError(f"channel {target} is outside 0-15")
+        self._set_mode(
+            m.Mode.PROGRAM if entry.bank.kind == "program" else m.Mode.COMBINATION
+        )
         sel = banks.bank_select(entry)
         if sel is None:
             self._out.send_message([0xC0 | target, entry.program_change])

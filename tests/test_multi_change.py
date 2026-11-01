@@ -97,8 +97,10 @@ def test_program_round_trip() -> None:
     set_value(data, 400, 99)
     assert data[0] == 99
     assert get_value(data, 400) == 99
+    set_value(data, 400, 127)
+    assert data[0] == 127
     with pytest.raises(ValueError):
-        set_value(data, 400, 100)
+        set_value(data, 400, 128)
 
 
 def test_channel_round_trip() -> None:

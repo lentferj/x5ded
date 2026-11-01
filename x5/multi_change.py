@@ -140,11 +140,11 @@ for _part in range(16):
     _add(
         400 + _part,
         12 * _part,
-        f"PART {_part + 1}: PROGRAM (Bank A)",
+        f"PART {_part + 1}: PROGRAM",
         "byte",
         minimum=0,
-        maximum=99,
-        range_text="Bank A 0-99",
+        maximum=127,
+        range_text="0-127; bank follows the channel Bank Select",
     )
 
 # Parameter 9 touched two bytes in the probe; keep it read-only.

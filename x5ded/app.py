@@ -1889,6 +1889,8 @@ class X5dedApp(App):
             self.notify_status("write gate is locked", refused=True)
             return
         slots = banks.slots("A")
+        # Add Bank G slots (first 128, excluding drum kits G129-G136)
+        slots_g = banks.slots("G")[:128]
         current = multi_change.get_value(original, 400 + part - 1)
         current_index = (
             current if current is not None and 0 <= current < len(slots) else 0
@@ -1899,13 +1901,22 @@ class X5dedApp(App):
                 catalog=self.catalog,
                 favorites=self.favorites,
                 current=current_index,
+                slots_g=slots_g,
             ),
             lambda choice: self._multi_program_chosen(part, choice),
         )
 
-    def _multi_program_chosen(self, part: int, program: int | None) -> None:
-        if program is None:
+    def _multi_program_chosen(
+        self, part: int, choice: tuple[str, int] | int | None
+    ) -> None:
+        if choice is None:
             return
+        # Handle backward compatibility: old code passed just int
+        if isinstance(choice, int):
+            bank_id = "A"
+            program = choice
+        else:
+            bank_id, program = choice
         try:
             original = self._read_multi_body()
         except Exception as exc:
@@ -1920,7 +1931,9 @@ class X5dedApp(App):
         plan = WritePlan(
             kind="multi",
             target=f"Multi part {part}",
-            summary=f"set program A{program:02d}",
+            summary=f"set program {bank_id}{program:02d}"
+            if bank_id == "G"
+            else f"set program A{program:02d}",
             backup_path="none (not stored; lost on power-off)",
         )
         self.push_screen(

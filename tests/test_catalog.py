@@ -245,3 +245,20 @@ class TestKeyHelpers:
             assert isinstance(r[0], str)
             assert isinstance(r[1], int)
             assert isinstance(r[2], str)
+
+
+class TestBankGGmFallback:
+    def test_empty_catalog_gm_fallback(self):
+        catalog = cat.empty()
+        assert catalog.display_name("G", 0) == "Acoustic Grand Piano"
+        assert catalog.display_name("G", 135) == "Orch Kit"
+
+    def test_live_name_wins_over_gm_fallback(self):
+        catalog = cat.empty()
+        catalog.set_live_name("G", 0, "My Custom Piano")
+        assert catalog.display_name("G", 0) == "My Custom Piano"
+
+    def test_gm_fallback_false_gives_empty(self):
+        catalog = cat.Catalog(gm_fallback=False)
+        assert catalog.display_name("G", 0) == ""
+        assert catalog.display_name("G", 135) == ""

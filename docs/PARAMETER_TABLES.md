@@ -190,7 +190,7 @@ Source: TABLE 4 itself is not shown as a readable table on pages 180-184. Field 
 
 | Part byte | Width | Name | Value range / encoding | Confidence |
 |-----------|-------|------|------------------------|------------|
-| 0 | 1 | PROGRAM NO. | Bank A 0-99 (exposed); Bank G encoding unverified | likely (page 183 cross-ref: `00+12n`) |
+| 0 | 1 | PROGRAM NO. | 0-127; bank follows the part channel Bank Select | likely (page 183 cross-ref: `00+12n`) |
 | 1 | 1 | LEVEL | — | likely (page 183 cross-ref: `01+12n`) |
 | 2 | 1 | TRANSPOSE | — | likely (page 183 cross-ref: `02+12n`) |
 | 3 | 1 | DETUNE | — | likely (page 183 cross-ref: `03+12n`) |

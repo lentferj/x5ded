@@ -44,6 +44,8 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from vinsynlib.catalog import make_key, split_key
 
+from x5 import gm
+
 __all__ = [
     "Entry",
     "Staleness",
@@ -144,7 +146,12 @@ class Catalog:
     """Printed names, plus whatever has been read from a unit."""
 
     def __init__(
-        self, entries: Iterable[Entry] = (), *, source: str = "", generated: str = ""
+        self,
+        entries: Iterable[Entry] = (),
+        *,
+        source: str = "",
+        generated: str = "",
+        gm_fallback: bool = True,
     ) -> None:
         self._entries: Dict[str, Entry] = {}
         for entry in entries:
@@ -155,6 +162,7 @@ class Catalog:
         self._stale: set = set()
         self.source = source
         self.generated = generated
+        self.gm_fallback = gm_fallback
 
     # --- printed ------------------------------------------------------------
 
@@ -355,7 +363,14 @@ class Catalog:
         live = self.live_name(bank_id, program_change)
         if live is not None:
             return live
-        return self.name(bank_id, program_change) or ""
+        printed = self.name(bank_id, program_change)
+        if printed:
+            return printed
+        if bank_id == "G" and self.gm_fallback:
+            fallback = gm.name(bank_id, program_change)
+            if fallback is not None:
+                return fallback
+        return ""
 
     # --- search -------------------------------------------------------------
 

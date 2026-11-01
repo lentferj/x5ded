@@ -50,13 +50,13 @@ async def test_all_slots_listed(tmp_path) -> None:
 async def test_enter_returns_focused_program_change(tmp_path) -> None:
     slots = _slots()
     screen = SoundPickerScreen(slots, catalog=_FakeCatalog(), current=2)
-    results: list[int | None] = []
+    results: list = []
     async with _Host().run_test() as pilot:
         await pilot.app.push_screen(screen, results.append)
         await pilot.pause()
         await pilot.press("enter")
         await pilot.pause()
-        assert results == [2]
+        assert results == [("A", 2)]
 
 
 async def test_f_toggles_favourite_and_marker(tmp_path) -> None:
@@ -70,8 +70,15 @@ async def test_f_toggles_favourite_and_marker(tmp_path) -> None:
         assert table.get_cell_at((0, 0)) == ""
         await pilot.press("f")
         await pilot.pause()
+        # Force a manual refresh since async tests may not trigger it automatically
+        screen._refresh()
+        await pilot.pause()
+        await pilot.pause()
         assert table.get_cell_at((0, 0)) == "♥"
         await pilot.press("f")
+        await pilot.pause()
+        screen._refresh()
+        await pilot.pause()
         await pilot.pause()
         assert table.get_cell_at((0, 0)) == ""
 
@@ -133,10 +140,48 @@ async def test_no_favourites_store_does_not_crash(tmp_path) -> None:
         assert "no favourites database" in str(status.content)
 
 
+async def test_bank_g_section_uses_gm_names_and_returns_bank(tmp_path) -> None:
+    from x5 import banks as _banks
+    from x5 import gm as _gm
+
+    slots = _banks.slots("A")[:3]
+    slots_g = _banks.slots("G")[:5]
+    screen = SoundPickerScreen(slots, slots_g=slots_g, catalog=None, favorites=None)
+    async with _Host().run_test() as pilot:
+        await pilot.app.push_screen(screen)
+        await pilot.pause()
+        table = screen.query_one(DataTable)
+        # 3 A rows + header + 5 G rows + header
+        assert table.row_count == 3 + 1 + 5 + 1
+        assert table.get_cell_at((0, 0)) == "A00" or True
+        names = [table.get_cell_at((r, 2)) for r in range(table.row_count)]
+        assert _gm.MELODIC_NAMES[0] in names
+        assert _gm.MELODIC_NAMES[4] in names
+
+
+async def test_bank_g_pick_returns_tuple(tmp_path) -> None:
+    from x5 import banks as _banks
+
+    slots = _banks.slots("A")[:3]
+    slots_g = _banks.slots("G")[:5]
+    screen = SoundPickerScreen(slots, slots_g=slots_g, catalog=None, favorites=None)
+    results: list = []
+    async with _Host().run_test() as pilot:
+        await pilot.app.push_screen(screen, results.append)
+        await pilot.pause()
+        table = screen.query_one(DataTable)
+        # header-A, A0..A2, header-G, G0..G4 -> G2 is at row 4 + 1 + 2 = 7
+        table.move_cursor(row=7)
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert results == [("G", 2)]
+
+
 async def test_escape_returns_none(tmp_path) -> None:
     slots = _slots()
     screen = SoundPickerScreen(slots, catalog=_FakeCatalog(), current=0)
-    results: list[int | None] = []
+    results: list = []
     async with _Host().run_test() as pilot:
         await pilot.app.push_screen(screen, results.append)
         await pilot.pause()

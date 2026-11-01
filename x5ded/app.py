@@ -65,7 +65,6 @@ from vinsynlib import cli as vincli
 from vinsynlib.keys import wrap_blocks  # re-exported: it is in __all__
 from vinsynlib.ui.hints import KeyHints
 from vinsynlib.ui.modals import (
-    ChoiceScreen,
     RatingFilter,
     RatingFilterScreen,
     SearchScreen,
@@ -90,6 +89,7 @@ from x5ded.scan import SCAN_OFFER, ScanOfferScreen, ScanScreen
 from x5ded.writeui import WriteConfirmScreen, WritePlan
 
 from .buildinfo import build_epilog, build_line
+from .choices import ChoiceScreen
 from .gate import EditGate
 from .paramsui import ParamsScreen
 

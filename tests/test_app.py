@@ -26,6 +26,7 @@ from x5 import banks, livenames
 from x5 import catalog as cat
 from x5 import messages as m
 from x5ded.app import X5dedApp
+from x5ded.choices import ChoiceScreen as LocalChoiceScreen
 from x5ded.demo import DemoDevice
 
 pytestmark = pytest.mark.asyncio
@@ -500,7 +501,7 @@ class TestChannelPickerUsesChoiceScreen:
             await pilot.pause()
             await pilot.press("c")
             await pilot.pause()
-            assert isinstance(app.screen, vinsynlib_modals.ChoiceScreen)
+            assert isinstance(app.screen, LocalChoiceScreen)
 
     async def test_choice_sets_channel_by_index(self, app):
         async with app.run_test() as pilot:
@@ -508,7 +509,7 @@ class TestChannelPickerUsesChoiceScreen:
             await pilot.press("c")
             await pilot.pause()
             screen = app.screen
-            assert isinstance(screen, vinsynlib_modals.ChoiceScreen)
+            assert isinstance(screen, LocalChoiceScreen)
             screen._current = 4
             screen.action_confirm()
             await pilot.pause()
@@ -521,7 +522,7 @@ class TestChannelPickerUsesChoiceScreen:
             await pilot.press("c")
             await pilot.pause()
             screen = app.screen
-            assert isinstance(screen, vinsynlib_modals.ChoiceScreen)
+            assert isinstance(screen, LocalChoiceScreen)
             screen.action_cancel()
             await pilot.pause()
             assert app._channel() == original
@@ -604,7 +605,7 @@ class TestRatingsAndFilter:
             await pilot.pause()
             await pilot.press("asterisk")
             await pilot.pause()
-            assert isinstance(app.screen, vinsynlib_modals.ChoiceScreen)
+            assert isinstance(app.screen, LocalChoiceScreen)
             screen = app.screen
             screen._current = 4
             screen.action_confirm()
@@ -1213,7 +1214,7 @@ class TestModePicker:
             await pilot.pause()
             await pilot.press("M")
             await _settle(pilot)
-            assert isinstance(app.screen, vinsynlib_modals.ChoiceScreen)
+            assert isinstance(app.screen, LocalChoiceScreen)
 
     async def test_choosing_multi_calls_switch_mode_4(self, tmp_path):
         device = self._ModeFakeDevice()
@@ -1222,7 +1223,7 @@ class TestModePicker:
             await pilot.pause()
             await pilot.press("M")
             await _settle(pilot)
-            assert isinstance(app.screen, vinsynlib_modals.ChoiceScreen)
+            assert isinstance(app.screen, LocalChoiceScreen)
             app.screen.dismiss(2)
             await _settle(pilot)
             await _settle(pilot)
@@ -1230,6 +1231,32 @@ class TestModePicker:
             assert app._unit_mode == m.Mode.MULTI
             status = str(app.query_one("#status", Static).content)
             assert "requested multi mode" in status.lower()
+
+    async def test_arrow_keys_keep_marker_with_the_focused_row(self, tmp_path):
+        device = self._ModeFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty())
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("M")
+            await _settle(pilot)
+            table = app.screen.query_one("#choice-table")
+            assert table.cursor_row == 1
+            await pilot.press("down")
+            await _settle(pilot)
+            assert table.cursor_row == 2
+            assert table.get_cell_at((2, 0)) == "[x]"
+            assert table.get_cell_at((1, 0)) == "[ ]"
+            await pilot.press("up")
+            await _settle(pilot)
+            assert table.cursor_row == 1
+            assert table.get_cell_at((1, 0)) == "[x]"
+            assert table.get_cell_at((2, 0)) == "[ ]"
+            await pilot.press("down")
+            await _settle(pilot)
+            await pilot.press("enter")
+            await _settle(pilot)
+            await _settle(pilot)
+            assert device.mode_calls == [m.Mode.MULTI]
 
     async def test_choosing_combination_calls_switch_mode_0(self, tmp_path):
         device = self._ModeFakeDevice()
@@ -1256,7 +1283,7 @@ class TestModePicker:
                 status = str(app.query_one("#status", Static).content)
                 assert "busy" in status.lower()
                 assert device.mode_calls == []
-                assert not isinstance(app.screen, vinsynlib_modals.ChoiceScreen)
+                assert not isinstance(app.screen, LocalChoiceScreen)
         finally:
             app._exchange.release()
 

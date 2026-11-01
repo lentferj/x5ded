@@ -150,8 +150,6 @@ left broken on purpose for three months. The documented code is 0x33.
 - **"Multi Setup Data (exp)" as a *second* message.** §10.3 could not explain
   the 0x55 arriving before the 0x68. It is simply the other half of the pair,
   and both are now requestable separately, so the question is moot.
-- **The mode set** is confirmed by the manual but the 0x4E MODE CHANGE
-  *encoder* still has no caller and is still never sent.
 
 Neither table is hard, only unread: the manual is images, and reading it is
 the same job as §11, done with care rather than with a pattern.

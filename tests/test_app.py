@@ -731,7 +731,7 @@ class TestUndo:
         app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
 
         # Record the write operation
-        app._record_write("program", 5, original)
+        app._record_write("program", 5, original, mode=m.Mode.PROGRAM)
 
         # Store what we expect to be re-sent
         expected_write = ("program", 5, original)
@@ -752,7 +752,7 @@ class TestUndo:
         app = X5dedApp(device, catalog=cat.empty(), allow_write=False)
 
         # Record a write (even though gate is locked)
-        app._record_write("program", 5, b"\x00" * 164)
+        app._record_write("program", 5, b"\x00" * 164, mode=m.Mode.PROGRAM)
 
         # Try to undo - should refuse
         async with app.run_test() as pilot:
@@ -769,9 +769,9 @@ class TestUndo:
         app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
 
         # Record multiple writes
-        app._record_write("program", 1, b"\x01" * 164)
-        app._record_write("combination", 2, b"\x02" * 100)
-        app._record_write("program", 3, b"\x03" * 164)
+        app._record_write("program", 1, b"\x01" * 164, mode=m.Mode.PROGRAM)
+        app._record_write("combination", 2, b"\x02" * 100, mode=m.Mode.COMBINATION)
+        app._record_write("program", 3, b"\x03" * 164, mode=m.Mode.PROGRAM)
 
         # Undo all
         async with app.run_test() as pilot:
@@ -801,7 +801,7 @@ class TestUndo:
 
         device = OnceFailingDevice()
         app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
-        app._record_write("program", 5, b"\x00" * 164)
+        app._record_write("program", 5, b"\x00" * 164, mode=m.Mode.PROGRAM)
         async with app.run_test() as pilot:
             await pilot.pause()
             app.action_undo()
@@ -822,7 +822,7 @@ class TestUndo:
                 raise RuntimeError("unit refused the revert")
 
         app = X5dedApp(FailingDevice(), catalog=cat.empty(), allow_write=True)
-        app._record_write("program", 5, b"\x00" * 164)
+        app._record_write("program", 5, b"\x00" * 164, mode=m.Mode.PROGRAM)
         async with app.run_test() as pilot:
             await pilot.pause()
             app.action_undo()
@@ -1894,4 +1894,77 @@ class TestParameters:
             assert isinstance(app.screen, WriteConfirmScreen)
             app.screen.dismiss(False)
             await _settle(pilot)
+        assert device.writes == []
+
+    async def test_slow_read_bank_dump_does_not_block_ui(self, tmp_path):
+        import threading
+
+        from x5ded.paramsui import ParamsScreen
+
+        class _GatedParamDevice(self._ParamFakeDevice):
+            def __init__(self):
+                super().__init__()
+                self.gate = threading.Event()
+
+            def read_bank_dump(self, bank_id, *, timeout=None):
+                self.gate.wait(10)
+                return super().read_bank_dump(bank_id, timeout=timeout)
+
+        device = _GatedParamDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            table = app.query_one("#slot-table", DataTable)
+            table.focus()
+            table.move_cursor(row=0)
+            await pilot.pause()
+            app.action_params()
+            await pilot.pause()
+            # The read is still in flight: no screen yet, app responsive.
+            assert not isinstance(app.screen, ParamsScreen)
+            # A second attempt while busy reports busy without touching MIDI.
+            app.action_params()
+            await pilot.pause()
+            status = str(app.query_one("#status", Static).content)
+            assert "busy" in status.lower()
+            device.gate.set()
+            await _settle(pilot)
+            assert isinstance(app.screen, ParamsScreen)
+
+    async def test_failed_backup_in_confirmed_worker_writes_nothing(
+        self, tmp_path, monkeypatch
+    ):
+        from x5 import backup, writeflow
+        from x5ded.app import PromptScreen
+        from x5ded.paramsui import ParamsScreen
+        from x5ded.writeui import WriteConfirmScreen
+
+        device = self._ParamFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+
+        def failing_save(*args, **kwargs):
+            raise RuntimeError("backup boom")
+
+        monkeypatch.setattr(backup, "save", failing_save)
+        monkeypatch.setattr(writeflow.backup, "save", failing_save)
+
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            table = app.query_one("#slot-table", DataTable)
+            table.focus()
+            table.move_cursor(row=0)
+            await pilot.pause()
+            app.action_params()
+            await _settle(pilot)
+            assert isinstance(app.screen, ParamsScreen)
+            app.screen.dismiss(18)
+            await _settle(pilot)
+            assert isinstance(app.screen, PromptScreen)
+            app.screen.dismiss("42")
+            await _settle(pilot)
+            assert isinstance(app.screen, WriteConfirmScreen)
+            app.screen.dismiss(True)
+            await _settle(pilot)
+            await _settle(pilot)
+
         assert device.writes == []

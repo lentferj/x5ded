@@ -153,7 +153,8 @@ async def test_bank_g_section_uses_gm_names_and_returns_bank(tmp_path) -> None:
         table = screen.query_one(DataTable)
         # 3 A rows + header + 5 G rows + header
         assert table.row_count == 3 + 1 + 5 + 1
-        assert table.get_cell_at((0, 0)) == "A00" or True
+        assert table.get_cell_at((0, 0)) == "Bank A (A00-A99)"
+        assert table.get_cell_at((1, 1)) == slots[0].display
         names = [table.get_cell_at((r, 2)) for r in range(table.row_count)]
         assert _gm.MELODIC_NAMES[0] in names
         assert _gm.MELODIC_NAMES[4] in names

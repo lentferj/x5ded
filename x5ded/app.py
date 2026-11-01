@@ -322,13 +322,15 @@ class X5dedApp(App):
                 self.notify_status(f"undo failed: {exc}", refused=True)
             return False
 
-    def _record_write(self, kind: str, destination: int, original: bytes) -> None:
+    def _record_write(
+        self, kind: str, destination: int, original: bytes, mode: int
+    ) -> None:
         """Record a write for possible undo."""
         label = f"{kind} at {destination}"
         self._undo_log.push(Record(label=label, payload=(kind, destination, original)))
-        # Whole-record writes leave the unit in Program play mode; the Multi
-        # write leaves it in Multi. Keep the picker's remembered mode honest.
-        self._unit_mode = m.Mode.MULTI if kind == "multi" else m.Mode.PROGRAM
+        # Whole-record writes leave the unit in a play mode that depends on
+        # the kind of write; keep the picker's remembered mode honest.
+        self._unit_mode = mode
 
     def _undo_settle(
         self, results: List[bool], failed: Optional[List[Record]] = None
@@ -348,7 +350,8 @@ class X5dedApp(App):
         failed: List[Record] = []
         try:
             for record in records:
-                ok = self._undo_apply(record)
+                with self._busy_gate, self._lock:
+                    ok = self._undo_apply(record)
                 results.append(ok)
                 if not ok:
                     failed.append(record)
@@ -556,6 +559,13 @@ class X5dedApp(App):
             self.notify_status(
                 f"read {len(got)} bank(s) from the unit: " + ", ".join(got) + clause
             )
+            if (
+                not got
+                and not self._has_cached_names()
+                and not self._scan_offer_dismissed
+                and self._live_path is not None
+            ):
+                self.set_timer(0.2, self._maybe_offer_scan)
             return
         if got:
             self._startup_read = "partial"
@@ -565,12 +575,26 @@ class X5dedApp(App):
                 + clause,
                 refused=True,
             )
+            if (
+                not got
+                and not self._has_cached_names()
+                and not self._scan_offer_dismissed
+                and self._live_path is not None
+            ):
+                self.set_timer(0.2, self._maybe_offer_scan)
             return
         self._startup_read = "refused" if refused else "empty"
         self.notify_status(
             "the unit would not read its banks: " + "; ".join(refused) + stale,
             refused=True,
         )
+        if (
+            not got
+            and not self._has_cached_names()
+            and not self._scan_offer_dismissed
+            and self._live_path is not None
+        ):
+            self.set_timer(0.2, self._maybe_offer_scan)
 
     # --- filling ------------------------------------------------------------
 
@@ -1324,64 +1348,96 @@ class X5dedApp(App):
         name = str(name)
         if not name or name == current:
             return
-        try:
-            dump = self.device.read_bank_dump(entry.bank_id)
-            record = bytearray(dump.records[entry.program_change])
-            original_record = bytes(record)
-            record[: m.NAME_LEN] = m.encode_name(name)
-            backup = writeflow.backup_slot(self.device, entry.bank_id, entry.number)
-        except Exception as exc:
-            self.notify_status(f"rename: {exc}", refused=True)
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
             return
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._rename_read_worker(entry, name)
+
+    @work(thread=True)
+    def _rename_read_worker(self, entry, name: str) -> None:
+        """**MIDI only.** Read the record to confirm the slot is reachable."""
+        try:
+            with self._busy_gate, self._lock:
+                dump = self.device.read_bank_dump(entry.bank_id)
+                _ = dump.records[entry.program_change]
+        except Exception as exc:
+            self.call_from_thread(self.notify_status, f"rename: {exc}", refused=True)
+            return
+        finally:
+            self._exchange.release()
         plan = WritePlan(
             kind="program" if entry.bank.kind == "program" else "combination",
             target=entry.display,
             summary=f"rename to {name!r}",
-            backup_path=backup,
+            backup_path="will be taken on confirm",
         )
+        self.call_from_thread(self._rename_open_confirm, entry, name, plan)
+
+    def _rename_open_confirm(self, entry, name: str, plan: WritePlan) -> None:
         self.push_screen(
             WriteConfirmScreen(plan),
-            lambda ok: self._rename_confirmed(
-                entry, bytes(record), name, original_record, ok
-            ),
+            lambda ok: self._rename_confirmed(entry, name, ok),
         )
 
     def _rename_confirmed(
         self,
         entry,
-        record: bytes,
         name: str,
-        original_record: bytes,
         ok: Optional[bool],
     ) -> None:
         if not ok:
             return
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
         if not self._exchange.acquire(blocking=False):
             self.notify_status("busy", refused=True)
             return
-        self._rename_worker(entry, record, name, original_record)
+        self._rename_worker(entry, name)
 
     @work(thread=True)
     def _rename_worker(
         self,
         entry,
-        new_record: bytes,
         name: str,
-        original_record: bytes,
     ) -> None:
         try:
-            try:
-                if entry.bank.kind == "program":
-                    self.device.write_program_record(new_record, entry.program_change)
-                else:
-                    self.device.write_combination_record(
-                        new_record, entry.program_change
+            with self._busy_gate, self._lock:
+                dump = self.device.read_bank_dump(entry.bank_id)
+                record = bytearray(dump.records[entry.program_change])
+                original_record = bytes(record)
+                record[: m.NAME_LEN] = m.encode_name(name)
+                new_record = bytes(record)
+                try:
+                    writeflow.backup_slot(self.device, entry.bank_id, entry.number)
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status, f"rename: {exc}", refused=True
                     )
-            except Exception as exc:
-                self.call_from_thread(
-                    self.notify_status, f"rename: {exc}", refused=True
-                )
-                return
+                    return
+                try:
+                    if entry.bank.kind == "program":
+                        self.device.write_program_record(
+                            new_record, entry.program_change
+                        )
+                    else:
+                        self.device.write_combination_record(
+                            new_record, entry.program_change
+                        )
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status, f"rename: {exc}", refused=True
+                    )
+                    return
             self.call_from_thread(self._rename_done, entry, name, original_record)
         finally:
             self._exchange.release()
@@ -1394,12 +1450,18 @@ class X5dedApp(App):
             "program" if entry.bank.kind == "program" else "combination",
             entry.program_change,
             original_record,
+            mode=(m.Mode.PROGRAM if entry.bank.id == "A" else m.Mode.COMBINATION),
         )
         self.notify_status(f"renamed {entry.display} to {name!r}")
 
     def action_backup(self) -> None:
         if self._busy or self._starting:
             self.notify_status("busy", refused=True)
+            return
+        if self._current_bank == "M":
+            self.notify_status(
+                "the Multi view is live and is not a stored bank", refused=True
+            )
             return
         if not self._exchange.acquire(blocking=False):
             self.notify_status("busy", refused=True)
@@ -1410,7 +1472,8 @@ class X5dedApp(App):
     def _backup_worker(self) -> None:
         try:
             try:
-                path = writeflow.backup_bank(self.device, self._current_bank)
+                with self._busy_gate, self._lock:
+                    path = writeflow.backup_bank(self.device, self._current_bank)
             except Exception as exc:
                 self.call_from_thread(
                     self.notify_status, f"backup: {exc}", refused=True
@@ -1448,20 +1511,46 @@ class X5dedApp(App):
                 refused=True,
             )
             return
-        dump = self.device.read_bank_dump(entry.bank.id)
-        record = dump.records[entry.program_change]
-        rows = [
-            (
-                number,
-                change.name,
-                "read-only"
-                if (value := param_change.get_value(record, number, changes=changes))
-                is None
-                else str(value),
-                f"{change.minimum}-{change.maximum}",
-            )
-            for number, change in changes.items()
-        ]
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._params_open_worker(entry, changes)
+
+    @work(thread=True)
+    def _params_open_worker(self, entry: banks.Slot, changes) -> None:
+        """**MIDI only.** Read the record; caller claimed the exchange."""
+        try:
+            with self._busy_gate, self._lock:
+                dump = self.device.read_bank_dump(entry.bank.id)
+                record = dump.records[entry.program_change]
+                rows = [
+                    (
+                        number,
+                        change.name,
+                        "read-only"
+                        if (
+                            value := param_change.get_value(
+                                record, number, changes=changes
+                            )
+                        )
+                        is None
+                        else str(value),
+                        f"{change.minimum}-{change.maximum}",
+                    )
+                    for number, change in changes.items()
+                ]
+        except Exception as exc:
+            self.call_from_thread(self.notify_status, f"params: {exc}", refused=True)
+            return
+        finally:
+            self._exchange.release()
+        self.call_from_thread(
+            self._params_open_done, entry, bytes(record), rows, changes
+        )
+
+    def _params_open_done(
+        self, entry: banks.Slot, record: bytes, rows: list, changes
+    ) -> None:
         self.push_screen(
             ParamsScreen(rows),
             lambda number: self._parameter_selected(entry, record, number, changes),
@@ -1519,39 +1608,16 @@ class X5dedApp(App):
                 refused=True,
             )
             return
-        try:
-            fresh = self.device.read_bank_dump(entry.bank.id).records[
-                entry.program_change
-            ]
-        except Exception as exc:
-            self.notify_status(f"parameter {number}: read failed: {exc}", refused=True)
-            return
-        original = bytes(fresh)
-        new_record = bytearray(fresh)
-        try:
-            param_change.set_value(new_record, number, value, changes=changes)
-        except ValueError as exc:
-            self.notify_status(f"parameter {number}: {exc}", refused=True)
-            return
-        try:
-            backup = writeflow.backup_slot(self.device, entry.bank.id, entry.number)
-        except Exception as exc:
-            self.notify_status(
-                f"parameter {number}: backup failed: {exc}", refused=True
-            )
-            return
         plan = WritePlan(
             kind="program" if entry.bank.kind == "program" else "combination",
             target=entry.display,
             summary=f"set parameter {number} to {value}",
-            backup_path=backup,
+            backup_path="will be taken on confirm",
         )
         self.push_screen(
             WriteConfirmScreen(plan),
             lambda ok: self._parameter_confirmed(
                 entry,
-                original,
-                bytes(new_record),
                 number,
                 value,
                 changes=changes,
@@ -1562,8 +1628,6 @@ class X5dedApp(App):
     def _parameter_confirmed(
         self,
         entry: banks.Slot,
-        original: bytes,
-        new_record: bytes,
         number: int,
         value: int,
         *,
@@ -1572,36 +1636,74 @@ class X5dedApp(App):
     ) -> None:
         if not ok:
             return
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
         if not self._exchange.acquire(blocking=False):
             self.notify_status("busy", refused=True)
             return
-        self._set_param_worker(
-            entry, original, new_record, number, value, changes=changes
-        )
+        self._set_param_worker(entry, number, value, changes=changes)
 
     @work(thread=True)
     def _set_param_worker(
         self,
         entry: banks.Slot,
-        original: bytes,
-        new_record: bytes,
         number: int,
         value: int,
         *,
         changes,
     ) -> None:
-        """**MIDI only.** Write the record; the caller claimed the exchange."""
+        """**MIDI only.** Fresh read, edit, backup, then write."""
         try:
-            if entry.bank.kind == "program":
-                self.device.write_program_record(new_record, entry.program_change)
-            else:
-                self.device.write_combination_record(new_record, entry.program_change)
+            with self._busy_gate, self._lock:
+                try:
+                    fresh = self.device.read_bank_dump(entry.bank.id).records[
+                        entry.program_change
+                    ]
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status,
+                        f"parameter {number}: read failed: {exc}",
+                        refused=True,
+                    )
+                    return
+                original = bytes(fresh)
+                new_record = bytearray(fresh)
+                try:
+                    param_change.set_value(new_record, number, value, changes=changes)
+                except ValueError as exc:
+                    self.call_from_thread(
+                        self.notify_status, f"parameter {number}: {exc}", refused=True
+                    )
+                    return
+                try:
+                    writeflow.backup_slot(self.device, entry.bank.id, entry.number)
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status,
+                        f"parameter {number}: backup failed: {exc}",
+                        refused=True,
+                    )
+                    return
+                try:
+                    if entry.bank.kind == "program":
+                        self.device.write_program_record(
+                            bytes(new_record), entry.program_change
+                        )
+                    else:
+                        self.device.write_combination_record(
+                            bytes(new_record), entry.program_change
+                        )
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status, f"parameter {number}: {exc}", refused=True
+                    )
+                    return
             self.call_from_thread(
                 self._set_param_done, entry, original, number, value, changes
-            )
-        except Exception as exc:
-            self.call_from_thread(
-                self.notify_status, f"parameter {number}: {exc}", refused=True
             )
         finally:
             self._exchange.release()
@@ -1618,6 +1720,7 @@ class X5dedApp(App):
             "program" if entry.bank.kind == "program" else "combination",
             entry.program_change,
             original,
+            mode=(m.Mode.PROGRAM if entry.bank.id == "A" else m.Mode.COMBINATION),
         )
         self._refill_keeping_place()
         self.notify_status(f"set parameter {number} to {value} on {entry.display}")
@@ -1635,36 +1738,56 @@ class X5dedApp(App):
                 "FX editing is available for Bank A and Bank C only", refused=True
             )
             return
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._fx_open_worker(entry)
+
+    @work(thread=True)
+    def _fx_open_worker(self, entry: banks.Slot) -> None:
+        """**MIDI only.** Read the record; caller claimed the exchange."""
         try:
-            dump = self.device.read_bank_dump(entry.bank.id)
-            record = dump.records[entry.program_change]
-            offset = effects.block_offset(
-                "program" if entry.bank.id == "A" else "combination"
-            )
-            block = effects.EffectBlock(bytearray(record[offset : offset + 29]))
-        except Exception as exc:
-            self.notify_status(f"fx: {exc}", refused=True)
-            return
-        rows = []
-        for slot in (1, 2):
-            try:
-                params = block.params(slot)
-            except Exception:
-                params = ()
-            for row in params:
-                value = block.get_param(slot, row.index)
-                rows.append(
-                    (
-                        slot * 100 + row.index,
-                        f"FX{slot} {row.name}",
-                        "read-only" if value is None else str(value),
-                        f"{row.minimum}-{row.maximum}",
-                    )
+            with self._busy_gate, self._lock:
+                dump = self.device.read_bank_dump(entry.bank.id)
+                record = dump.records[entry.program_change]
+                offset = effects.block_offset(
+                    "program" if entry.bank.id == "A" else "combination"
                 )
-        if not rows:
-            self.notify_status("no verified FX rows for this effect type", refused=True)
+                block = effects.EffectBlock(bytearray(record[offset : offset + 29]))
+                rows = []
+                for slot in (1, 2):
+                    try:
+                        params = block.params(slot)
+                    except Exception:
+                        params = ()
+                    for row in params:
+                        value = block.get_param(slot, row.index)
+                        rows.append(
+                            (
+                                slot * 100 + row.index,
+                                f"FX{slot} {row.name}",
+                                "read-only" if value is None else str(value),
+                                f"{row.minimum}-{row.maximum}",
+                            )
+                        )
+                title = f"FX: {block.type_name(1)} / {block.type_name(2)}"
+        except Exception as exc:
+            self.call_from_thread(self.notify_status, f"fx: {exc}", refused=True)
             return
-        title = f"FX: {block.type_name(1)} / {block.type_name(2)}"
+        finally:
+            self._exchange.release()
+        if not rows:
+            self.call_from_thread(
+                self.notify_status,
+                "no verified FX rows for this effect type",
+                refused=True,
+            )
+            return
+        self.call_from_thread(self._fx_open_done, entry, bytes(record), rows, title)
+
+    def _fx_open_done(
+        self, entry: banks.Slot, record: bytes, rows: list, title: str
+    ) -> None:
         self.push_screen(
             ParamsScreen(rows, title=title),
             lambda key: self._fx_selected(entry, record, key),
@@ -1714,40 +1837,16 @@ class X5dedApp(App):
                 refused=True,
             )
             return
-        try:
-            dump = self.device.read_bank_dump(entry.bank.id)
-            original = bytes(dump.records[entry.program_change])
-        except Exception as exc:
-            self.notify_status(f"FX {slot}.{index}: read failed: {exc}", refused=True)
-            return
-        new_record = bytearray(original)
-        offset = effects.block_offset(
-            "program" if entry.bank.id == "A" else "combination"
-        )
-        block = effects.EffectBlock(bytearray(original[offset : offset + 29]))
-        try:
-            block.set_param(slot, index, value)
-        except ValueError as exc:
-            self.notify_status(f"FX {slot}.{index}: {exc}", refused=True)
-            return
-        new_record[offset : offset + 29] = bytes(block.raw)
-        try:
-            backup = writeflow.backup_slot(self.device, entry.bank.id, entry.number)
-        except Exception as exc:
-            self.notify_status(f"FX {slot}.{index}: backup failed: {exc}", refused=True)
-            return
         plan = WritePlan(
             kind="program" if entry.bank.kind == "program" else "combination",
             target=entry.display,
             summary=f"set FX{slot} {row.name} to {value}",
-            backup_path=backup,
+            backup_path="will be taken on confirm",
         )
         self.push_screen(
             WriteConfirmScreen(plan),
             lambda ok: self._fx_confirmed(
                 entry,
-                original,
-                bytes(new_record),
                 slot=slot,
                 index=index,
                 value=value,
@@ -1758,8 +1857,6 @@ class X5dedApp(App):
     def _fx_confirmed(
         self,
         entry: banks.Slot,
-        original: bytes,
-        new_record: bytes,
         *,
         slot: int,
         index: int,
@@ -1768,35 +1865,75 @@ class X5dedApp(App):
     ) -> None:
         if not ok:
             return
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
         if not self._exchange.acquire(blocking=False):
             self.notify_status("busy", refused=True)
             return
-        self._fx_worker(
-            entry, original, new_record, slot=slot, index=index, value=value
-        )
+        self._fx_worker(entry, slot=slot, index=index, value=value)
 
     @work(thread=True)
     def _fx_worker(
         self,
         entry: banks.Slot,
-        original: bytes,
-        new_record: bytes,
         *,
         slot: int,
         index: int,
         value: int,
     ) -> None:
-        """**MIDI only.** Write the whole record; caller holds exchange."""
+        """**MIDI only.** Fresh read, edit, backup, then write."""
         try:
-            if entry.bank.kind == "program":
-                self.device.write_program_record(new_record, entry.program_change)
-            else:
-                self.device.write_combination_record(new_record, entry.program_change)
-        except Exception as exc:
-            self.call_from_thread(
-                self.notify_status, f"FX {slot}.{index}: {exc}", refused=True
-            )
-        else:
+            with self._busy_gate, self._lock:
+                try:
+                    dump = self.device.read_bank_dump(entry.bank.id)
+                    original = bytes(dump.records[entry.program_change])
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status,
+                        f"FX {slot}.{index}: read failed: {exc}",
+                        refused=True,
+                    )
+                    return
+                new_record = bytearray(original)
+                offset = effects.block_offset(
+                    "program" if entry.bank.id == "A" else "combination"
+                )
+                block = effects.EffectBlock(bytearray(original[offset : offset + 29]))
+                try:
+                    block.set_param(slot, index, value)
+                except ValueError as exc:
+                    self.call_from_thread(
+                        self.notify_status, f"FX {slot}.{index}: {exc}", refused=True
+                    )
+                    return
+                new_record[offset : offset + 29] = bytes(block.raw)
+                try:
+                    writeflow.backup_slot(self.device, entry.bank.id, entry.number)
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status,
+                        f"FX {slot}.{index}: backup failed: {exc}",
+                        refused=True,
+                    )
+                    return
+                try:
+                    if entry.bank.kind == "program":
+                        self.device.write_program_record(
+                            bytes(new_record), entry.program_change
+                        )
+                    else:
+                        self.device.write_combination_record(
+                            bytes(new_record), entry.program_change
+                        )
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status, f"FX {slot}.{index}: {exc}", refused=True
+                    )
+                    return
             self.call_from_thread(self._fx_done, entry, original, slot, index, value)
         finally:
             self._exchange.release()
@@ -1808,6 +1945,7 @@ class X5dedApp(App):
             "program" if entry.bank.kind == "program" else "combination",
             entry.program_change,
             original,
+            mode=(m.Mode.PROGRAM if entry.bank.id == "A" else m.Mode.COMBINATION),
         )
         self._refill_keeping_place()
         self.notify_status(f"FX{slot}.{index} = {value} on {entry.display}")
@@ -1819,11 +1957,25 @@ class X5dedApp(App):
         if self._busy or self._starting:
             self.notify_status("busy", refused=True)
             return
-        try:
-            original = self._read_multi_body()
-        except Exception as exc:
-            self.notify_status(f"multi: {exc}", refused=True)
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
             return
+        self._multi_open_worker()
+
+    @work(thread=True)
+    def _multi_open_worker(self) -> None:
+        """**MIDI only.** Read the body; caller claimed the exchange."""
+        try:
+            with self._busy_gate, self._lock:
+                original = self._read_multi_body()
+        except Exception as exc:
+            self.call_from_thread(self.notify_status, f"multi: {exc}", refused=True)
+        else:
+            self.call_from_thread(self._show_multi, original)
+        finally:
+            self._exchange.release()
+
+    def _show_multi(self, original: bytes) -> None:
         self.push_screen(
             MultiScreen(original, gate=self._write_gate),
             lambda number: self._multi_selected(original, number),
@@ -1892,29 +2044,17 @@ class X5dedApp(App):
             program = choice
         else:
             bank_id, program = choice
-        try:
-            original = self._read_multi_body()
-        except Exception as exc:
-            self.notify_status(f"multi part {part}: read failed: {exc}", refused=True)
-            return
-        new_body = bytearray(original)
-        try:
-            multi_change.set_value(new_body, 400 + part - 1, program)
-        except ValueError as exc:
-            self.notify_status(f"multi part {part}: {exc}", refused=True)
-            return
+        display = f"G{program + 1:03d}" if bank_id == "G" else f"A{program:02d}"
         plan = WritePlan(
             kind="multi",
             target=f"Multi part {part}",
-            summary=f"set program {bank_id}{program:02d}"
-            if bank_id == "G"
-            else f"set program A{program:02d}",
+            summary=f"set program {display}",
             backup_path="none (not stored; lost on power-off)",
         )
         self.push_screen(
             WriteConfirmScreen(plan),
             lambda ok: self._multi_confirmed(
-                original, bytes(new_body), 400 + part - 1, program, ok=ok
+                400 + part - 1, program, bank_id=bank_id, ok=ok
             ),
         )
 
@@ -1939,19 +2079,6 @@ class X5dedApp(App):
                 refused=True,
             )
             return
-        try:
-            fresh = self._read_multi_body()
-        except Exception as exc:
-            self.notify_status(
-                f"multi parameter {number}: read failed: {exc}", refused=True
-            )
-            return
-        new_body = bytearray(fresh)
-        try:
-            multi_change.set_value(new_body, number, value)
-        except ValueError as exc:
-            self.notify_status(f"multi parameter {number}: {exc}", refused=True)
-            return
         plan = WritePlan(
             kind="multi",
             target="Multi edit buffer",
@@ -1960,18 +2087,15 @@ class X5dedApp(App):
         )
         self.push_screen(
             WriteConfirmScreen(plan),
-            lambda ok: self._multi_confirmed(
-                fresh, bytes(new_body), number, value, ok=ok
-            ),
+            lambda ok: self._multi_confirmed(number, value, ok=ok),
         )
 
     def _multi_confirmed(
         self,
-        original: bytes,
-        new_body: bytes,
         number: int,
         value: int,
         *,
+        bank_id: str = "A",
         ok: Optional[bool],
     ) -> None:
         if not ok:
@@ -1979,34 +2103,34 @@ class X5dedApp(App):
         if not self._exchange.acquire(blocking=False):
             self.notify_status("busy", refused=True)
             return
-        self._multi_worker(original, new_body, number, value)
+        self._multi_edit_worker(number, value, bank_id)
 
     @work(thread=True)
-    def _multi_worker(
-        self,
-        original: bytes,
-        new_body: bytes,
-        number: int,
-        value: int,
-    ) -> None:
-        """**MIDI only.** Write the Multi edit buffer; caller holds exchange."""
+    def _multi_edit_worker(self, number: int, value: int, bank_id: str) -> None:
+        """**MIDI only.** Re-read, edit, write; caller holds the exchange."""
         try:
             with self._busy_gate, self._lock:
-                self.device.write_multi_exp(new_body)
+                original = self._read_multi_body()
+                new_body = bytearray(original)
+                multi_change.set_value(new_body, number, value)
+                self.device.write_multi_exp(bytes(new_body))
         except Exception as exc:
             self.call_from_thread(
                 self.notify_status, f"multi parameter {number}: {exc}", refused=True
             )
         else:
-            self.call_from_thread(self._multi_done, original, number, value)
+            self.call_from_thread(self._multi_done, original, number, value, bank_id)
         finally:
             self._exchange.release()
 
-    def _multi_done(self, original: bytes, number: int, value: int) -> None:
-        self._record_write("multi", 0, original)
+    def _multi_done(
+        self, original: bytes, number: int, value: int, bank_id: str = "A"
+    ) -> None:
+        self._record_write("multi", 0, original, mode=m.Mode.MULTI)
         if 400 <= number <= 415:
+            display = f"G{value + 1:03d}" if bank_id == "G" else f"A{value:02d}"
             self.notify_status(
-                f"Multi part {number - 399} program = A{value:02d}; "
+                f"Multi part {number - 399} program = {display}; "
                 "not stored, lost on power-off"
             )
             return

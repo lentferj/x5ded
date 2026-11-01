@@ -188,10 +188,11 @@ def _cmd_select(device, args) -> None:
         f"sent program change {entry.program_change} on channel "
         f"{(args.channel or device.channel + 1)}"
     )
-    print(f"which selects {entry} IF the unit is already on bank {entry.bank.label}.")
-    print("The X5D's banks are not reached by Bank Select: the bank is")
-    print("chosen on the unit, and a freshly powered X5D sits in Bank G")
-    print("whatever a sequencer sends. x5ded does not pretend otherwise.")
+    print(
+        "the unit is switched to the matching play mode, then "
+        "Bank Select + Program Change is sent "
+        "(Combinations: bare Program Change)."
+    )
 
 
 def _cmd_rename(device, args) -> None:

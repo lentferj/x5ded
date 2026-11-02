@@ -1852,6 +1852,26 @@ class TestParameters:
             assert "bank a and bank c" in status.lower()
             assert device.writes == []
 
+    async def test_combination_editor_lists_the_timbre_fields(self):
+        from x5ded.paramsui import ParamsScreen
+
+        device = self._ParamFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._current_bank = "C"
+            app._fill("C")
+            app.query_one("#slot-table").focus()
+            app.action_combination()
+            await _settle(pilot)
+            assert isinstance(app.screen, ParamsScreen)
+            assert app.screen.title_text == "Combination timbres"
+            table = app.screen.query_one("#params-table", DataTable)
+            assert table.row_count == 64
+            names = [table.get_cell_at((r, 1)) for r in range(table.row_count)]
+            assert any("TIMBRE 1: MIDI CHANNEL" in str(n) for n in names)
+            assert any("TIMBRE 8: KEY WINDOW BOTTOM" in str(n) for n in names)
+
     async def test_combination_set_writes_and_records_original_undo(
         self, tmp_path, monkeypatch
     ):

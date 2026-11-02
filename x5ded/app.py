@@ -143,6 +143,7 @@ KEY_HINTS = (
     "S scan",
     "E rename",
     "P parameters",
+    "C combination",
     "M unit mode",
     "m multi",
     "x fx",
@@ -233,6 +234,7 @@ class X5dedApp(App):
         Binding("S", "scan_device", "Scan"),
         Binding("E", "rename", "Rename"),
         Binding("P", "params", "Parameters"),
+        Binding("C", "combination", "Combination timbres"),
         Binding("m", "multi", "Multi"),
         Binding("x", "fx", "FX"),
         Binding("M", "mode_picker", "Unit mode"),
@@ -1516,8 +1518,48 @@ class X5dedApp(App):
             return
         self._params_open_worker(entry, changes)
 
+    def action_combination(self) -> None:
+        """Open a focused editor for the eight Combination timbres."""
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        entry = self._cursor_entry()
+        if entry is None or entry.bank.id != "C":
+            self.notify_status("select a Combination slot first (Bank C)", refused=True)
+            return
+        changes = combination_change.COMBINATION_PARAM_CHANGES
+        numbers = set()
+        for timbre in range(8):
+            numbers.update(
+                {
+                    timbre,  # program
+                    8 + timbre,  # level
+                    16 + timbre,  # MIDI channel
+                    24 + timbre,  # key top
+                    32 + timbre,  # key bottom
+                    40 + timbre,  # velocity top
+                    48 + timbre,  # velocity bottom
+                    104 + timbre,  # pan
+                }
+            )
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._params_open_worker(
+            entry,
+            changes,
+            numbers,
+            title="Combination timbres",
+        )
+
     @work(thread=True)
-    def _params_open_worker(self, entry: banks.Slot, changes) -> None:
+    def _params_open_worker(
+        self,
+        entry: banks.Slot,
+        changes,
+        numbers=None,
+        title: str = "Program parameters",
+    ) -> None:
         """**MIDI only.** Read the record; caller claimed the exchange."""
         try:
             with self._busy_gate, self._lock:
@@ -1538,6 +1580,7 @@ class X5dedApp(App):
                         f"{change.minimum}-{change.maximum}",
                     )
                     for number, change in changes.items()
+                    if numbers is None or number in numbers
                 ]
         except Exception as exc:
             self.call_from_thread(self.notify_status, f"params: {exc}", refused=True)
@@ -1545,14 +1588,19 @@ class X5dedApp(App):
         finally:
             self._exchange.release()
         self.call_from_thread(
-            self._params_open_done, entry, bytes(record), rows, changes
+            self._params_open_done, entry, bytes(record), rows, changes, title
         )
 
     def _params_open_done(
-        self, entry: banks.Slot, record: bytes, rows: list, changes
+        self,
+        entry: banks.Slot,
+        record: bytes,
+        rows: list,
+        changes,
+        title: str = "Program parameters",
     ) -> None:
         self.push_screen(
-            ParamsScreen(rows, gate=self._write_gate),
+            ParamsScreen(rows, title=title, gate=self._write_gate),
             lambda number: self._parameter_selected(entry, record, number, changes),
         )
 

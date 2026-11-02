@@ -85,6 +85,7 @@ def test_the_legend_matches_the_family() -> None:
             "S scan",
             "E rename",
             "P parameters",
+            "C combination",
             "M unit mode",
             "m multi",
             "x fx",

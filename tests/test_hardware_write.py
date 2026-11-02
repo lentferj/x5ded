@@ -214,6 +214,40 @@ def test_combination_fx_parameter_and_restore(device) -> None:
         assert device.read_bank_dump("C").records[99] == original
 
 
+def test_combination_timbre_fields_and_restore(device) -> None:
+    """Edit the eight-timbre fields on C99, read back, restore."""
+    from x5 import combination_change
+
+    original = device.read_bank_dump("C").records[99]
+    new = bytearray(original)
+    combination_change.set_value(new, 0, 5)  # timbre 1 program
+    combination_change.set_value(new, 8, 100)  # level
+    combination_change.set_value(new, 16, 3)  # MIDI channel
+    combination_change.set_value(new, 24, 60)  # key top
+    combination_change.set_value(new, 32, 40)  # key bottom
+    combination_change.set_value(new, 40, 110)  # velocity top
+    combination_change.set_value(new, 48, 20)  # velocity bottom
+    combination_change.set_value(new, 104, 64)  # pan
+    writeflow.backup_bank(device, "C")
+    try:
+        device.write_combination_record(bytes(new), 99)
+        after = device.read_bank_dump("C").records[99]
+        for number, value in (
+            (0, 5),
+            (8, 100),
+            (16, 3),
+            (24, 60),
+            (32, 40),
+            (40, 110),
+            (48, 20),
+            (104, 64),
+        ):
+            assert combination_change.get_value(after, number) == value
+    finally:
+        device.write_combination_record(original, 99)
+        assert device.read_bank_dump("C").records[99] == original
+
+
 def test_multi_level_and_send_edit_restore(device) -> None:
     """Edit the live Multi body, read it back, restore it in finally."""
     from x5 import multi_change

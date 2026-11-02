@@ -18,9 +18,7 @@ COMBINATION_PARAM_CHANGES: dict[int, ParamChange] = {
     2: ParamChange(2, (64,), "TIMBRE 3: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
     3: ParamChange(3, (76,), "TIMBRE 4: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
     4: ParamChange(4, (88,), "TIMBRE 5: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
-    5: ParamChange(
-        5, (111,), "TIMBRE 6: MIDI CHANNEL / TIMBRE SW", "uncertain", 0, 127, 0, 0, ""
-    ),
+    5: ParamChange(5, (100,), "TIMBRE 6: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
     6: ParamChange(6, (112,), "TIMBRE 7: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
     7: ParamChange(7, (124,), "TIMBRE 8: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
     8: ParamChange(8, (41,), "TIMBRE 1: OUTPUT LEVEL", "byte", 0, 127, 0, 127, ""),
@@ -32,34 +30,34 @@ COMBINATION_PARAM_CHANGES: dict[int, ParamChange] = {
     14: ParamChange(14, (113,), "TIMBRE 7: OUTPUT LEVEL", "byte", 0, 127, 0, 127, ""),
     15: ParamChange(15, (125,), "TIMBRE 8: OUTPUT LEVEL", "byte", 0, 127, 0, 127, ""),
     16: ParamChange(
-        16, (51,), "TIMBRE 1: MIDI CHANNEL / TIMBRE SW", "byte", 0, 127, 0, 127, ""
+        16, (51,), "TIMBRE 1: MIDI CHANNEL / TIMBRE SW", "bit", 0, 0x0F, 1, 16, "", 1
     ),
     17: ParamChange(
-        17, (63,), "TIMBRE 2: MIDI CHANNEL / TIMBRE SW", "byte", 0, 127, 0, 127, ""
+        17, (63,), "TIMBRE 2: MIDI CHANNEL / TIMBRE SW", "bit", 0, 0x0F, 1, 16, "", 1
     ),
     18: ParamChange(
-        18, (75,), "TIMBRE 3: MIDI CHANNEL / TIMBRE SW", "byte", 0, 127, 0, 127, ""
+        18, (75,), "TIMBRE 3: MIDI CHANNEL / TIMBRE SW", "bit", 0, 0x0F, 1, 16, "", 1
     ),
     19: ParamChange(
-        19, (87,), "TIMBRE 4: MIDI CHANNEL / TIMBRE SW", "byte", 0, 127, 0, 127, ""
+        19, (87,), "TIMBRE 4: MIDI CHANNEL / TIMBRE SW", "bit", 0, 0x0F, 1, 16, "", 1
     ),
     20: ParamChange(
-        20, (99,), "TIMBRE 5: MIDI CHANNEL / TIMBRE SW", "byte", 0, 127, 0, 127, ""
+        20, (99,), "TIMBRE 5: MIDI CHANNEL / TIMBRE SW", "bit", 0, 0x0F, 1, 16, "", 1
     ),
     21: ParamChange(
-        21, (111,), "TIMBRE 6: MIDI CHANNEL / TIMBRE SW", "uncertain", 0, 127, 0, 0, ""
+        21, (111,), "TIMBRE 6: MIDI CHANNEL / TIMBRE SW", "bit", 0, 0x0F, 1, 16, "", 1
     ),
     22: ParamChange(
-        22, (123,), "TIMBRE 7: MIDI CHANNEL / TIMBRE SW", "byte", 0, 127, 0, 127, ""
+        22, (123,), "TIMBRE 7: MIDI CHANNEL / TIMBRE SW", "bit", 0, 0x0F, 1, 16, "", 1
     ),
     23: ParamChange(
-        23, (135,), "TIMBRE 8: MIDI CHANNEL / TIMBRE SW", "byte", 0, 127, 0, 127, ""
+        23, (135,), "TIMBRE 8: MIDI CHANNEL / TIMBRE SW", "bit", 0, 0x0F, 1, 16, "", 1
     ),
-    24: ParamChange(24, (46, 47), "TIMBRE 1: KEY WINDOW TOP", "multi", 0, 0, 0, 0, ""),
+    24: ParamChange(24, (46,), "TIMBRE 1: KEY WINDOW TOP", "byte", 0, 127, 0, 127, ""),
     25: ParamChange(25, (58,), "TIMBRE 2: KEY WINDOW TOP", "byte", 0, 127, 0, 127, ""),
     26: ParamChange(26, (70,), "TIMBRE 3: KEY WINDOW TOP", "byte", 0, 127, 0, 127, ""),
     27: ParamChange(27, (82,), "TIMBRE 4: KEY WINDOW TOP", "byte", 0, 127, 0, 127, ""),
-    28: ParamChange(28, (94, 95), "TIMBRE 5: KEY WINDOW TOP", "multi", 0, 0, 0, 0, ""),
+    28: ParamChange(28, (94,), "TIMBRE 5: KEY WINDOW TOP", "byte", 0, 127, 0, 127, ""),
     29: ParamChange(29, (106,), "TIMBRE 6: KEY WINDOW TOP", "byte", 0, 127, 0, 127, ""),
     30: ParamChange(30, (118,), "TIMBRE 7: KEY WINDOW TOP", "byte", 0, 127, 0, 127, ""),
     31: ParamChange(31, (130,), "TIMBRE 8: KEY WINDOW TOP", "byte", 0, 127, 0, 127, ""),
@@ -88,9 +86,9 @@ COMBINATION_PARAM_CHANGES: dict[int, ParamChange] = {
         39, (131,), "TIMBRE 8: KEY WINDOW BOTTOM", "byte", 0, 127, 0, 127, ""
     ),
     40: ParamChange(40, (48,), "TIMBRE 1: VEL WINDOW TOP", "byte", 0, 127, 0, 127, ""),
-    41: ParamChange(41, (60, 61), "TIMBRE 2: VEL WINDOW TOP", "multi", 0, 0, 0, 0, ""),
-    42: ParamChange(42, (72, 73), "TIMBRE 3: VEL WINDOW TOP", "multi", 0, 0, 0, 0, ""),
-    43: ParamChange(43, (84, 85), "TIMBRE 4: VEL WINDOW TOP", "multi", 0, 0, 0, 0, ""),
+    41: ParamChange(41, (60,), "TIMBRE 2: VEL WINDOW TOP", "byte", 0, 127, 0, 127, ""),
+    42: ParamChange(42, (72,), "TIMBRE 3: VEL WINDOW TOP", "byte", 0, 127, 0, 127, ""),
+    43: ParamChange(43, (84,), "TIMBRE 4: VEL WINDOW TOP", "byte", 0, 127, 0, 127, ""),
     44: ParamChange(44, (96,), "TIMBRE 5: VEL WINDOW TOP", "byte", 0, 127, 0, 127, ""),
     45: ParamChange(45, (108,), "TIMBRE 6: VEL WINDOW TOP", "byte", 0, 127, 0, 127, ""),
     46: ParamChange(46, (120,), "TIMBRE 7: VEL WINDOW TOP", "byte", 0, 127, 0, 127, ""),

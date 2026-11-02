@@ -32,7 +32,7 @@ def test_known_offsets() -> None:
     assert COMBINATION_PARAM_CHANGES[0].offsets == (40,)
     assert COMBINATION_PARAM_CHANGES[8].offsets == (41,)
     assert COMBINATION_PARAM_CHANGES[1].offsets == (52,)
-    assert COMBINATION_PARAM_CHANGES[24].kind == "multi"
+    assert COMBINATION_PARAM_CHANGES[24].kind == "byte"
 
 
 def test_byte_value_round_trip() -> None:
@@ -57,9 +57,9 @@ def test_shared_offset_is_read_only() -> None:
 
 def test_multi_is_read_only() -> None:
     data = record()
-    assert get_value(data, 24) is None
+    assert get_value(data, 136) is None
     with pytest.raises(ValueError, match="not editable"):
-        set_value(data, 24, 1)
+        set_value(data, 136, 1)
 
 
 def test_transpose_and_detune_are_signed() -> None:
@@ -80,8 +80,9 @@ def test_map_kind_counts() -> None:
     from collections import Counter
 
     assert Counter(c.kind for c in COMBINATION_PARAM_CHANGES.values()) == {
-        "byte": 70,
+        "byte": 69,
         "signed": 16,
-        "uncertain": 57,
-        "multi": 10,
+        "bit": 8,
+        "uncertain": 55,
+        "multi": 5,
     }

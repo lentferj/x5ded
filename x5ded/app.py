@@ -1813,10 +1813,25 @@ class X5dedApp(App):
             if not self._write_gate.armed:
                 self.notify_status("write gate is locked", refused=True)
                 return
-            names = [effects.EFFECT_NAMES[n] for n in sorted(effects.EFFECT_NAMES)]
+            types = sorted(effects.EFFECT_NAMES)
+            names = [effects.EFFECT_NAMES[n] for n in types]
             self.push_screen(
-                ChoiceScreen(f"FX{slot} type", names, current=block.type(slot)),
-                lambda choice: self._fx_type_selected(entry, slot, choice),
+                ChoiceScreen(
+                    f"FX{slot} type",
+                    names,
+                    current=(
+                        types.index(block.type(slot))
+                        if block.type(slot) in effects.EFFECT_NAMES
+                        else 0
+                    ),
+                ),
+                lambda choice: self._fx_type_selected(
+                    entry,
+                    slot,
+                    types[choice]
+                    if choice is not None and 0 <= choice < len(types)
+                    else None,
+                ),
             )
             return
         row = next((p for p in block.params(slot) if p.index == index), None)
@@ -1835,13 +1850,13 @@ class X5dedApp(App):
         )
 
     def _fx_type_selected(
-        self, entry: banks.Slot, slot: int, choice: int | None
+        self, entry: banks.Slot, slot: int, type_value: int | None
     ) -> None:
-        if choice is None:
+        if type_value is None:
             return
-        if not 0 <= choice <= 47:
+        if type_value not in effects.EFFECT_NAMES:
             return
-        name = effects.EFFECT_NAMES[choice]
+        name = effects.EFFECT_NAMES[type_value]
         plan = WritePlan(
             kind="program" if entry.bank.kind == "program" else "combination",
             target=entry.display,
@@ -1851,7 +1866,7 @@ class X5dedApp(App):
         self.push_screen(
             WriteConfirmScreen(plan),
             lambda ok: self._fx_type_confirmed(
-                entry, slot=slot, type_value=choice, ok=ok
+                entry, slot=slot, type_value=type_value, ok=ok
             ),
         )
 

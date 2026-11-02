@@ -1702,7 +1702,13 @@ class TestFxEditor:
             app.screen.dismiss(True)
             await _settle(pilot)
             await _settle(pilot)
-        assert device.writes[0][1][135] == 1
+        assert len(device.writes) == 1
+        expected = bytearray(record)
+        expected[135] = 1
+        assert device.writes[0][1] == bytes(expected)
+        assert len(app._undo_log) == 1
+        undo_record = next(iter(app._undo_log))
+        assert undo_record.payload[0] == "program"
 
 
 class TestParameters:

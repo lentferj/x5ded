@@ -264,7 +264,11 @@ def _cmd_params(device, args) -> None:
         if pnum not in changes:
             raise SystemExit(f"error: parameter {pnum} is not mapped")
         change = changes[pnum]
-        val = param_change.get_value(record, pnum, changes=changes)
+        val = (
+            combination_change.get_value(record, pnum)
+            if args.bank == "C" and 0 <= pnum <= 7
+            else param_change.get_value(record, pnum, changes=changes)
+        )
         val_str = "read-only" if val is None else str(val)
         rows.append(
             [
@@ -288,7 +292,10 @@ def _cmd_set(device, args) -> None:
     dump = device.read_bank_dump(args.bank)
     record = bytearray(dump.records[entry.program_change])
     try:
-        param_change.set_value(record, args.parameter, args.value, changes=changes)
+        if args.bank == "C" and 0 <= args.parameter <= 7:
+            combination_change.set_value(record, args.parameter, args.value)
+        else:
+            param_change.set_value(record, args.parameter, args.value, changes=changes)
     except ValueError as exc:
         raise SystemExit(f"error: {exc}") from exc
     backup_path = writeflow.backup_slot(device, args.bank, entry.number)

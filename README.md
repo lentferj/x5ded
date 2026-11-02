@@ -71,7 +71,7 @@ equipment.
   the instrument. `V` filters the list by rating.
 - **Writes when you arm the gate.** `E` renames a program or combination;
   `P` edits verified parameters on Bank A (152 editable; 11 read-only)
-  and Bank C (86 editable; 67 read-only);
+  and Bank C (93 editable; 60 read-only);
   `b` backs up the current bank; `z`/`Z` undo.
   Every write is backed up, confirmed, read back and recorded.
   `--allow-write` starts armed; `w` toggles.
@@ -337,8 +337,9 @@ What is shipped:
   `f`, `F` and `V` favourites/rating filtering. `+`/`-` step a numeric field
   directly; Esc from a field and `q` from the picker return to the
   Combination editor. The top row sets one MIDI channel for all eight
-  timbres at once, preserving each switch bit. A progress window covers slow
-  combination reads. The record stores the program byte only (A00-A99 =
+  timbres at once, preserving each switch bit. A progress window covers the
+  read and re-read after a cancel. `+`/`-` use the gate and backup/read-back,
+  but skip the per-step confirmation screen. The record stores the program byte only (A00-A99 =
   0-99, G01-G136 = 100-235). The same backup,
   confirmation, read-back and undo fence applies. `x5cli params A 12` lists
   them; `x5cli set A 12 18 42 --allow-write` writes one. Bank C uses the
@@ -658,8 +659,8 @@ The program parameter numbers were verified by a `0x41` edit-buffer scan:
 are read-only (8 shared-byte fields, 1 fourteen-bit LSB, and 2 multi-byte),
 and 163 was refused.
 
-The combination scan is in `x5/combination_change.py`: 86 editable, 57
-shared-byte read-only and 10 multi-byte. The Multi editor is in
+The combination scan is in `x5/combination_change.py`: 93 editable, 55
+unresolved read-only and 5 multi-byte. The Multi editor is in
 `x5/multi_change.py`; parameter numbers 0–127 are mapped, 128–143 are
 aliases, 144–162 did not change, and 163 was refused. Multi writes use the
 `0x68` edit buffer only and are lost on power-off. The FX block layout and

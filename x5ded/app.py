@@ -1648,7 +1648,11 @@ class X5dedApp(App):
         if change is None:
             self.notify_status(f"parameter {number} is not mapped", refused=True)
             return
-        current = param_change.get_value(record, number, changes=changes)
+        current = (
+            combination_change.get_value(record, number)
+            if entry.bank.id == "C" and 0 <= number <= 7
+            else param_change.get_value(record, number, changes=changes)
+        )
         if current is None:
             self.notify_status(
                 f"parameter {number} is read-only; not editable yet", refused=True
@@ -1862,6 +1866,7 @@ class X5dedApp(App):
         if not self._exchange.acquire(blocking=False):
             self.notify_status("busy", refused=True)
             return
+        self.push_screen(LoadingScreen(f"Reading {entry.display}…"))
         self._combination_open_worker(entry)
 
     def _parameter_value_chosen(
@@ -1954,7 +1959,12 @@ class X5dedApp(App):
                 original = bytes(fresh)
                 new_record = bytearray(fresh)
                 try:
-                    param_change.set_value(new_record, number, value, changes=changes)
+                    if entry.bank.id == "C" and 0 <= number <= 7:
+                        combination_change.set_value(new_record, number, value)
+                    else:
+                        param_change.set_value(
+                            new_record, number, value, changes=changes
+                        )
                 except ValueError as exc:
                     self.call_from_thread(
                         self.notify_status, f"parameter {number}: {exc}", refused=True

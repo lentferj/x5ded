@@ -114,8 +114,8 @@ part of `make check` or CI.
 The program parameter numbers were verified with the `0x41` edit-buffer probe
 (`tools/probe_params.py`, `docs/PARAMETER_NUMBERS.md`). Parameters 0–162 map
 to offsets; 152 are editable, 11 are read-only (8 shared-byte fields, 1
-fourteen-bit LSB, and 2 multi-byte), and 163 was refused. The combination map has 86 editable, 57
-shared-byte read-only and 10 multi-byte. The Multi editor maps parameters 0–127, with 128–143 aliases, 144–162
+fourteen-bit LSB, and 2 multi-byte), and 163 was refused. The combination map has 93 editable, 55
+unresolved read-only and 5 multi-byte. The Multi editor maps parameters 0–127, with 128–143 aliases, 144–162
 unchanged and 163 refused; it writes the live edit buffer only
 (`x5/multi_change.py`). The
 probe tools never send `0x11` or `0x1A`; only the opt-in hardware store

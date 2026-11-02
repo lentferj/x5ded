@@ -98,9 +98,12 @@ class CombinationScreen(ModalScreen[int | None]):
             )
             table: DataTable[Any] = DataTable(id="combination-table", cursor_type="row")
             table.add_column("#", key="num")
-            table.add_column("name", key="name")
-            table.add_column("value", key="value")
-            table.add_column("range", key="range")
+            table.add_column("ch", key="channel")
+            table.add_column("program", key="program")
+            table.add_column("level", key="level")
+            table.add_column("pan", key="pan")
+            table.add_column("key", key="key")
+            table.add_column("vel", key="velocity")
             self._table = table
             yield table
             yield Static("", id="combination-status", classes="status")
@@ -128,7 +131,7 @@ class CombinationScreen(ModalScreen[int | None]):
         if bank is None:
             return str(value)
         pc = combination_change.program_number(value)
-        label = f"A{value:02d}" if bank == "A" else f"G{pc + 1:02d}"
+        label = f"A{value:02d}" if bank == "A" else f"G{pc + 1:03d}"
         name = ""
         if self.catalog is not None:
             try:
@@ -164,45 +167,55 @@ class CombinationScreen(ModalScreen[int | None]):
         self._row_keys = []
         table.add_row(
             "ALL",
-            "ALL TIMBRES: MIDI CHANNEL",
-            "-",
             "1-16",
+            "MIDI CHANNEL (all timbres)",
+            "",
+            "",
+            "",
+            "",
             key="all-channel",
         )
         self._row_keys.append("all-channel")
         for timbre in range(8):
             expanded = timbre in self._expanded
+            pnum = timbre
+            pval = combination_change.get_value(self.record, pnum)
+            ptext = self._program_display(pval) if pval is not None else "?"
             table.add_row(
                 f"TIMBRE {timbre + 1}",
-                self._summary(timbre),
-                "expanded" if expanded else "collapsed",
-                "8 fields · enter to collapse"
-                if expanded
-                else "8 fields · enter to expand",
+                str(combination_change.get_value(self.record, 16 + timbre) or "?"),
+                ptext,
+                str(combination_change.get_value(self.record, 8 + timbre)),
+                str(combination_change.get_value(self.record, 104 + timbre)),
+                f"{combination_change.get_value(self.record, 32 + timbre)}/"
+                f"{combination_change.get_value(self.record, 24 + timbre)}",
+                f"{combination_change.get_value(self.record, 48 + timbre)}/"
+                f"{combination_change.get_value(self.record, 40 + timbre)}",
                 key=f"timbre{timbre}",
             )
             self._row_keys.append(f"timbre{timbre}")
             if not expanded:
                 continue
-            for number in self._timbre_fields(timbre):
-                change = combination_change.COMBINATION_PARAM_CHANGES[number]
+            rows = (
+                ("program", pnum, 2),
+                ("channel", 16 + timbre, 1),
+                ("level", 8 + timbre, 3),
+                ("pan", 104 + timbre, 4),
+                ("key top", 24 + timbre, 5),
+                ("key bottom", 32 + timbre, 5),
+                ("vel top", 40 + timbre, 6),
+                ("vel bottom", 48 + timbre, 6),
+            )
+            for label, number, column in rows:
                 value = combination_change.get_value(self.record, number)
-                if 0 <= number <= 7 and value is not None:
+                if number <= 7 and value is not None:
                     display = self._program_display(value)
                 else:
-                    display = "read-only" if value is None else str(value)
-                range_text = (
-                    change.range_text
-                    if change.range_text
-                    else f"{change.minimum}-{change.maximum}"
-                )
-                table.add_row(
-                    str(number),
-                    change.name,
-                    display,
-                    range_text,
-                    key=f"field{number}",
-                )
+                    display = "?" if value is None else str(value)
+                cells = ["", "", "", "", "", "", ""]
+                cells[0] = f"  {label}"
+                cells[column] = display
+                table.add_row(*cells, key=f"field{number}")
                 self._row_keys.append(f"field{number}")
         if keep is not None:
             try:

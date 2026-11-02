@@ -327,7 +327,8 @@ What is shipped:
   backup path, writes, and reads the record back. If the read-back does not
   match, it says so and does not claim success.
 - **Edit program or combination parameters.** Press `P` on a Bank A or C
-  slot to list the verified parameters, pick an editable one, and enter a value. The same backup,
+  slot to list the verified parameters. Press `w` inside the list to arm the
+  write gate, pick an editable row, and enter a value. The same backup,
   confirmation, read-back and undo fence applies. `x5cli params A 12` lists
   them; `x5cli set A 12 18 42 --allow-write` writes one. Bank C uses the
   same commands: `x5cli params C 0`, `x5cli set C 0 0 12 --allow-write`.
@@ -351,7 +352,8 @@ What is shipped:
   lists the 16 parts; `x5cli set-multi 1 channel 4 --allow-write` and
   `x5cli set-multi 1 switch 1 --allow-write` edit the channel/switch. The
   unit does not store Multi setups, so the change is lost on power-off.
-- **Edit FX type and parameters.** Press `x` on a Bank A or C slot. The list
+- **Edit FX type and parameters.** Press `x` on a Bank A or C slot; press
+  `w` inside the list to arm the write gate. The list
   is ordered so each FX section starts with its TYPE row (choose the effect
   from the 48 types; the parameter bytes are kept), followed by that type's
   verified parameter rows. `x5cli fx A 12` lists the rows; `x5cli set-fx A 12 1 0 42

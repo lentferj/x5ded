@@ -1552,7 +1552,7 @@ class X5dedApp(App):
         self, entry: banks.Slot, record: bytes, rows: list, changes
     ) -> None:
         self.push_screen(
-            ParamsScreen(rows),
+            ParamsScreen(rows, gate=self._write_gate),
             lambda number: self._parameter_selected(entry, record, number, changes),
         )
 
@@ -1797,7 +1797,7 @@ class X5dedApp(App):
         self, entry: banks.Slot, record: bytes, rows: list, title: str
     ) -> None:
         self.push_screen(
-            ParamsScreen(rows, title=title),
+            ParamsScreen(rows, title=title, gate=self._write_gate),
             lambda key: self._fx_selected(entry, record, key),
         )
 

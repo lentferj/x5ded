@@ -1676,6 +1676,43 @@ class TestFxEditor:
         record = next(iter(app._undo_log))
         assert record.payload[0] == "program"
 
+    async def test_fx_gate_locked_keeps_window_open_then_w_arms(self):
+        from x5 import dumps
+        from x5ded.paramsui import ParamsScreen
+
+        device = TestParameters._ParamFakeDevice()
+        record = bytearray(dumps.PROGRAM_RECORD)
+        record[135] = 19
+        device.records[0] = bytes(record)
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=False)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("x")
+            await _settle(pilot)
+            assert isinstance(app.screen, ParamsScreen)
+            table = app.screen.query_one("#params-table", DataTable)
+            table.focus()
+            row = next(
+                index
+                for index in range(table.row_count)
+                if table.get_cell_at((index, 0)) == "199"
+            )
+            table.move_cursor(row=row)
+            await pilot.press("enter")
+            await _settle(pilot)
+            assert isinstance(app.screen, ParamsScreen)
+            status = str(app.screen.query_one("#params-status", Static).content)
+            assert "write gate is locked" in status.lower()
+            await pilot.press("w")
+            await _settle(pilot)
+            assert (
+                "armed"
+                in str(app.screen.query_one("#params-status", Static).content).lower()
+            )
+            await pilot.press("enter")
+            await _settle(pilot)
+            assert type(app.screen).__name__ == "ChoiceScreen"
+
     async def test_fx_type_change_writes_and_restores(self, tmp_path, monkeypatch):
         from x5 import dumps
         from x5ded.choices import ChoiceScreen
@@ -1771,10 +1808,26 @@ class TestParameters:
             app.action_params()
             await _settle(pilot)
             assert isinstance(app.screen, ParamsScreen)
-            app.screen.dismiss(18)
+            table = app.screen.query_one("#params-table", DataTable)
+            table.focus()
+            row = next(
+                index
+                for index in range(table.row_count)
+                if table.get_cell_at((index, 0)) == "18"
+            )
+            table.move_cursor(row=row)
+            await pilot.press("enter")
             await _settle(pilot)
-            status = str(app.query_one("#status", Static).content)
+            assert isinstance(app.screen, ParamsScreen)
+            status = str(app.screen.query_one("#params-status", Static).content)
             assert "write gate is locked" in status.lower()
+            await pilot.press("w")
+            await _settle(pilot)
+            status = str(app.screen.query_one("#params-status", Static).content)
+            assert "armed" in status.lower()
+            await pilot.press("enter")
+            await _settle(pilot)
+            assert not isinstance(app.screen, ParamsScreen)
             assert device.writes == []
 
     async def test_bank_g_refused(self):

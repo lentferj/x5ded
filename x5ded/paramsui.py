@@ -25,6 +25,8 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
 
+from .gate import EditGate
+
 __all__ = ["ParamsScreen"]
 
 
@@ -34,6 +36,7 @@ class ParamsScreen(ModalScreen[int | None]):
     BINDINGS: ClassVar[list[Binding]] = [  # type: ignore[assignment]
         Binding("escape", "cancel", "Cancel"),
         Binding("q", "cancel", "Cancel"),
+        Binding("w", "toggle_gate", "Write gate"),
     ]
 
     DEFAULT_CSS = """
@@ -44,6 +47,10 @@ class ParamsScreen(ModalScreen[int | None]):
     }
     ParamsScreen .title { margin-bottom: 1; }
     ParamsScreen .hint { margin-bottom: 1; color: $text-secondary; }
+    ParamsScreen .status { height: auto; padding: 0 1; }
+    ParamsScreen .status.refused {
+        background: $error; color: $text; text-style: bold;
+    }
     ParamsScreen DataTable { height: 1fr; }
     """
 
@@ -52,15 +59,17 @@ class ParamsScreen(ModalScreen[int | None]):
         rows: list[tuple[int, str, str, str]],
         *,
         title: str = "Program parameters",
+        gate: EditGate | None = None,
     ) -> None:
         super().__init__()
         self.rows = rows
         self.title_text = title
+        self._gate = gate
 
     def compose(self) -> ComposeResult:
         with Vertical():
             yield Static(f"[b]{self.title_text}[/b]", classes="title")
-            yield Static("enter: edit · esc: close", classes="hint")
+            yield Static("enter: edit · w: write gate · esc: close", classes="hint")
             table: DataTable[Any] = DataTable(id="params-table", cursor_type="row")
             table.add_column("#", key="num")
             table.add_column("name", key="name")
@@ -69,15 +78,41 @@ class ParamsScreen(ModalScreen[int | None]):
             for number, name, value, value_range in self.rows:
                 table.add_row(str(number), name, value, value_range, key=str(number))
             yield table
+            yield Static("", id="params-status", classes="status")
 
     def on_mount(self) -> None:
         self.query_one("#params-table", DataTable).focus()
+        if self._gate is not None:
+            self._say(self._gate.describe())
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         value = event.row_key.value
         if value is None:
             return
+        if self._gate is not None and not self._gate.armed:
+            self._say("write gate is locked; press w to arm it")
+            return
         self.dismiss(int(value))
+
+    def action_toggle_gate(self) -> None:
+        if self._gate is None:
+            return
+        self._gate.toggle()
+        self._say(self._gate.describe())
+
+    def _say(self, message: str) -> None:
+        try:
+            status = self.query_one("#params-status", Static)
+        except Exception:
+            return
+        status.update(message)
+        try:
+            if message.startswith("write gate locked"):
+                status.add_class("refused")
+            else:
+                status.remove_class("refused")
+        except Exception:
+            pass
 
     def action_cancel(self) -> None:
         self.dismiss(None)

@@ -7,12 +7,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
-from textual.coordinate import Coordinate
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
 
@@ -42,6 +42,9 @@ class CombinationScreen(ModalScreen[int | None]):
         Binding("q", "cancel", "Cancel"),
         Binding("c", "toggle_all", "Collapse/expand all"),
         Binding("w", "toggle_gate", "Write gate"),
+        Binding("plus", "bump(1)", "+1", show=False),
+        Binding("equals_sign", "bump(1)", "+1", show=False),
+        Binding("minus", "bump(-1)", "-1", show=False),
     ]
 
     DEFAULT_CSS = """
@@ -59,15 +62,26 @@ class CombinationScreen(ModalScreen[int | None]):
     CombinationScreen DataTable { height: 1fr; }
     """
 
-    def __init__(self, record: bytes, *, gate: EditGate, name: str = "") -> None:
+    def __init__(
+        self,
+        record: bytes,
+        *,
+        gate: EditGate,
+        name: str = "",
+        catalog: Any = None,
+        on_bump: Callable[[int, int], None] | None = None,
+    ) -> None:
         super().__init__()
         if len(record) != 136:
             raise ValueError(f"combination record must be 136 bytes, got {len(record)}")
-        self.record = bytes(record)
+        self.record = bytearray(record)
         self._gate = gate
         self.combo_name = name
+        self.catalog = catalog
+        self._on_bump = on_bump
         self._expanded: set[int] = set()
         self._table: DataTable[Any] | None = None
+        self._row_keys: list[str] = []
 
     def compose(self) -> ComposeResult:
         with Vertical():
@@ -109,12 +123,32 @@ class CombinationScreen(ModalScreen[int | None]):
             48 + timbre,
         ]
 
+    def _program_display(self, value: int) -> str:
+        bank = combination_change.program_bank(value)
+        if bank is None:
+            return str(value)
+        pc = combination_change.program_number(value)
+        label = f"A{value:02d}" if bank == "A" else f"G{pc + 1:02d}"
+        name = ""
+        if self.catalog is not None:
+            try:
+                name = self.catalog.display_name(bank, pc)
+            except Exception:
+                name = ""
+        if name:
+            return f"{label} - {name}"
+        return label
+
     def _summary(self, timbre: int) -> str:
         values = []
         for key in ("channel", "program", "level", "pan"):
             number = _FIELDS[key] + timbre
             value = combination_change.get_value(self.record, number)
-            values.append(f"{key} {value if value is not None else '?'}")
+            if key == "program" and value is not None:
+                text: Any = self._program_display(value)
+            else:
+                text = value if value is not None else "?"
+            values.append(f"{key} {text}")
         key_top = combination_change.get_value(self.record, 24 + timbre)
         key_bottom = combination_change.get_value(self.record, 32 + timbre)
         vel_top = combination_change.get_value(self.record, 40 + timbre)
@@ -127,6 +161,15 @@ class CombinationScreen(ModalScreen[int | None]):
         if table is None:
             return
         table.clear()
+        self._row_keys = []
+        table.add_row(
+            "ALL",
+            "ALL TIMBRES: MIDI CHANNEL",
+            "-",
+            "1-16",
+            key="all-channel",
+        )
+        self._row_keys.append("all-channel")
         for timbre in range(8):
             expanded = timbre in self._expanded
             table.add_row(
@@ -138,18 +181,29 @@ class CombinationScreen(ModalScreen[int | None]):
                 else "8 fields · enter to expand",
                 key=f"timbre{timbre}",
             )
+            self._row_keys.append(f"timbre{timbre}")
             if not expanded:
                 continue
             for number in self._timbre_fields(timbre):
                 change = combination_change.COMBINATION_PARAM_CHANGES[number]
                 value = combination_change.get_value(self.record, number)
+                if 0 <= number <= 7 and value is not None:
+                    display = self._program_display(value)
+                else:
+                    display = "read-only" if value is None else str(value)
+                range_text = (
+                    change.range_text
+                    if change.range_text
+                    else f"{change.minimum}-{change.maximum}"
+                )
                 table.add_row(
                     str(number),
                     change.name,
-                    "read-only" if value is None else str(value),
-                    f"{change.minimum}-{change.maximum}",
+                    display,
+                    range_text,
                     key=f"field{number}",
                 )
+                self._row_keys.append(f"field{number}")
         if keep is not None:
             try:
                 table.move_cursor(row=table.get_row_index(keep))
@@ -161,8 +215,11 @@ class CombinationScreen(ModalScreen[int | None]):
         if key is None:
             return
         key = str(key)
-        if key.startswith("field") and not self._gate.armed:
+        if (key.startswith("field") or key == "all-channel") and not self._gate.armed:
             self._say("write gate is locked; press w to arm it")
+            return
+        if key == "all-channel":
+            self.dismiss(-2)
             return
         if key.startswith("timbre"):
             timbre = int(key[6:])
@@ -191,17 +248,41 @@ class CombinationScreen(ModalScreen[int | None]):
     def action_toggle_all(self) -> None:
         keep = None
         table = self._table
-        if table is not None and 0 <= table.cursor_row < table.row_count:
-            key = table.coordinate_to_cell_key(
-                Coordinate(0, table.cursor_row)
-            ).row_key.value
-            if key is not None:
-                keep = str(key)
+        if table is not None and 0 <= table.cursor_row < len(self._row_keys):
+            keep = self._row_keys[table.cursor_row]
         if len(self._expanded) == 8:
             self._expanded.clear()
         else:
             self._expanded = set(range(8))
         self._rebuild(keep=keep)
+
+    def action_bump(self, delta: int) -> None:
+        table = self._table
+        if table is None:
+            return
+        row = table.cursor_row
+        if row is None or not (0 <= row < table.row_count):
+            return
+        key = self._row_keys[row]
+        if not key.startswith("field"):
+            self._say("collapsed — expand the timbre first")
+            return
+        if not self._gate.armed:
+            self._say("write gate is locked; press w to arm it")
+            return
+        number = int(key[5:])
+        change = combination_change.COMBINATION_PARAM_CHANGES[number]
+        current = combination_change.get_value(self.record, number)
+        if current is None:
+            self._say("this field is read-only")
+            return
+        value = max(change.minimum, min(change.maximum, current + delta))
+        if value == current:
+            return
+        combination_change.set_value(self.record, number, value)
+        self._rebuild(keep=key)
+        if self._on_bump is not None:
+            self._on_bump(number, value)
 
     def action_toggle_gate(self) -> None:
         self._gate.toggle()

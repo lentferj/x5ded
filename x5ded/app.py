@@ -93,6 +93,7 @@ from .buildinfo import build_epilog, build_line
 from .choices import ChoiceScreen
 from .combinationscreen import CombinationScreen
 from .gate import EditGate
+from .loading import LoadingScreen
 from .multiscreen import MultiScreen
 from .paramsui import ParamsScreen
 from .soundpicker import SoundPickerScreen
@@ -1531,6 +1532,7 @@ class X5dedApp(App):
         if not self._exchange.acquire(blocking=False):
             self.notify_status("busy", refused=True)
             return
+        self.push_screen(LoadingScreen(f"Reading {entry.display}…"))
         self._combination_open_worker(entry)
 
     @work(thread=True)
@@ -1541,20 +1543,35 @@ class X5dedApp(App):
                 dump = self.device.read_bank_dump("C")
                 record = dump.records[entry.program_change]
         except Exception as exc:
-            self.call_from_thread(
-                self.notify_status, f"combination: {exc}", refused=True
-            )
+            self.call_from_thread(self._combination_failed, f"combination: {exc}")
             return
         finally:
             self._exchange.release()
         self.call_from_thread(self._show_combination, entry, bytes(record))
 
+    def _combination_failed(self, message: str) -> None:
+        if isinstance(self.screen, LoadingScreen):
+            self.screen.dismiss(None)
+        self.notify_status(message, refused=True)
+
     def _show_combination(self, entry: banks.Slot, record: bytes) -> None:
+        if isinstance(self.screen, LoadingScreen):
+            self.screen.dismiss(None)
         changes = combination_change.COMBINATION_PARAM_CHANGES
         name = m.decode_name(record[: m.NAME_LEN])
         self.push_screen(
-            CombinationScreen(record, gate=self._write_gate, name=name),
-            lambda number: self._parameter_selected(entry, record, number, changes),
+            CombinationScreen(
+                record,
+                gate=self._write_gate,
+                name=name,
+                catalog=self.catalog,
+                on_bump=lambda number, value: self._combination_bump(
+                    entry, number, value
+                ),
+            ),
+            lambda number: self._parameter_selected(
+                entry, record, number, changes, reopen=True
+            ),
         )
 
     @work(thread=True)
@@ -1576,8 +1593,12 @@ class X5dedApp(App):
                         change.name,
                         "read-only"
                         if (
-                            value := param_change.get_value(
-                                record, number, changes=changes
+                            value := (
+                                combination_change.get_value(record, number)
+                                if entry.bank.id == "C" and 0 <= number <= 7
+                                else param_change.get_value(
+                                    record, number, changes=changes
+                                )
                             )
                         )
                         is None
@@ -1615,8 +1636,13 @@ class X5dedApp(App):
         record: bytes,
         number: int | None,
         changes,
+        *,
+        reopen: bool = False,
     ) -> None:
         if number is None:
+            return
+        if number == -2:
+            self._combination_batch_channel(entry, record)
             return
         change = changes.get(number)
         if change is None:
@@ -1633,26 +1659,23 @@ class X5dedApp(App):
             return
         if entry.bank.id == "C" and 0 <= number <= 7:
             slots = banks.slots("A")
-            if current < len(slots):
-                self.push_screen(
-                    SoundPickerScreen(
-                        slots,
-                        catalog=self.catalog,
-                        favorites=self.favorites,
-                        current=current,
-                    ),
-                    lambda choice: self._combination_program_chosen(
-                        entry, number, change, choice, changes
-                    ),
-                )
-                return
-            # 100-127 have no Bank A name row; keep a numeric fallback.
+            slots_g = banks.slots("G")
+            bank_id = combination_change.program_bank(current)
+            pc = (
+                combination_change.program_number(current) if bank_id is not None else 0
+            )
+            current_bank = bank_id if bank_id is not None else "A"
             self.push_screen(
-                PromptScreen(
-                    f"{change.name} (0-127; stored value {current}):", str(current)
+                SoundPickerScreen(
+                    slots,
+                    slots_g=slots_g,
+                    catalog=self.catalog,
+                    favorites=self.favorites,
+                    current=pc,
+                    current_bank=current_bank,
                 ),
-                lambda value: self._parameter_value_chosen(
-                    entry, number, change, value, changes
+                lambda choice: self._combination_program_chosen(
+                    entry, number, change, choice, changes, reopen=reopen
                 ),
             )
             return
@@ -1661,9 +1684,156 @@ class X5dedApp(App):
                 f"{change.name} ({change.minimum}-{change.maximum}):", str(current)
             ),
             lambda value: self._parameter_value_chosen(
-                entry, number, change, value, changes
+                entry, number, change, value, changes, reopen=reopen
             ),
         )
+
+    def _combination_batch_channel(self, entry: banks.Slot, record: bytes) -> None:
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+        current = combination_change.get_value(record, 16) or 1
+        self.push_screen(
+            ChoiceScreen(
+                "MIDI channel for all eight timbres",
+                [str(n) for n in range(1, 17)],
+                current=current - 1,
+            ),
+            lambda choice: self._combination_batch_chosen(
+                entry, choice + 1 if choice is not None else None
+            ),
+        )
+
+    def _combination_batch_chosen(self, entry: banks.Slot, channel: int | None) -> None:
+        if channel is None:
+            return
+        plan = WritePlan(
+            kind="combination",
+            target=entry.display,
+            summary=f"set all Timbre MIDI channels to {channel}",
+            backup_path="will be taken on confirm",
+        )
+        self.push_screen(
+            WriteConfirmScreen(plan),
+            lambda ok: self._combination_batch_confirmed(entry, channel, ok),
+        )
+
+    def _combination_batch_confirmed(
+        self, entry: banks.Slot, channel: int, ok: Optional[bool]
+    ) -> None:
+        if not ok:
+            return
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._combination_batch_worker(entry, channel)
+
+    @work(thread=True)
+    def _combination_batch_worker(self, entry: banks.Slot, channel: int) -> None:
+        """**MIDI only.** Fresh read, set all 8 channels, backup, write."""
+        try:
+            with self._busy_gate, self._lock:
+                try:
+                    dump = self.device.read_bank_dump("C")
+                    original = bytes(dump.records[entry.program_change])
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status,
+                        f"combination channels: read failed: {exc}",
+                        refused=True,
+                    )
+                    return
+                new_record = bytearray(original)
+                for timbre in range(8):
+                    combination_change.set_value(new_record, 16 + timbre, channel)
+                try:
+                    writeflow.backup_slot(self.device, "C", entry.number)
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status,
+                        f"combination channels: backup failed: {exc}",
+                        refused=True,
+                    )
+                    return
+                try:
+                    self.device.write_combination_record(
+                        bytes(new_record), entry.program_change
+                    )
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status,
+                        f"combination channels: {exc}",
+                        refused=True,
+                    )
+                    return
+            self.call_from_thread(
+                self._combination_batch_done, entry, original, channel
+            )
+        finally:
+            self._exchange.release()
+
+    def _combination_batch_done(
+        self, entry: banks.Slot, original: bytes, channel: int
+    ) -> None:
+        self._record_write(
+            "combination",
+            entry.program_change,
+            original,
+            mode=m.Mode.COMBINATION,
+        )
+        self._refill_keeping_place()
+        self.notify_status(f"all Timbre MIDI channels = {channel} on {entry.display}")
+
+    def _combination_bump(self, entry: banks.Slot, number: int, value: int) -> None:
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._combination_bump_worker(entry, number, value)
+
+    @work(thread=True)
+    def _combination_bump_worker(
+        self, entry: banks.Slot, number: int, value: int
+    ) -> None:
+        """**MIDI only.** Write one bumped Timbre field."""
+        try:
+            with self._busy_gate, self._lock:
+                dump = self.device.read_bank_dump("C")
+                original = bytes(dump.records[entry.program_change])
+                new_record = bytearray(original)
+                combination_change.set_value(new_record, number, value)
+                writeflow.backup_slot(self.device, "C", entry.number)
+                self.device.write_combination_record(
+                    bytes(new_record), entry.program_change
+                )
+            self.call_from_thread(
+                self._combination_bump_done, entry, original, number, value
+            )
+        except Exception as exc:
+            self.call_from_thread(
+                self.notify_status, f"combination bump: {exc}", refused=True
+            )
+        finally:
+            self._exchange.release()
+
+    def _combination_bump_done(
+        self, entry: banks.Slot, original: bytes, number: int, value: int
+    ) -> None:
+        self._record_write(
+            "combination", entry.program_change, original, mode=m.Mode.COMBINATION
+        )
+        self.notify_status(f"combination parameter {number} = {value}")
 
     def _combination_program_chosen(
         self,
@@ -1672,11 +1842,27 @@ class X5dedApp(App):
         change: param_change.ParamChange,
         choice: tuple[str, int] | int | None,
         changes,
+        *,
+        reopen: bool = False,
     ) -> None:
         if choice is None:
+            if reopen:
+                self._reopen_combination(entry)
             return
-        program = choice[1] if isinstance(choice, tuple) else choice
-        self._parameter_value_chosen(entry, number, change, str(program), changes)
+        if isinstance(choice, tuple):
+            bank_id, program_change = choice
+            program = combination_change.encode_program(bank_id, program_change)
+        else:
+            program = choice
+        self._parameter_value_chosen(
+            entry, number, change, str(program), changes, reopen=reopen
+        )
+
+    def _reopen_combination(self, entry: banks.Slot) -> None:
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._combination_open_worker(entry)
 
     def _parameter_value_chosen(
         self,
@@ -1685,8 +1871,12 @@ class X5dedApp(App):
         change: param_change.ParamChange,
         value_text: Optional[str],
         changes,
+        *,
+        reopen: bool = False,
     ) -> None:
         if value_text is None:
+            if reopen:
+                self._reopen_combination(entry)
             return
         try:
             value = int(value_text)

@@ -1886,13 +1886,110 @@ class TestParameters:
             assert isinstance(app.screen, CombinationScreen)
             assert "TestCombi" in str(app.screen.query_one(".title", Static).content)
             table = app.screen.query_one("#combination-table", DataTable)
-            assert table.row_count == 8
+            assert table.row_count == 9
             app.screen.action_toggle_all()
             await _settle(pilot)
-            assert table.row_count == 8 + 8 * 8
+            assert table.row_count == 9 + 8 * 8
             names = [table.get_cell_at((r, 1)) for r in range(table.row_count)]
             assert any("TIMBRE 1: MIDI CHANNEL" in str(n) for n in names)
             assert any("TIMBRE 8: KEY WINDOW BOTTOM" in str(n) for n in names)
+
+    async def test_combination_read_shows_loading_screen(self):
+        import threading
+
+        from x5ded.combinationscreen import CombinationScreen
+        from x5ded.loading import LoadingScreen
+
+        class Slow(TestParameters._ParamFakeDevice):
+            def __init__(self):
+                super().__init__()
+                self.gate = threading.Event()
+
+            def read_bank_dump(self, bank_id, *, timeout=None):
+                if bank_id == "C":
+                    self.gate.wait(5)
+                return super().read_bank_dump(bank_id, timeout=timeout)
+
+        device = Slow()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._current_bank = "C"
+            app._fill("C")
+            app.query_one("#slot-table").focus()
+            app.action_combination()
+            await _settle(pilot, 5)
+            assert isinstance(app.screen, LoadingScreen)
+            device.gate.set()
+            await _settle(pilot, 50)
+            assert isinstance(app.screen, CombinationScreen)
+
+    async def test_combination_bump_and_cancel_return(self, tmp_path, monkeypatch):
+        from x5ded.app import PromptScreen
+        from x5ded.combinationscreen import CombinationScreen
+
+        device = self._ParamFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        self._backup(monkeypatch, tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._current_bank = "C"
+            app._fill("C")
+            app.query_one("#slot-table").focus()
+            app.action_combination()
+            await _settle(pilot)
+            assert isinstance(app.screen, CombinationScreen)
+            app.screen.action_toggle_all()
+            await _settle(pilot)
+            table = app.screen.query_one("#combination-table", DataTable)
+            row = next(
+                i for i in range(table.row_count) if table.get_cell_at((i, 0)) == "8"
+            )
+            table.focus()
+            table.move_cursor(row=row)
+            await pilot.pause()
+            app.screen.action_bump(1)
+            await _settle(pilot)
+            await _settle(pilot)
+            assert device.combo_writes[0][1][41] == 1
+
+            app.screen.dismiss(16)
+            await _settle(pilot)
+            assert isinstance(app.screen, PromptScreen)
+            app.screen.dismiss(None)
+            await _settle(pilot)
+            await _settle(pilot)
+            assert isinstance(app.screen, CombinationScreen)
+
+    async def test_combination_batch_channel(self, tmp_path, monkeypatch):
+        from x5ded.choices import ChoiceScreen
+        from x5ded.combinationscreen import CombinationScreen
+        from x5ded.writeui import WriteConfirmScreen
+
+        device = self._ParamFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        self._backup(monkeypatch, tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._current_bank = "C"
+            app._fill("C")
+            app.query_one("#slot-table").focus()
+            app.action_combination()
+            await _settle(pilot)
+            assert isinstance(app.screen, CombinationScreen)
+            app.screen.dismiss(-2)
+            await _settle(pilot)
+            assert isinstance(app.screen, ChoiceScreen)
+            app.screen.dismiss(2)  # channel 3
+            await _settle(pilot)
+            assert isinstance(app.screen, WriteConfirmScreen)
+            app.screen.dismiss(True)
+            await _settle(pilot)
+            await _settle(pilot)
+        written = device.combo_writes[0][1]
+        for timbre in range(8):
+            assert written[51 + 12 * timbre] & 0x0F == 2
+            assert written[51 + 12 * timbre] & 0xF0 == 0
 
     async def test_combination_program_row_opens_picker_and_writes(
         self, tmp_path, monkeypatch

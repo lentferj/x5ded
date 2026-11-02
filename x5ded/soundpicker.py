@@ -52,13 +52,14 @@ class SoundPickerScreen(ModalScreen[tuple[str, int] | None]):
     }
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         slots: list[Any],
         *,
         catalog: Any = None,
         favorites: Any = None,
         current: int = 0,
+        current_bank: str = "A",
         slots_g: list[Any] | None = None,
         **kwargs: Any,
     ) -> None:
@@ -71,6 +72,7 @@ class SoundPickerScreen(ModalScreen[tuple[str, int] | None]):
         self._favourites_only: bool = False
         self.view_mode: str = "all"
         self._current_pc: int = current
+        self._current_bank: str = current_bank
         self._table: DataTable[Any] | None = None
         self._status: Static | None = None
         #: Visible slots, in table order but without header rows.
@@ -93,7 +95,7 @@ class SoundPickerScreen(ModalScreen[tuple[str, int] | None]):
             yield self._status
 
     def on_mount(self) -> None:
-        self._refresh(keep_program=self._current_pc)
+        self._refresh(keep_program=(self._current_bank, self._current_pc))
         if self._table is not None:
             self._table.focus()
 
@@ -201,7 +203,7 @@ class SoundPickerScreen(ModalScreen[tuple[str, int] | None]):
                     label = (
                         "Bank A (A00-A99)"
                         if bank_id == "A"
-                        else "Bank G (GM, G001-G128)"
+                        else "Bank G (GM, G001-G136)"
                     )
                     self._add_header_row(table, label, f"header-{bank_id}")
                 for slot in entries:

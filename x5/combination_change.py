@@ -11,17 +11,104 @@ from x5.param_change import ParamChange
 from x5.param_change import get_value as _get_value
 from x5.param_change import set_value as _set_value
 
-__all__ = ["COMBINATION_PARAM_CHANGES", "get_value", "set_value"]
+__all__ = [
+    "COMBINATION_PARAM_CHANGES",
+    "encode_program",
+    "get_value",
+    "program_bank",
+    "program_number",
+    "set_value",
+]
 
 COMBINATION_PARAM_CHANGES: dict[int, ParamChange] = {
-    0: ParamChange(0, (40,), "TIMBRE 1: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
-    1: ParamChange(1, (52,), "TIMBRE 2: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
-    2: ParamChange(2, (64,), "TIMBRE 3: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
-    3: ParamChange(3, (76,), "TIMBRE 4: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
-    4: ParamChange(4, (88,), "TIMBRE 5: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
-    5: ParamChange(5, (100,), "TIMBRE 6: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
-    6: ParamChange(6, (112,), "TIMBRE 7: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
-    7: ParamChange(7, (124,), "TIMBRE 8: PROGRAM NO.", "byte", 0, 127, 0, 127, ""),
+    0: ParamChange(
+        0,
+        (40,),
+        "TIMBRE 1: PROGRAM",
+        "byte",
+        0,
+        255,
+        0,
+        235,
+        "A00-A99 / G01-G136",
+    ),
+    1: ParamChange(
+        1,
+        (52,),
+        "TIMBRE 2: PROGRAM",
+        "byte",
+        0,
+        255,
+        0,
+        235,
+        "A00-A99 / G01-G136",
+    ),
+    2: ParamChange(
+        2,
+        (64,),
+        "TIMBRE 3: PROGRAM",
+        "byte",
+        0,
+        255,
+        0,
+        235,
+        "A00-A99 / G01-G136",
+    ),
+    3: ParamChange(
+        3,
+        (76,),
+        "TIMBRE 4: PROGRAM",
+        "byte",
+        0,
+        255,
+        0,
+        235,
+        "A00-A99 / G01-G136",
+    ),
+    4: ParamChange(
+        4,
+        (88,),
+        "TIMBRE 5: PROGRAM",
+        "byte",
+        0,
+        255,
+        0,
+        235,
+        "A00-A99 / G01-G136",
+    ),
+    5: ParamChange(
+        5,
+        (100,),
+        "TIMBRE 6: PROGRAM",
+        "byte",
+        0,
+        255,
+        0,
+        235,
+        "A00-A99 / G01-G136",
+    ),
+    6: ParamChange(
+        6,
+        (112,),
+        "TIMBRE 7: PROGRAM",
+        "byte",
+        0,
+        255,
+        0,
+        235,
+        "A00-A99 / G01-G136",
+    ),
+    7: ParamChange(
+        7,
+        (124,),
+        "TIMBRE 8: PROGRAM",
+        "byte",
+        0,
+        255,
+        0,
+        235,
+        "A00-A99 / G01-G136",
+    ),
     8: ParamChange(8, (41,), "TIMBRE 1: OUTPUT LEVEL", "byte", 0, 127, 0, 127, ""),
     9: ParamChange(9, (53,), "TIMBRE 2: OUTPUT LEVEL", "byte", 0, 127, 0, 127, ""),
     10: ParamChange(10, (65,), "TIMBRE 3: OUTPUT LEVEL", "byte", 0, 127, 0, 127, ""),
@@ -484,9 +571,55 @@ for _number, (_minimum, _maximum, _range_text) in _SIGNED_FIELDS.items():
     )
 
 
+_PROGRAM_FIELDS: frozenset[int] = frozenset(range(8))
+
+
 def get_value(record: bytes | bytearray, number: int) -> int | None:
+    if number in _PROGRAM_FIELDS:
+        change = COMBINATION_PARAM_CHANGES[number]
+        return int(record[change.offsets[0]])
     return _get_value(record, number, COMBINATION_PARAM_CHANGES)
 
 
 def set_value(record: bytearray, number: int, value: int) -> None:
+    if number in _PROGRAM_FIELDS:
+        change = COMBINATION_PARAM_CHANGES[number]
+        if not change.minimum <= value <= change.maximum:
+            raise ValueError(
+                f"parameter {number} is {change.minimum}-{change.maximum}, got {value}"
+            )
+        record[change.offsets[0]] = value
+        return
     _set_value(record, number, value, COMBINATION_PARAM_CHANGES)
+
+
+def program_bank(value: int) -> str | None:
+    """Return ``"A"`` or ``"G"`` for an encoded combination program byte."""
+    if 0 <= value <= 99:
+        return "A"
+    if 100 <= value <= 235:
+        return "G"
+    return None
+
+
+def program_number(value: int) -> int:
+    """Decode an encoded byte to the bank's program change (A: value; G: value-100)."""
+    bank = program_bank(value)
+    if bank == "A":
+        return value
+    if bank == "G":
+        return value - 100
+    raise ValueError(f"combination program byte out of range: {value}")
+
+
+def encode_program(bank_id: str, program_change: int) -> int:
+    """Encode a (bank, program_change) pair to the combination program byte."""
+    if bank_id == "A":
+        if not 0 <= program_change <= 99:
+            raise ValueError(f"Bank A program change out of range: {program_change}")
+        return program_change
+    if bank_id == "G":
+        if not 0 <= program_change <= 135:
+            raise ValueError(f"Bank G program change out of range: {program_change}")
+        return 100 + program_change
+    raise ValueError(f"unknown bank id: {bank_id!r}")

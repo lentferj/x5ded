@@ -368,8 +368,8 @@ What is shipped:
   have worked.
 - **Bank G is never written.** It is ROM. The code refuses it before sending.
 
-**What is deliberately not shipped:** effect-type changes and effect rows
-without a verified manual law. Program and combination offsets are
+**What is deliberately not shipped:** effect rows without a verified manual
+law. Program and combination offsets are
 hardware-verified
 ([docs/PARAMETER_NUMBERS.md](docs/PARAMETER_NUMBERS.md),
 `x5/param_change.py`, `x5/combination_change.py`). Combination fields whose

@@ -131,7 +131,7 @@ class CombinationScreen(ModalScreen[int | None]):
         if bank is None:
             return str(value)
         pc = combination_change.program_number(value)
-        label = f"A{value:02d}" if bank == "A" else f"G{pc + 1:03d}"
+        label = f"A{value:02d}" if bank == "A" else f"G{pc + 1:02d}"
         name = ""
         if self.catalog is not None:
             try:

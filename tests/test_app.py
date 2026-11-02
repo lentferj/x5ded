@@ -1315,11 +1315,15 @@ class TestMultiEditor:
             self.body = bytearray(dumps.MULTI_RECORD * 16 + dumps.MULTI_TAIL)
             self.body[11] = 0
             self.writes = []
+            self.modes = []
 
         def read_bank_names(self, bank_id, *, timeout=None):
             if bank_id == "G":
                 raise LookupError("Bank G cannot be dumped")
             return {i: f"name{i}" for i in range(100)}
+
+        def switch_mode(self, mode, *, timeout=None):
+            self.modes.append(mode)
 
         def multi_setup(self, *, timeout=None):
             from x5 import dumps
@@ -1637,6 +1641,7 @@ class TestMultiBrowser:
             await pilot.press("enter")
             await _settle(pilot)
             assert isinstance(app.screen, MultiScreen)
+            assert app.device.modes == [m.Mode.MULTI]
 
 
 class TestFxEditor:

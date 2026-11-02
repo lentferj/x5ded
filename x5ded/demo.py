@@ -96,6 +96,7 @@ class DemoDevice:
         self.selected: Optional[banks.Slot] = None
         self.selected_log: List[banks.Slot] = []
         self.received: List[bytes] = []
+        self.modes: List[int] = []
         self._closed = False
         #: The live 16-part Multi body. Parts default to channel=part-1, ON.
         self.multi = bytearray(dumps.MULTI_RECORD * 16 + dumps.MULTI_TAIL)
@@ -194,6 +195,10 @@ class DemoDevice:
         # all 7-bit would let a broken packing implementation pass.
         record[m.NAME_LEN] = 0x80 | (number & 0x7F)
         return bytes(record)
+
+    def switch_mode(self, mode: int, *, timeout: Optional[float] = None) -> None:
+        self._tick()
+        self.modes.append(mode)
 
     def multi_setup(self, *, timeout: Optional[float] = None):
         parts = tuple(

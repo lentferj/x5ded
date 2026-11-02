@@ -2109,6 +2109,7 @@ class X5dedApp(App):
         """**MIDI only.** Read the body; caller claimed the exchange."""
         try:
             with self._busy_gate, self._lock:
+                self.device.switch_mode(m.Mode.MULTI)
                 original = self._read_multi_body()
         except Exception as exc:
             self.call_from_thread(self.notify_status, f"multi: {exc}", refused=True)

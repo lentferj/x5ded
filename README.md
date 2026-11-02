@@ -351,10 +351,14 @@ What is shipped:
   lists the 16 parts; `x5cli set-multi 1 channel 4 --allow-write` and
   `x5cli set-multi 1 switch 1 --allow-write` edit the channel/switch. The
   unit does not store Multi setups, so the change is lost on power-off.
-- **Edit FX parameters.** Press `x` on a Bank A or C slot, choose a verified
-  effect row and enter a value. `x5cli fx A 12` lists the rows;
-  `x5cli set-fx A 12 1 0 42 --allow-write` writes one. The whole record is
-  backed up and verified. Effect-type changes are not exposed yet.
+- **Edit FX type and parameters.** Press `x` on a Bank A or C slot. The list
+  starts with **FX1 TYPE** and **FX2 TYPE** (choose the effect from the 48
+  types; the parameter bytes are kept), followed by that type's verified
+  parameter rows. `x5cli fx A 12` lists the rows; `x5cli set-fx A 12 1 0 42
+  --allow-write` writes a parameter. The whole record is backed up and
+  verified. Effects live per program (Bank A) or per combination (Bank C);
+  Bank G is ROM, and Multi has its separate `0x55` effect block, not this
+  editor.
 - **Back up a bank.** Press `b` to save the current bank's raw records to
   `~/temp/x5ded-backups/<timestamp>/`, or use `x5cli backup A`.
 - **Restore.** `x5cli restore <file> --allow-write` backs up the current bank

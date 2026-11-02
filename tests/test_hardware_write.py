@@ -163,6 +163,28 @@ def test_program_fx_parameter_and_restore(device) -> None:
         assert device.read_bank_dump("A").records[99] == original
 
 
+def test_program_fx_type_and_restore(device) -> None:
+    """Change FX1 type on A99, read it back, restore the record."""
+    from x5 import effects
+
+    original = device.read_bank_dump("A").records[99]
+    offset = effects.block_offset("program")
+    block = effects.EffectBlock(bytearray(original[offset : offset + 29]))
+    current = block.type(1)
+    new_type = 1 if current != 1 else 2
+    new = bytearray(original)
+    new[offset] = new_type
+    writeflow.backup_bank(device, "A")
+    try:
+        device.write_program_record(bytes(new), 99)
+        after = device.read_bank_dump("A").records[99]
+        assert after[offset] == new_type
+        assert after[offset + 1 : offset + 29] == original[offset + 1 : offset + 29]
+    finally:
+        device.write_program_record(original, 99)
+        assert device.read_bank_dump("A").records[99] == original
+
+
 def test_combination_fx_parameter_and_restore(device) -> None:
     """Edit one verified combination FX row on C99, verify, restore."""
     from x5 import effects

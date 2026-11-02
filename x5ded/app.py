@@ -1756,6 +1756,14 @@ class X5dedApp(App):
                 block = effects.EffectBlock(bytearray(record[offset : offset + 29]))
                 rows = []
                 for slot in (1, 2):
+                    rows.append(
+                        (
+                            slot * 100 + 99,
+                            f"FX{slot} TYPE",
+                            block.type_name(slot),
+                            "0-47",
+                        )
+                    )
                     try:
                         params = block.params(slot)
                     except Exception:
@@ -1801,6 +1809,16 @@ class X5dedApp(App):
             "program" if entry.bank.id == "A" else "combination"
         )
         block = effects.EffectBlock(bytearray(record[offset : offset + 29]))
+        if index == 99:
+            if not self._write_gate.armed:
+                self.notify_status("write gate is locked", refused=True)
+                return
+            names = [effects.EFFECT_NAMES[n] for n in sorted(effects.EFFECT_NAMES)]
+            self.push_screen(
+                ChoiceScreen(f"FX{slot} type", names, current=block.type(slot)),
+                lambda choice: self._fx_type_selected(entry, slot, choice),
+            )
+            return
         row = next((p for p in block.params(slot) if p.index == index), None)
         if row is None:
             self.notify_status(f"FX {slot}.{index} is not mapped", refused=True)
@@ -1814,6 +1832,115 @@ class X5dedApp(App):
                 str(block.get_param(slot, index)),
             ),
             lambda value: self._fx_value_chosen(entry, slot, index, row, value),
+        )
+
+    def _fx_type_selected(
+        self, entry: banks.Slot, slot: int, choice: int | None
+    ) -> None:
+        if choice is None:
+            return
+        if not 0 <= choice <= 47:
+            return
+        name = effects.EFFECT_NAMES[choice]
+        plan = WritePlan(
+            kind="program" if entry.bank.kind == "program" else "combination",
+            target=entry.display,
+            summary=f"change FX{slot} type to {name}; parameter bytes are kept",
+            backup_path="will be taken on confirm",
+        )
+        self.push_screen(
+            WriteConfirmScreen(plan),
+            lambda ok: self._fx_type_confirmed(
+                entry, slot=slot, type_value=choice, ok=ok
+            ),
+        )
+
+    def _fx_type_confirmed(
+        self,
+        entry: banks.Slot,
+        *,
+        slot: int,
+        type_value: int,
+        ok: Optional[bool],
+    ) -> None:
+        if not ok:
+            return
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self._fx_type_worker(entry, slot=slot, type_value=type_value)
+
+    @work(thread=True)
+    def _fx_type_worker(self, entry: banks.Slot, *, slot: int, type_value: int) -> None:
+        """**MIDI only.** Fresh read, type change, backup, write."""
+        try:
+            with self._busy_gate, self._lock:
+                try:
+                    dump = self.device.read_bank_dump(entry.bank.id)
+                    original = bytes(dump.records[entry.program_change])
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status,
+                        f"FX{slot} type: read failed: {exc}",
+                        refused=True,
+                    )
+                    return
+                new_record = bytearray(original)
+                offset = effects.block_offset(
+                    "program" if entry.bank.id == "A" else "combination"
+                )
+                block = effects.EffectBlock(bytearray(original[offset : offset + 29]))
+                block.raw[0 if slot == 1 else 1] = type_value
+                new_record[offset : offset + 29] = bytes(block.raw)
+                try:
+                    writeflow.backup_slot(self.device, entry.bank.id, entry.number)
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status,
+                        f"FX{slot} type: backup failed: {exc}",
+                        refused=True,
+                    )
+                    return
+                try:
+                    if entry.bank.kind == "program":
+                        self.device.write_program_record(
+                            bytes(new_record), entry.program_change
+                        )
+                    else:
+                        self.device.write_combination_record(
+                            bytes(new_record), entry.program_change
+                        )
+                except Exception as exc:
+                    self.call_from_thread(
+                        self.notify_status, f"FX{slot} type: {exc}", refused=True
+                    )
+                    return
+            self.call_from_thread(self._fx_type_done, entry, original, slot, type_value)
+        finally:
+            self._exchange.release()
+
+    def _fx_type_done(
+        self,
+        entry: banks.Slot,
+        original: bytes,
+        slot: int,
+        type_value: int,
+    ) -> None:
+        self._record_write(
+            "program" if entry.bank.kind == "program" else "combination",
+            entry.program_change,
+            original,
+            mode=(m.Mode.PROGRAM if entry.bank.id == "A" else m.Mode.COMBINATION),
+        )
+        self._refill_keeping_place()
+        self.notify_status(
+            f"FX{slot} type = {effects.EFFECT_NAMES[type_value]} on {entry.display}"
         )
 
     def _fx_value_chosen(

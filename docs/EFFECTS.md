@@ -27,10 +27,11 @@ page 181 ("11 EFFECT PARAMETER") and cross-checked against captured records.
 | 27 | Effect 2 mod source (0–13) |
 | 28 | Effect 2 mod amount (−15..15) |
 
-The current editors expose the per-type parameter rows and mod source/amount
-that the manual makes readable. The type byte is read-only in the editor; a
-type change loads a different parameter set, so it needs a separate verified
-path.
+The editor exposes FX1/FX2 type rows plus the per-type parameter rows and mod
+source/amount that the manual makes readable. Changing a type writes the
+whole record through the normal backup/read-back fence; the parameter bytes
+are kept and the unit reinterprets them for the new type. Effects are stored
+per program (Bank A) or per combination (Bank C).
 
 ## Effect types
 

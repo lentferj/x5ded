@@ -1676,6 +1676,34 @@ class TestFxEditor:
         record = next(iter(app._undo_log))
         assert record.payload[0] == "program"
 
+    async def test_fx_type_change_writes_and_restores(self, tmp_path, monkeypatch):
+        from x5 import dumps
+        from x5ded.choices import ChoiceScreen
+        from x5ded.paramsui import ParamsScreen
+        from x5ded.writeui import WriteConfirmScreen
+
+        device = TestParameters._ParamFakeDevice()
+        record = bytearray(dumps.PROGRAM_RECORD)
+        record[135] = 19
+        device.records[0] = bytes(record)
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        TestParameters()._backup(monkeypatch, tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("x")
+            await _settle(pilot)
+            assert isinstance(app.screen, ParamsScreen)
+            app.screen.dismiss(199)  # FX1 type
+            await _settle(pilot)
+            assert isinstance(app.screen, ChoiceScreen)
+            app.screen.dismiss(1)  # HALL 1
+            await _settle(pilot)
+            assert isinstance(app.screen, WriteConfirmScreen)
+            app.screen.dismiss(True)
+            await _settle(pilot)
+            await _settle(pilot)
+        assert device.writes[0][1][135] == 1
+
 
 class TestParameters:
     """The `P` program-parameter editor, driven through the real callbacks."""

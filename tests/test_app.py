@@ -1868,9 +1868,13 @@ class TestParameters:
             assert 100 < panel.size.width <= 120
 
     async def test_combination_editor_lists_the_timbre_fields(self):
+        from x5 import dumps
         from x5ded.combinationscreen import CombinationScreen
 
         device = self._ParamFakeDevice()
+        device.combo_records[0] = bytes(m.encode_name("TestCombi")) + bytes(
+            dumps.COMBINATION_RECORD - m.NAME_LEN
+        )
         app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
         async with app.run_test() as pilot:
             await pilot.pause()
@@ -1880,6 +1884,7 @@ class TestParameters:
             app.action_combination()
             await _settle(pilot)
             assert isinstance(app.screen, CombinationScreen)
+            assert "TestCombi" in str(app.screen.query_one(".title", Static).content)
             table = app.screen.query_one("#combination-table", DataTable)
             assert table.row_count == 8
             app.screen.action_toggle_all()

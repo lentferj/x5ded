@@ -12,6 +12,7 @@ from typing import Any, ClassVar
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
+from textual.coordinate import Coordinate
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
 
@@ -58,18 +59,24 @@ class CombinationScreen(ModalScreen[int | None]):
     CombinationScreen DataTable { height: 1fr; }
     """
 
-    def __init__(self, record: bytes, *, gate: EditGate) -> None:
+    def __init__(self, record: bytes, *, gate: EditGate, name: str = "") -> None:
         super().__init__()
         if len(record) != 136:
             raise ValueError(f"combination record must be 136 bytes, got {len(record)}")
         self.record = bytes(record)
         self._gate = gate
+        self.combo_name = name
         self._expanded: set[int] = set()
         self._table: DataTable[Any] | None = None
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Static("[b]Combination timbres[/b]", classes="title")
+            title = (
+                f"Combination: {self.combo_name}"
+                if self.combo_name
+                else "Combination timbres"
+            )
+            yield Static(f"[b]{title}[/b]", classes="title")
             yield Static(
                 "enter: expand/collapse a timbre or edit a field · "
                 "c: collapse/expand all · w: write gate · esc: close",
@@ -174,7 +181,7 @@ class CombinationScreen(ModalScreen[int | None]):
             return
         status.update(message)
         try:
-            if message.startswith("write gate locked"):
+            if message.startswith("write gate"):
                 status.add_class("refused")
             else:
                 status.remove_class("refused")
@@ -182,11 +189,19 @@ class CombinationScreen(ModalScreen[int | None]):
             pass
 
     def action_toggle_all(self) -> None:
+        keep = None
+        table = self._table
+        if table is not None and 0 <= table.cursor_row < table.row_count:
+            key = table.coordinate_to_cell_key(
+                Coordinate(0, table.cursor_row)
+            ).row_key.value
+            if key is not None:
+                keep = str(key)
         if len(self._expanded) == 8:
             self._expanded.clear()
         else:
             self._expanded = set(range(8))
-        self._rebuild()
+        self._rebuild(keep=keep)
 
     def action_toggle_gate(self) -> None:
         self._gate.toggle()

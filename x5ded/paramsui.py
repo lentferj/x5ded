@@ -107,7 +107,7 @@ class ParamsScreen(ModalScreen[int | None]):
             return
         status.update(message)
         try:
-            if message.startswith("write gate locked"):
+            if message.startswith("write gate"):
                 status.add_class("refused")
             else:
                 status.remove_class("refused")

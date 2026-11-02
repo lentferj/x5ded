@@ -1551,8 +1551,9 @@ class X5dedApp(App):
 
     def _show_combination(self, entry: banks.Slot, record: bytes) -> None:
         changes = combination_change.COMBINATION_PARAM_CHANGES
+        name = m.decode_name(record[: m.NAME_LEN])
         self.push_screen(
-            CombinationScreen(record, gate=self._write_gate),
+            CombinationScreen(record, gate=self._write_gate, name=name),
             lambda number: self._parameter_selected(entry, record, number, changes),
         )
 
@@ -1631,15 +1632,27 @@ class X5dedApp(App):
             self.notify_status("write gate is locked", refused=True)
             return
         if entry.bank.id == "C" and 0 <= number <= 7:
+            slots = banks.slots("A")
+            if current < len(slots):
+                self.push_screen(
+                    SoundPickerScreen(
+                        slots,
+                        catalog=self.catalog,
+                        favorites=self.favorites,
+                        current=current,
+                    ),
+                    lambda choice: self._combination_program_chosen(
+                        entry, number, change, choice, changes
+                    ),
+                )
+                return
+            # 100-127 have no Bank A name row; keep a numeric fallback.
             self.push_screen(
-                SoundPickerScreen(
-                    banks.slots("A"),
-                    catalog=self.catalog,
-                    favorites=self.favorites,
-                    current=current if 0 <= current < 128 else 0,
+                PromptScreen(
+                    f"{change.name} (0-127; stored value {current}):", str(current)
                 ),
-                lambda choice: self._combination_program_chosen(
-                    entry, number, change, choice, changes
+                lambda value: self._parameter_value_chosen(
+                    entry, number, change, value, changes
                 ),
             )
             return

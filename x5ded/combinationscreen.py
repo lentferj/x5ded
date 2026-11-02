@@ -46,7 +46,7 @@ class CombinationScreen(ModalScreen[int | None]):
     DEFAULT_CSS = """
     CombinationScreen { align: center middle; }
     CombinationScreen > Vertical {
-        width: 96; height: 85%; border: thick $accent;
+        width: 96%; height: 85%; border: thick $accent;
         background: $surface; padding: 1 2;
     }
     CombinationScreen .title { margin-bottom: 1; }

@@ -1634,7 +1634,6 @@ class X5dedApp(App):
             self.push_screen(
                 SoundPickerScreen(
                     banks.slots("A"),
-                    slots_g=banks.slots("G")[:128],
                     catalog=self.catalog,
                     favorites=self.favorites,
                     current=current if 0 <= current < 128 else 0,

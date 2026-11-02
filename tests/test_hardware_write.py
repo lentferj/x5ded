@@ -228,6 +228,7 @@ def test_combination_timbre_fields_and_restore(device) -> None:
     combination_change.set_value(new, 40, 110)  # velocity top
     combination_change.set_value(new, 48, 20)  # velocity bottom
     combination_change.set_value(new, 104, 64)  # pan
+    combination_change.set_value(new, 5, 7)  # timbre 6 program
     writeflow.backup_bank(device, "C")
     try:
         device.write_combination_record(bytes(new), 99)

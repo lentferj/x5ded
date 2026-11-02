@@ -49,7 +49,7 @@ class MultiScreen(ModalScreen[int | None]):
     DEFAULT_CSS = """
     MultiScreen { align: center middle; }
     MultiScreen > Vertical {
-        width: 96; height: 85%; border: thick $accent;
+        width: 96%; height: 85%; border: thick $accent;
         background: $surface; padding: 1 2;
     }
     MultiScreen .title { margin-bottom: 1; }

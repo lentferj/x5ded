@@ -1852,6 +1852,21 @@ class TestParameters:
             assert "bank a and bank c" in status.lower()
             assert device.writes == []
 
+    async def test_combination_editor_scales_with_terminal_width(self):
+        from textual.containers import Vertical
+
+        device = self._ParamFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.pause()
+            app._current_bank = "C"
+            app._fill("C")
+            app.query_one("#slot-table").focus()
+            app.action_combination()
+            await _settle(pilot)
+            panel = app.screen.query_one(Vertical)
+            assert 100 < panel.size.width <= 120
+
     async def test_combination_editor_lists_the_timbre_fields(self):
         from x5ded.combinationscreen import CombinationScreen
 

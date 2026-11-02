@@ -31,13 +31,15 @@ with **0x19** (COMBINATION PARAMETER DUMP REQUEST -> 0x49) and restoring with
 
 | Result | Count |
 |---|---:|
-| mapped to one byte or signed byte, editable | 86 (70 byte + 16 signed) |
-| mapped to a shared byte, read-only | 57 |
-| multi-byte, read-only | 10 |
+| mapped to one byte, signed byte or bitfield, editable | 93 (69 byte + 16 signed + 8 channel bitfields) |
+| mapped to a shared byte or unresolved, read-only | 55 |
+| multi-byte, read-only | 5 |
 | refused | 11 |
 
 The map is `x5/combination_change.py`. It covers 153 of the 164 probed
-parameter numbers; 128–135, 144, 145 and 157 were refused.
+parameter numbers; 128–135, 144, 145 and 157 were refused. The timbre MIDI
+channel is bit 0–3 (1–16) of byte 51+12n, preserving the timbre-switch bit;
+the key and velocity windows are single bytes at 46–49+12n.
 
 The machine-readable program map is `x5/param_change.py`. **The offsets are
 hardware-verified; the names and value laws are manual guidance.** Parameter

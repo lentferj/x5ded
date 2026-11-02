@@ -1,7 +1,8 @@
 """Hardware-verified 0x41 combination parameter numbers -> record offsets.
 
 Generated from the 2026-10-31 Combination Edit probe. One-byte unshared
-fields are editable; shared bytes and multi-byte fields are read-only.
+fields are editable; shared bytes keep their bits (0x0F masks) and the
+remaining multi-byte fields stay read-only.
 """
 
 from __future__ import annotations

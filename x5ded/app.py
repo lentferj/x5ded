@@ -1626,6 +1626,20 @@ class X5dedApp(App):
         if not self._write_gate.armed:
             self.notify_status("write gate is locked", refused=True)
             return
+        if entry.bank.id == "C" and 0 <= number <= 7:
+            self.push_screen(
+                SoundPickerScreen(
+                    banks.slots("A"),
+                    slots_g=banks.slots("G")[:128],
+                    catalog=self.catalog,
+                    favorites=self.favorites,
+                    current=current if 0 <= current < 128 else 0,
+                ),
+                lambda choice: self._combination_program_chosen(
+                    entry, number, change, choice, changes
+                ),
+            )
+            return
         self.push_screen(
             PromptScreen(
                 f"{change.name} ({change.minimum}-{change.maximum}):", str(current)
@@ -1634,6 +1648,19 @@ class X5dedApp(App):
                 entry, number, change, value, changes
             ),
         )
+
+    def _combination_program_chosen(
+        self,
+        entry: banks.Slot,
+        number: int,
+        change: param_change.ParamChange,
+        choice: tuple[str, int] | int | None,
+        changes,
+    ) -> None:
+        if choice is None:
+            return
+        program = choice[1] if isinstance(choice, tuple) else choice
+        self._parameter_value_chosen(entry, number, change, str(program), changes)
 
     def _parameter_value_chosen(
         self,

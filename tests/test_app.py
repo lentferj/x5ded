@@ -1872,6 +1872,35 @@ class TestParameters:
             assert any("TIMBRE 1: MIDI CHANNEL" in str(n) for n in names)
             assert any("TIMBRE 8: KEY WINDOW BOTTOM" in str(n) for n in names)
 
+    async def test_combination_program_row_opens_picker_and_writes(
+        self, tmp_path, monkeypatch
+    ):
+        from x5ded.paramsui import ParamsScreen
+        from x5ded.soundpicker import SoundPickerScreen
+        from x5ded.writeui import WriteConfirmScreen
+
+        device = self._ParamFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        self._backup(monkeypatch, tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._current_bank = "C"
+            app._fill("C")
+            app.query_one("#slot-table").focus()
+            app.action_combination()
+            await _settle(pilot)
+            assert isinstance(app.screen, ParamsScreen)
+            app.screen.dismiss(0)
+            await _settle(pilot)
+            assert isinstance(app.screen, SoundPickerScreen)
+            app.screen.dismiss(("A", 42))
+            await _settle(pilot)
+            assert isinstance(app.screen, WriteConfirmScreen)
+            app.screen.dismiss(True)
+            await _settle(pilot)
+            await _settle(pilot)
+        assert device.combo_writes[0][1][40] == 42
+
     async def test_combination_set_writes_and_records_original_undo(
         self, tmp_path, monkeypatch
     ):
@@ -1898,10 +1927,10 @@ class TestParameters:
             app.action_params()
             await pilot.pause()
             assert isinstance(app.screen, ParamsScreen)
-            app.screen.dismiss(0)
+            app.screen.dismiss(8)  # timbre 1 level, not the program picker
             await _settle(pilot)
             assert isinstance(app.screen, PromptScreen)
-            app.screen.dismiss("12")
+            app.screen.dismiss("100")
             await _settle(pilot)
             assert isinstance(app.screen, WriteConfirmScreen)
             app.screen.dismiss(True)
@@ -1911,7 +1940,7 @@ class TestParameters:
         assert len(device.combo_writes) == 1
         destination, written = device.combo_writes[0]
         assert destination == 0
-        assert written[40] == 12
+        assert written[41] == 100
         assert len(app._undo_log) == 1
         undo = next(iter(app._undo_log))
         assert undo.payload[2] == bytes(original)

@@ -329,12 +329,13 @@ What is shipped:
 - **Edit program or combination parameters.** Press `P` on a Bank A or C
   slot to list the verified parameters. Press `w` inside the list to arm the
   write gate, pick an editable row, and enter a value.
-- **Edit Combination timbres.** On a Bank C slot, press `C` for a focused
-  list of the eight timbres: program, level, pan, MIDI channel, key-window
-  top/bottom and velocity-window top/bottom. Choosing a **PROGRAM** row opens
-  the program-only browser with `f`, `F` and `V` favourites/rating filtering.
-  The program number is the stored value; the combination record has no
-  bank byte. The same backup,
+- **Edit Combination timbres.** On a Bank C slot, press `C`. The eight
+  timbres start collapsed; **Enter** expands/collapses one and **`c`**
+  expands/collapses all. Fields: program, level, pan, MIDI channel,
+  key-window top/bottom and velocity-window top/bottom. Choosing a
+  **PROGRAM** row opens the program-only browser with `f`, `F` and `V`
+  favourites/rating filtering. The program number is the stored value; the
+  combination record has no bank byte. The same backup,
   confirmation, read-back and undo fence applies. `x5cli params A 12` lists
   them; `x5cli set A 12 18 42 --allow-write` writes one. Bank C uses the
   same commands: `x5cli params C 0`, `x5cli set C 0 0 12 --allow-write`.

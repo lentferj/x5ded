@@ -91,6 +91,7 @@ from x5ded.writeui import WriteConfirmScreen, WritePlan
 
 from .buildinfo import build_epilog, build_line
 from .choices import ChoiceScreen
+from .combinationscreen import CombinationScreen
 from .gate import EditGate
 from .multiscreen import MultiScreen
 from .paramsui import ParamsScreen
@@ -1519,7 +1520,7 @@ class X5dedApp(App):
         self._params_open_worker(entry, changes)
 
     def action_combination(self) -> None:
-        """Open a focused editor for the eight Combination timbres."""
+        """Open the collapsed eight-timbre Combination editor."""
         if self._busy or self._starting:
             self.notify_status("busy", refused=True)
             return
@@ -1527,29 +1528,32 @@ class X5dedApp(App):
         if entry is None or entry.bank.id != "C":
             self.notify_status("select a Combination slot first (Bank C)", refused=True)
             return
-        changes = combination_change.COMBINATION_PARAM_CHANGES
-        numbers = set()
-        for timbre in range(8):
-            numbers.update(
-                {
-                    timbre,  # program
-                    8 + timbre,  # level
-                    16 + timbre,  # MIDI channel
-                    24 + timbre,  # key top
-                    32 + timbre,  # key bottom
-                    40 + timbre,  # velocity top
-                    48 + timbre,  # velocity bottom
-                    104 + timbre,  # pan
-                }
-            )
         if not self._exchange.acquire(blocking=False):
             self.notify_status("busy", refused=True)
             return
-        self._params_open_worker(
-            entry,
-            changes,
-            numbers,
-            title="Combination timbres",
+        self._combination_open_worker(entry)
+
+    @work(thread=True)
+    def _combination_open_worker(self, entry: banks.Slot) -> None:
+        """**MIDI only.** Read the combination; caller claimed the exchange."""
+        try:
+            with self._busy_gate, self._lock:
+                dump = self.device.read_bank_dump("C")
+                record = dump.records[entry.program_change]
+        except Exception as exc:
+            self.call_from_thread(
+                self.notify_status, f"combination: {exc}", refused=True
+            )
+            return
+        finally:
+            self._exchange.release()
+        self.call_from_thread(self._show_combination, entry, bytes(record))
+
+    def _show_combination(self, entry: banks.Slot, record: bytes) -> None:
+        changes = combination_change.COMBINATION_PARAM_CHANGES
+        self.push_screen(
+            CombinationScreen(record, gate=self._write_gate),
+            lambda number: self._parameter_selected(entry, record, number, changes),
         )
 
     @work(thread=True)

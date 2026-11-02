@@ -1853,7 +1853,7 @@ class TestParameters:
             assert device.writes == []
 
     async def test_combination_editor_lists_the_timbre_fields(self):
-        from x5ded.paramsui import ParamsScreen
+        from x5ded.combinationscreen import CombinationScreen
 
         device = self._ParamFakeDevice()
         app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
@@ -1864,10 +1864,12 @@ class TestParameters:
             app.query_one("#slot-table").focus()
             app.action_combination()
             await _settle(pilot)
-            assert isinstance(app.screen, ParamsScreen)
-            assert app.screen.title_text == "Combination timbres"
-            table = app.screen.query_one("#params-table", DataTable)
-            assert table.row_count == 64
+            assert isinstance(app.screen, CombinationScreen)
+            table = app.screen.query_one("#combination-table", DataTable)
+            assert table.row_count == 8
+            app.screen.action_toggle_all()
+            await _settle(pilot)
+            assert table.row_count == 8 + 8 * 8
             names = [table.get_cell_at((r, 1)) for r in range(table.row_count)]
             assert any("TIMBRE 1: MIDI CHANNEL" in str(n) for n in names)
             assert any("TIMBRE 8: KEY WINDOW BOTTOM" in str(n) for n in names)
@@ -1875,7 +1877,7 @@ class TestParameters:
     async def test_combination_program_row_opens_picker_and_writes(
         self, tmp_path, monkeypatch
     ):
-        from x5ded.paramsui import ParamsScreen
+        from x5ded.combinationscreen import CombinationScreen
         from x5ded.soundpicker import SoundPickerScreen
         from x5ded.writeui import WriteConfirmScreen
 
@@ -1889,7 +1891,7 @@ class TestParameters:
             app.query_one("#slot-table").focus()
             app.action_combination()
             await _settle(pilot)
-            assert isinstance(app.screen, ParamsScreen)
+            assert isinstance(app.screen, CombinationScreen)
             app.screen.dismiss(0)
             await _settle(pilot)
             assert isinstance(app.screen, SoundPickerScreen)

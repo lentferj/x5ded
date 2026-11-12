@@ -66,6 +66,7 @@ from vinsynlib import cli as vincli
 from vinsynlib.keys import wrap_blocks  # re-exported: it is in __all__
 from vinsynlib.ui.hints import KeyHints
 from vinsynlib.ui.modals import (
+    ChoiceScreen,
     RatingFilter,
     RatingFilterScreen,
     SearchScreen,
@@ -90,7 +91,6 @@ from x5ded.scan import SCAN_OFFER, ScanOfferScreen, ScanScreen
 from x5ded.writeui import WriteConfirmScreen, WritePlan
 
 from .buildinfo import build_epilog, build_line
-from .choices import ChoiceScreen
 from .combinationscreen import CombinationScreen
 from .gate import EditGate
 from .loading import LoadingScreen
@@ -101,10 +101,9 @@ from .soundpicker import SoundPickerScreen
 # The legend's wrapping and the widget that draws it are the family's; see
 # src/vinsynlib/keys.py and src/vinsynlib/ui/hints.py, which carry the
 # copyright of every sibling the shared version was assembled from. The
-# library's KeyHints takes the blocks as a constructor argument where the
-# local one read this module's KEY_HINTS global, so the construction site
-# below passes KEY_HINTS explicitly. The CSS selector is unchanged -- same
-# class name, so the stylesheet rule still matches.
+# library's KeyHints takes the blocks as a constructor argument, so the
+# construction site below passes KEY_HINTS explicitly. The CSS selector is
+# unchanged -- same class name, so the stylesheet rule still matches.
 
 __all__ = [
     "X5dedApp",
@@ -157,6 +156,13 @@ KEY_HINTS = (
     "? help",
     "q quit",
 )
+
+# The family caps the legend and lets an app pick the cap. Two lines is the
+# right default for the canonical list, but x5ded's is longer: at 98
+# columns it needs four, and a two-line cap would hide `S` scan, `w` write
+# gate, `b` backup, `?` help and `q` quit behind the pointer. Four shows
+# the whole list at that width and still caps it on a narrow terminal.
+KeyHints.MAX_LINES = 4
 
 
 class PromptScreen(ModalScreen[Optional[str]]):
@@ -419,8 +425,7 @@ class X5dedApp(App):
             yield DataTable(id="slot-table", cursor_type="row")
         yield Static("", id="detail")
         yield Static("", id="status")
-        # The library's widget takes the blocks; the local one read this
-        # module's KEY_HINTS global, which a library cannot do.
+        # The library's widget takes the blocks; the list itself is ours.
         yield KeyHints(KEY_HINTS)
 
     def on_mount(self) -> None:

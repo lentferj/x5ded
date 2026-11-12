@@ -35,13 +35,14 @@ import sys
 
 #: The minimum that has the API this project was written against.
 #:
-#: ``0.4.2`` is the version whose API this project uses, including
+#: ``0.4.4`` is the version whose API this project uses, including
 #: ``livenames``, ``ui.modals``, ``ui.work``, ``render``, ``spec`` and
-#: ``build``.
-MINIMUM = (0, 4, 2)
+#: ``build``. It is also the release whose ``KeyHints`` honours
+#: ``MAX_LINES``, which the legend below relies on.
+MINIMUM = (0, 4, 4)
 
 #: Where to get it; on PyPI since 0.2.0.
-SOURCE = "vinsynlib>=0.4.2"
+SOURCE = "vinsynlib>=0.4.4"
 
 
 def _release_parts(version: str, width: int) -> tuple[int, ...] | None:

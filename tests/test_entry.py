@@ -16,7 +16,7 @@ REQUIRED_BITS = (
     "error:",
     "vinsynlib",
     "pip install",
-    "vinsynlib>=0.4.2",
+    "vinsynlib>=0.4.4",
 )
 
 
@@ -67,7 +67,7 @@ def test_an_older_library_is_named_rather_than_ignored(
     monkeypatch.setattr(vinsynlib, "__version__", "0.0.9")
     problem = entry._diagnose("x5ded")
     assert problem is not None
-    assert "0.4.2" in problem
+    assert "0.4.4" in problem
     assert "0.0.9" in problem
 
 
@@ -103,5 +103,5 @@ def test_a_library_below_minimum_is_refused_and_at_minimum_accepted(
     problem = entry._diagnose("x5ded")
     assert problem is not None
 
-    monkeypatch.setattr(vinsynlib, "__version__", "0.4.2")
+    monkeypatch.setattr(vinsynlib, "__version__", "0.4.4")
     assert entry._diagnose("x5ded") is None

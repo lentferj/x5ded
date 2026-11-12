@@ -22,11 +22,15 @@ from textual.widgets import DataTable, Input, Static
 
 from vinsynlib.ui import modals as vinsynlib_modals
 from vinsynlib.ui import report as vinsynlib_report
+
+# The library's ChoiceScreen, not a local copy: 0.4.3 gave the focused
+# DataTable sole ownership of up/down, with RowHighlighted moving the marker.
+# x5ded carried a copy of that fix until it could require 0.4.4.
+from vinsynlib.ui.modals import ChoiceScreen
 from x5 import banks, livenames
 from x5 import catalog as cat
 from x5 import messages as m
 from x5ded.app import X5dedApp
-from x5ded.choices import ChoiceScreen as LocalChoiceScreen
 from x5ded.demo import DemoDevice
 
 pytestmark = pytest.mark.asyncio
@@ -517,7 +521,7 @@ class TestChannelPickerUsesChoiceScreen:
             await pilot.pause()
             await pilot.press("c")
             await pilot.pause()
-            assert isinstance(app.screen, LocalChoiceScreen)
+            assert isinstance(app.screen, ChoiceScreen)
 
     async def test_choice_sets_channel_by_index(self, app):
         async with app.run_test() as pilot:
@@ -525,7 +529,7 @@ class TestChannelPickerUsesChoiceScreen:
             await pilot.press("c")
             await pilot.pause()
             screen = app.screen
-            assert isinstance(screen, LocalChoiceScreen)
+            assert isinstance(screen, ChoiceScreen)
             screen._current = 4
             screen.action_confirm()
             await pilot.pause()
@@ -538,7 +542,7 @@ class TestChannelPickerUsesChoiceScreen:
             await pilot.press("c")
             await pilot.pause()
             screen = app.screen
-            assert isinstance(screen, LocalChoiceScreen)
+            assert isinstance(screen, ChoiceScreen)
             screen.action_cancel()
             await pilot.pause()
             assert app._channel() == original
@@ -621,7 +625,7 @@ class TestRatingsAndFilter:
             await pilot.pause()
             await pilot.press("asterisk")
             await pilot.pause()
-            assert isinstance(app.screen, LocalChoiceScreen)
+            assert isinstance(app.screen, ChoiceScreen)
             screen = app.screen
             screen._current = 4
             screen.action_confirm()
@@ -1230,7 +1234,7 @@ class TestModePicker:
             await pilot.pause()
             await pilot.press("M")
             await _settle(pilot)
-            assert isinstance(app.screen, LocalChoiceScreen)
+            assert isinstance(app.screen, ChoiceScreen)
 
     async def test_choosing_multi_calls_switch_mode_4(self, tmp_path):
         device = self._ModeFakeDevice()
@@ -1239,7 +1243,7 @@ class TestModePicker:
             await pilot.pause()
             await pilot.press("M")
             await _settle(pilot)
-            assert isinstance(app.screen, LocalChoiceScreen)
+            assert isinstance(app.screen, ChoiceScreen)
             app.screen.dismiss(2)
             await _settle(pilot)
             await _settle(pilot)
@@ -1249,6 +1253,12 @@ class TestModePicker:
             assert "requested multi mode" in status.lower()
 
     async def test_arrow_keys_keep_marker_with_the_focused_row(self, tmp_path):
+        """The regression x5ded's local copy worked around, now shared.
+
+        0.4.3 gave the focused DataTable sole ownership of up/down, so the
+        cursor, the ``[x]`` marker and the returned index agree. This drives
+        the library's screen, so a regression in the shared fix fails here.
+        """
         device = self._ModeFakeDevice()
         app = X5dedApp(device, catalog=cat.empty())
         async with app.run_test() as pilot:
@@ -1299,7 +1309,7 @@ class TestModePicker:
                 status = str(app.query_one("#status", Static).content)
                 assert "busy" in status.lower()
                 assert device.mode_calls == []
-                assert not isinstance(app.screen, LocalChoiceScreen)
+                assert not isinstance(app.screen, ChoiceScreen)
         finally:
             app._exchange.release()
 
@@ -1720,7 +1730,6 @@ class TestFxEditor:
 
     async def test_fx_type_change_writes_and_restores(self, tmp_path, monkeypatch):
         from x5 import dumps
-        from x5ded.choices import ChoiceScreen
         from x5ded.paramsui import ParamsScreen
         from x5ded.writeui import WriteConfirmScreen
 
@@ -1962,7 +1971,6 @@ class TestParameters:
 
     async def test_combination_batch_channel(self, tmp_path, monkeypatch):
         from x5 import dumps
-        from x5ded.choices import ChoiceScreen
         from x5ded.combinationscreen import CombinationScreen
         from x5ded.writeui import WriteConfirmScreen
 

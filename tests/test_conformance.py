@@ -97,5 +97,24 @@ def test_the_legend_matches_the_family() -> None:
     )
 
 
+def test_the_legend_caps_where_x5ded_needs_it() -> None:
+    """The family caps the legend; x5ded chooses four lines, deliberately.
+
+    The default of two is right for the canonical list, but x5ded's is
+    longer: at 98 columns it needs four, and a two-line cap would hide the
+    later keys -- scan, write gate, backup, help and quit -- behind the
+    pointer.
+    """
+    from vinsynlib.keys import LEGEND_SEPARATOR, wrap_blocks
+    from vinsynlib.ui.hints import KeyHints
+
+    assert KeyHints.MAX_LINES == 4
+    lines = wrap_blocks(KEY_HINTS, 98, LEGEND_SEPARATOR).split("\n")
+    assert len(lines) <= 4
+    shown = "\n".join(lines[:4])
+    for needle in ("S scan", "w write gate", "b backup", "? help", "q quit"):
+        assert needle in shown, needle
+
+
 def test_the_vocabulary_is_declared() -> None:
     assert not conformance.check_terms(TERMS)

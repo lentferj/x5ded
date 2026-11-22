@@ -635,6 +635,32 @@ class X5Bridge:
         )
         return dumps.parse_multi(packet)
 
+    def global_settings(self, *, timeout: Optional[float] = None) -> bytes:
+        """The 33-byte global settings payload. Read-only, silent."""
+        packet = self.request(
+            m.global_dump_request(self.channel),
+            m.Function.GLOBAL_DUMP,
+            timeout=timeout,
+        )
+        if len(packet.payload) != 33:
+            raise ValueError(
+                f"global settings payload is {len(packet.payload)} bytes, not 33"
+            )
+        return bytes(packet.payload)
+
+    def multi_setup_data(self, *, timeout: Optional[float] = None) -> bytes:
+        """The 35-byte multi setup data payload. Read-only, silent."""
+        packet = self.request(
+            m.multi_setup_request(self.channel),
+            m.Function.MULTI_SETUP_DUMP,
+            timeout=timeout,
+        )
+        if len(packet.payload) != 35:
+            raise ValueError(
+                f"multi setup data payload is {len(packet.payload)} bytes, not 35"
+            )
+        return bytes(packet.payload)
+
     def read_bank_dump(
         self, bank_id: str, *, timeout: Optional[float] = None
     ) -> dumps.BulkDump:

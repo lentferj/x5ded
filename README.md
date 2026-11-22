@@ -375,8 +375,38 @@ What is shipped:
   editor.
 - **Back up a bank.** Press `b` to save the current bank's raw records to
   `~/temp/x5ded-backups/<timestamp>/`, or use `x5cli backup A`.
-- **Restore.** `x5cli restore <file> --allow-write` backs up the current bank
-  first, then writes the blocks back and verifies each one.
+- **Export selected slots or favourites.** Press `e`, choose the selected
+  slot, the active favourites, or the whole current bank, and give a `.syx`
+  path. The file is written only after every read succeeds. Selected and
+  favourite exports use one 0x40/0x49 message per record in slot order and
+  therefore carry no slot number; import assigns them in file order or
+  appends them. `x5cli export favourites --file favs.syx`,
+  `x5cli export selected A 12 C 3 --file picked.syx` and
+  `x5cli export bank A --file bank-a.syx` do the same without a cursor.
+- **Full backup.** Press `B` to read Bank A, Bank C, the Multi 0x68 body,
+  the Multi 0x55 setup and the global 0x51 dump into one ordinary `.syx`
+  file. It is read-only and needs no write gate. Per-program and
+  per-combination FX data are inside their records; the Multi effect setup
+  is the 0x55 block. `x5cli backup-full --file full.syx` does the same.
+- **Import.** Press `I`, choose a `.syx` or `.sqs` file, then choose a whole
+  source bank, one selected program, or append to the trailing free slots.
+  The write gate and a confirmation are required. A destination bank is
+  backed up once before the first record is written, and every record is
+  read back and verified by the bridge. `x5cli import file.syx --list`
+  describes the source; `--bank-index N`, `--selected A:0=5` and `--append`
+  select a mode; `--allow-write --yes` are both required for a write.
+  `--cut` drops records that do not fit when appending.
+- **Restore a full backup.** Press `R`, or use
+  `x5cli restore-full full.syx --allow-write --yes`. Bank A and C records are
+  restored through the normal backup/verify fence; the Multi 0x68 body is
+  loaded into the edit buffer (the unit does not store it). The Multi 0x55
+  setup is backed up but is not written, because that write path is
+  unverified. Global settings are in the file but have no verified write
+  path, so restore reports them as untouched. Multi is lost on power-off.
+- **Restore a JSON bank backup.** `x5cli restore <file> --allow-write` backs
+  up the current bank first, then writes the blocks back and verifies each
+  one. This is the per-bank JSON envelope from `b` / `x5cli backup`, not the
+  full `.syx` backup.
 - **Undo.** `z` re-sends the previous bytes; `Z` re-sends every recorded
   change, newest first. A failed revert is reported and does not claim to
   have worked.
@@ -407,6 +437,7 @@ mode change, is in [docs/WRITE_PROTOCOL.md](docs/WRITE_PROTOCOL.md).
 | `x5/data/catalog.json` in this checkout | names built from your own `.syx` dumps | rebuild it, or read the names from the unit |
 | `favorites.db` in the platform data directory | your favourites, tags, notes and ratings | **your own work. Back this one up** |
 | `~/temp/x5ded-backups/<timestamp>/*.json` | backups you make with `b` or `x5cli backup` | **your own data. Keep it** |
+| `~/temp/x5ded-exports/*.syx` | selected/favourite exports, full backups and restored sources | **your own data. Keep it** |
 
 The config, live-names and catalog are disposable caches; none of them is
 Korg's to redistribute. The favourites database and the backups are your own
@@ -464,6 +495,10 @@ new sidecar is filled from it once and the old file is left alone.
 | `m` | edit the live Multi setup — **edit buffer only; gate + confirm** |
 | `x` | edit verified FX parameters — **writes; gate + confirm + backup** |
 | `b` | back up the current bank — **reads only** |
+| `e` | export the selected slot, favourites or current bank — **reads only** |
+| `B` | full backup to one `.syx` — **reads only** |
+| `I` | import a `.syx`/`.sqs` — **writes; gate + confirm + backup** |
+| `R` | restore a full backup — **writes; gate + confirm + backup** |
 | `z` / `Z` | undo the last write / undo all — **writes** |
 | `w` | arm or lock the write gate |
 | `?` / `q` | help / quit |
@@ -489,7 +524,16 @@ x5cli backup A 12           # back up one slot (read-only)
 x5cli rename A 12 --name "New Name" --allow-write  # WRITE a new name
 x5cli params A 12                                  # list the verified parameters
 x5cli set A 12 18 42 --allow-write                 # WRITE parameter 18 = 42
-x5cli restore <file> --allow-write                 # WRITE the backup back
+x5cli restore <file> --allow-write                 # WRITE the JSON backup back
+x5cli export favourites --file favs.syx            # read-only .syx
+x5cli export selected A 12 C 3 --file picked.syx   # read-only .syx
+x5cli export bank A --file bank-a.syx              # read-only full bank
+x5cli backup-full --file full.syx                  # read-only whole unit
+x5cli import file.syx --list                       # parse only
+x5cli import file.syx --bank-index 0 --allow-write --yes
+x5cli import file.syx --selected A:0=5 --allow-write --yes
+x5cli import file.syx --append --cut --allow-write --yes
+x5cli restore-full full.syx --allow-write --yes   # WRITE A/C + Multi edit buffer
 ```
 
 `--scan` and `--config` work here as they do in `x5ded`: `x5cli status`
@@ -499,6 +543,31 @@ spelling and still works.
 
 `--version` prints the x5ded version; the `--help` footer names both x5ded and
 the `vinsynlib` it is running on, which is what a support report needs.
+
+## Transfer files
+
+All transfer files are plain concatenated X5 SysEx messages. A MidiQuest
+`.sqs` container is read by scanning its bytes for X5 frames, so the same
+reader handles both extensions.
+
+| file | contents |
+|---|---|
+| selected/favourite export | one 0x40 program or 0x49 combination parameter dump per record, in source order; no slot number |
+| full bank export | one 0x4C All Program or 0x4D All Combination dump |
+| full backup | 0x4C (Bank A), 0x4D (Bank C), 0x68 (Multi 0x68 body), 0x55 (Multi setup), 0x51 (global) |
+
+Import reads 0x4C/0x4D full or partial banks, individual 0x40/0x49 records,
+and the 0x51/0x55/0x68 payloads. A whole-bank import keeps the source slot
+numbers; slotless records are assigned in file order. Append uses the trailing run of free slots and never overwrites an occupied
+slot; a slot is free when its name is blank/whitespace, or exactly `Init Voice`
+for a program / `Init Combi` for a combination (case-insensitive). `--cut`
+drops the records that do not fit. Bank G is ROM and is never
+exported, imported or written.
+
+The 0x51 global record has no verified write path, so a full restore leaves
+it untouched and says so. Multi is an edit buffer: 0x68 can be loaded into
+the edit buffer, but the unit does not store it, so the result is lost on
+power-off. The 0x55 setup is backed up but is not written (unverified).
 
 ## Names are not included
 

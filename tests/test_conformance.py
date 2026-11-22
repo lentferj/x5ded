@@ -93,6 +93,10 @@ def test_the_legend_matches_the_family() -> None:
             "Z undo all",
             "w write gate",
             "b backup",
+            "e export",
+            "B full backup",
+            "I import",
+            "R restore full",
         ),
     )
 

@@ -1,0 +1,280 @@
+from __future__ import annotations
+
+from textual.widgets import DataTable, Static
+
+from x5 import backup, dumps, sysex
+from x5 import catalog as cat
+from x5 import messages as m
+from x5ded.app import PromptScreen, X5dedApp
+from x5ded.transferui import FilePickerScreen
+from x5ded.writeui import WriteConfirmScreen, describe_plan
+
+
+async def _settle(pilot, times=30):
+    for _ in range(times):
+        await pilot.pause()
+
+
+class TransferDevice:
+    def __init__(self) -> None:
+        self.channel = 0
+        self.records = [bytes(dumps.PROGRAM_RECORD) for _ in range(100)]
+        self.combo_records = [bytes(dumps.COMBINATION_RECORD) for _ in range(100)]
+        self.writes = []
+        self.combo_writes = []
+        self.multi_exp_writes = []
+        self.multi_setup_writes = []
+
+    def read_bank_dump(self, bank_id, *, timeout=None):
+        if bank_id == "A":
+            return dumps.BulkDump(
+                function=m.Function.ALL_PROGRAM_DUMP,
+                bank_id="A",
+                leading=0,
+                record_size=dumps.PROGRAM_RECORD,
+                records=tuple(self.records),
+            )
+        if bank_id == "C":
+            return dumps.BulkDump(
+                function=m.Function.ALL_COMBINATION_DUMP,
+                bank_id="C",
+                leading=0,
+                record_size=dumps.COMBINATION_RECORD,
+                records=tuple(self.combo_records),
+            )
+        raise LookupError(bank_id)
+
+    def write_program_record(self, record, destination, *, timeout=None):
+        self.writes.append((destination, bytes(record)))
+        self.records[destination] = bytes(record)
+
+    def write_combination_record(self, record, destination, *, timeout=None):
+        self.combo_writes.append((destination, bytes(record)))
+        self.combo_records[destination] = bytes(record)
+
+    def multi_setup(self, *, timeout=None):
+        parts = tuple(bytes(dumps.MULTI_RECORD) for _ in range(16))
+        return dumps.MultiDump(parts=parts, tail=bytes(dumps.MULTI_TAIL))
+
+    def multi_setup_data(self, *, timeout=None):
+        return bytes(35)
+
+    def global_settings(self, *, timeout=None):
+        return bytes(33)
+
+    def write_multi_exp(self, body, *, timeout=None):
+        self.multi_exp_writes.append(bytes(body))
+
+    def write_multi_setup(self, payload, *, timeout=None):
+        self.multi_setup_writes.append(bytes(payload))
+        raise AssertionError("write_multi_setup must not be called")
+
+
+def _backup(monkeypatch, tmp_path):
+    def fake_save(**kwargs):
+        path = tmp_path / "backup.json"
+        path.write_text("{}", encoding="utf-8")
+        return str(path)
+
+    monkeypatch.setattr(backup, "save", fake_save)
+
+
+def _source_file(tmp_path, records=3) -> str:
+    recs = [
+        f"P{i}".encode().ljust(10) + bytes(dumps.PROGRAM_RECORD - 10)
+        for i in range(records)
+    ]
+    path = tmp_path / "source.syx"
+    sysex.write_frames(str(path), [sysex.bank_frame("program", recs)])
+    return str(path)
+
+
+async def test_export_selected_slot(tmp_path):
+    device = TransferDevice()
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    path = tmp_path / "selected.syx"
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._current_bank = "A"
+        app._fill("A")
+        table = app.query_one("#slot-table", DataTable)
+        table.focus()
+        table.move_cursor(row=0)
+        await pilot.pause()
+        app.action_export()
+        await _settle(pilot)
+        app.screen.dismiss(0)
+        await _settle(pilot)
+        assert isinstance(app.screen, PromptScreen)
+        app.screen.dismiss(str(path))
+        await _settle(pilot, 40)
+    assert path.exists()
+    lib = sysex.read_library(str(path))
+    assert len(lib.banks) == 1
+    assert len(lib.banks[0].records) == 1
+
+
+async def test_full_backup_from_tui(tmp_path):
+    device = TransferDevice()
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    path = tmp_path / "full.syx"
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_full_backup()
+        await _settle(pilot)
+        assert isinstance(app.screen, PromptScreen)
+        app.screen.dismiss(str(path))
+        await _settle(pilot, 50)
+    lib = sysex.read_library(str(path))
+    assert [len(b.records) for b in lib.banks] == [100, 100]
+    assert lib.multi_exp == bytes(208)
+    assert lib.multi_setup == bytes(35)
+    assert lib.global_payload == bytes(33)
+
+
+async def test_import_whole_bank_from_tui(tmp_path, monkeypatch):
+    device = TransferDevice()
+    device.records[0] = b"OldNameA0".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10)
+    _backup(monkeypatch, tmp_path)
+    path = _source_file(tmp_path)
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_import_library()
+        await _settle(pilot)
+        assert isinstance(app.screen, FilePickerScreen)
+        app.screen.dismiss(path)
+        await _settle(pilot)
+        app.screen.dismiss(0)
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)
+        body = describe_plan(app.screen.plan)
+        assert "A00" in body
+        assert "OldNameA0" in body
+        assert "3 overwrite(s)" not in body or "A00" in body
+        app.screen.dismiss(True)
+        await _settle(pilot, 50)
+    assert [target for target, _record in device.writes] == [0, 1, 2]
+
+
+async def test_import_requires_write_gate(tmp_path, monkeypatch):
+    device = TransferDevice()
+    _backup(monkeypatch, tmp_path)
+    _source_file(tmp_path)
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=False)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_import_library()
+        await _settle(pilot)
+        assert not isinstance(app.screen, FilePickerScreen)
+    assert device.writes == []
+
+
+async def test_restore_full_from_tui(tmp_path, monkeypatch):
+    device = TransferDevice()
+    _backup(monkeypatch, tmp_path)
+    path = tmp_path / "restore.syx"
+    prog = b"RestoredP".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10)
+    comb = b"RestoredC".ljust(10) + bytes(dumps.COMBINATION_RECORD - 10)
+    sysex.write_frames(
+        str(path),
+        [
+            sysex.bank_frame("program", [prog]),
+            sysex.bank_frame("combination", [comb]),
+            sysex.multi_exp_frame(bytes(208)),
+            sysex.multi_setup_frame(bytes(35)),
+        ],
+    )
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_restore_full()
+        await _settle(pilot)
+        assert isinstance(app.screen, FilePickerScreen)
+        app.screen.dismiss(str(path))
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)
+        app.screen.dismiss(True)
+        await _settle(pilot, 60)
+    assert device.writes[0][0] == 0
+    assert device.combo_writes[0][0] == 0
+    assert device.multi_exp_writes == [bytes(208)]
+    assert device.multi_setup_writes == []
+
+
+async def test_import_selected_program_from_tui(tmp_path, monkeypatch):
+    device = TransferDevice()
+    _backup(monkeypatch, tmp_path)
+    path = _source_file(tmp_path)
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_import_library()
+        await _settle(pilot)
+        app.screen.dismiss(path)
+        await _settle(pilot)
+        app.screen.dismiss(1)  # selected program
+        await _settle(pilot)
+        app.screen.dismiss(2)  # third source record
+        await _settle(pilot)
+        assert isinstance(app.screen, PromptScreen)
+        app.screen.dismiss("A07")
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)
+        app.screen.dismiss(True)
+        await _settle(pilot, 40)
+    assert [target for target, _record in device.writes] == [7]
+
+
+async def test_import_append_from_tui(tmp_path, monkeypatch):
+    device = TransferDevice()
+    _backup(monkeypatch, tmp_path)
+    path = _source_file(tmp_path, records=2)
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_import_library()
+        await _settle(pilot)
+        app.screen.dismiss(path)
+        await _settle(pilot)
+        app.screen.dismiss(2)  # append free slots
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)
+        app.screen.dismiss(True)
+        await _settle(pilot, 40)
+    assert [target for target, _record in device.writes] == [0, 1]
+
+
+class FailingImportDevice(TransferDevice):
+    def write_program_record(self, record, destination, *, timeout=None):
+        if destination >= 1:
+            raise RuntimeError("boom on second")
+        super().write_program_record(record, destination, timeout=timeout)
+
+
+async def test_import_partial_failure_records_undo(tmp_path, monkeypatch):
+    device = FailingImportDevice()
+    _backup(monkeypatch, tmp_path)
+    path = _source_file(tmp_path, records=2)
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_import_library()
+        await _settle(pilot)
+        assert isinstance(app.screen, FilePickerScreen)
+        app.screen.dismiss(path)
+        await _settle(pilot)
+        app.screen.dismiss(0)  # whole bank
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)
+        app.screen.dismiss(True)
+        await _settle(pilot, 50)
+        status = str(app.query_one("#status", Static).content)
+    assert [target for target, _record in device.writes] == [0]
+    assert len(app._undo_log) == 1
+    record = next(iter(app._undo_log))
+    assert record.payload[0] == "program"
+    assert record.payload[1] == 0
+    assert "import failed" in status
+    assert "boom" in status
+    assert "backup" in status.lower()

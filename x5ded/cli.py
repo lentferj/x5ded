@@ -23,6 +23,7 @@ makes a sound.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import sys
 from typing import Callable, Dict, List, Optional
 
@@ -32,12 +33,19 @@ from x5 import (
     banks,
     combination_change,
     effects,
+    exporting,
+    fullbackup,
+    importing,
     livenames,
     multi_change,
     param_change,
+    sysex,
     writeflow,
 )
 from x5 import catalog as cat
+from x5 import (
+    favorites as fav,
+)
 from x5 import messages as m
 
 from .buildinfo import build_epilog
@@ -581,6 +589,352 @@ def _cmd_set_fx(device, args) -> None:
     print(f"FX parameter {args.effect}.{args.parameter} set to {args.value}")
 
 
+def _cmd_export(device, args) -> None:
+    mode = args.export_mode
+    if mode == "favourites":
+        favorites_path = args.favorites or fav.default_path()
+        with fav.Favorites(favorites_path) as favorites:
+            try:
+                result = exporting.export_favourites(
+                    device,
+                    favorites,
+                    args.file,
+                    overwrite=args.overwrite,
+                )
+            except (FileExistsError, LookupError, RuntimeError, ValueError) as exc:
+                raise SystemExit(f"error: {exc}") from exc
+    elif mode == "selected":
+        raw = list(args.targets)
+        if len(raw) % 2 != 0:
+            raise SystemExit(
+                "error: selected export requires BANK PC pairs; "
+                "got an odd number of arguments"
+            )
+        targets: list[tuple[str, int]] = []
+        for i in range(0, len(raw), 2):
+            bank_id = raw[i]
+            pc_text = raw[i + 1]
+            try:
+                pc = int(pc_text)
+            except ValueError as exc:
+                raise SystemExit(
+                    f"error: program change must be an integer, got {pc_text!r}"
+                ) from exc
+            targets.append((bank_id, pc))
+        try:
+            result = exporting.export_selected(
+                device, targets, args.file, overwrite=args.overwrite
+            )
+        except (FileExistsError, LookupError, RuntimeError, ValueError) as exc:
+            raise SystemExit(f"error: {exc}") from exc
+    elif mode == "bank":
+        try:
+            result = exporting.export_bank(
+                device, args.bank, args.file, overwrite=args.overwrite
+            )
+        except (FileExistsError, LookupError, RuntimeError, ValueError) as exc:
+            raise SystemExit(f"error: {exc}") from exc
+    else:
+        raise SystemExit(f"error: unknown export mode {mode!r}")
+
+    print(
+        f"exported {result.count} record(s) to {result.path} "
+        f"({result.byte_count} bytes)"
+    )
+
+
+def _cmd_backup_full(device, args) -> None:
+    """Read the whole unit into one ordinary .syx file. Read-only."""
+    try:
+        result = fullbackup.backup_device(
+            device,
+            args.file,
+            overwrite=getattr(args, "overwrite", False),
+        )
+    except (FileExistsError, LookupError, RuntimeError, ValueError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    print(
+        f"backed up {result.programs} programs, {result.combinations} "
+        f"combinations, multi={result.multi}, global={result.global_} "
+        f"to {result.path} ({result.byte_count} bytes)"
+    )
+
+
+def _destination_bank(kind: str) -> str:
+    return importing.destination_bank(kind)
+
+
+def _parse_selected_token(token: str):
+    # returns (kind_letter, source_kind, ordinal, target)
+    import re
+
+    m = re.fullmatch(r"([AC]):(\d+)=(\d+)", token)
+    if not m:
+        raise ValueError(f"bad --selected syntax {token!r}; expected A:0=5")
+    letter, ord_text, tgt_text = m.group(1), m.group(2), m.group(3)
+    kind = "program" if letter == "A" else "combination"
+    try:
+        ordinal = int(ord_text)
+        target = int(tgt_text)
+    except ValueError as exc:
+        raise ValueError(f"bad --selected syntax {token!r}") from exc
+    return letter, kind, ordinal, target
+
+
+def _source_bank(library, kind, bank_index):
+    if bank_index is not None:
+        if not 0 <= bank_index < len(library.banks):
+            raise ValueError(f"bank index {bank_index} out of range")
+        bank = library.banks[bank_index]
+        if bank.kind != kind:
+            raise ValueError(f"bank {bank_index} is {bank.kind}, not {kind}")
+        return bank
+    for b in library.banks:
+        if b.kind == kind:
+            return b
+    raise ValueError(f"no source bank of kind {kind}")
+
+
+def _read_dest_records(device, dest_id):
+    dump = device.read_bank_dump(dest_id)
+    return [bytes(r) for r in dump.records]
+
+
+def _fill_old_names(plan, device):
+    dest_ids = {importing.destination_bank(s.kind) for s in plan.steps}
+    dumps_by_dest = {d: _read_dest_records(device, d) for d in dest_ids}
+    new_steps = []
+    overwrites = []
+    for step in plan.steps:
+        dest_id = importing.destination_bank(step.kind)
+        records = dumps_by_dest[dest_id]
+        old = None
+        if 0 <= step.target < len(records):
+            from x5 import dumps as _dumps
+
+            old = _dumps.program_name(records[step.target]).strip()
+        new_step = dataclasses.replace(step, old_name=old)
+        new_steps.append(new_step)
+        overwrites.append(
+            f"overwrite {dest_id}{step.target:02d}"
+            + (f" ({old})" if old else "")
+            + f" with {step.source_label}"
+        )
+    return dataclasses.replace(
+        plan, steps=tuple(new_steps), overwrites=tuple(overwrites)
+    )
+
+
+def _print_overwrites(plan, *, limit: int = 8) -> None:
+    overwrites = tuple(getattr(plan, "overwrites", ()))
+    if overwrites:
+        for line in overwrites[:limit]:
+            print(f"  {line}")
+        remaining = len(overwrites) - min(len(overwrites), limit)
+        if remaining > 0:
+            print(f"  … and {remaining} more overwrite(s)")
+        return
+    # No destination read (for example a hardware-free --dry-run): the old
+    # names are unknown, but the target slots are already decided.
+    for step in plan.steps[:limit]:
+        bank_id = importing.destination_bank(step.kind)
+        print(f"  overwrite {bank_id}{step.target:02d} with {step.source_label}")
+    remaining = len(plan.steps) - min(len(plan.steps), limit)
+    if remaining > 0:
+        print(f"  … and {remaining} more overwrite(s)")
+
+
+def _cmd_import(device, args) -> None:  # noqa: C901, PLR0912, PLR0915
+
+    library = sysex.read_library(args.file)
+    if getattr(args, "list", False):
+        print(library.summary())
+        for bank in library.banks:
+            print(
+                f"  bank {bank.index}: {bank.label} ({bank.kind}) "
+                f"{len(bank.records)} records"
+            )
+        return
+
+    dry_run = getattr(args, "dry_run", False)
+    writes = bool(getattr(args, "allow_write", False) and getattr(args, "yes", False))
+
+    # determine plan
+    if getattr(args, "append", False):
+        if not dry_run and not writes:
+            print(library.summary())
+            print("append needs the destination bank; pass --allow-write and --yes")
+            return
+        kinds_filter = None
+        bank_arg = getattr(args, "bank", None)
+        if bank_arg == "A":
+            kinds_filter = {"program"}
+        elif bank_arg == "C":
+            kinds_filter = {"combination"}
+        # filter library banks
+        if kinds_filter is not None:
+            filtered_banks = tuple(b for b in library.banks if b.kind in kinds_filter)
+            library = dataclasses.replace(library, banks=filtered_banks)
+
+        if dry_run:
+            print(library.summary())
+            print("dry run: no device access")
+            return
+
+        if device is None:
+            device = _build_device(args)
+        dest_records = {}
+        needed_kinds = {b.kind for b in library.banks}
+        for kind in needed_kinds:
+            dest_id = importing.destination_bank(kind)
+            dest_records[dest_id] = _read_dest_records(device, dest_id)
+        plan = importing.plan_append(
+            library, dest_records, cut=getattr(args, "cut", False)
+        )
+    elif getattr(args, "selected", None):
+        tokens = list(args.selected)
+        # validate and build plan manually preserving token order
+        bank_index = getattr(args, "bank_index", None)
+        steps = []
+        seen_targets_by_kind: dict[str, set[int]] = {
+            "program": set(),
+            "combination": set(),
+        }
+        for token in tokens:
+            _letter, kind, ordinal, target = _parse_selected_token(token)
+            if not 0 <= target <= 99:
+                raise ValueError(f"target {target} out of range 0-99")
+            bank = _source_bank(library, kind, bank_index)
+            if not 0 <= ordinal < len(bank.records):
+                raise ValueError(
+                    f"source ordinal {ordinal} out of range 0-{len(bank.records) - 1}"
+                )
+            if target in seen_targets_by_kind[kind]:
+                raise ValueError(f"duplicate target {target}")
+            seen_targets_by_kind[kind].add(target)
+            rec = bank.records[ordinal]
+            steps.append(
+                importing.Step(
+                    kind=kind,
+                    target=target,
+                    record=bytes(rec.record),
+                    source_label=bank.label,
+                )
+            )
+        plan = importing.ImportPlan(steps=tuple(steps), skipped=(), overwrites=())
+    else:
+        # whole bank
+        bank_index = getattr(args, "bank_index", None)
+        if bank_index is None and len(library.banks) > 1:
+            raise ValueError(
+                "multiple source banks; pass --bank-index N: "
+                + ", ".join(f"{b.index}={b.label}" for b in library.banks)
+            )
+        if bank_index is None:
+            if len(library.banks) == 1:
+                bank_index = 0
+            else:
+                raise ValueError("no source banks in file")
+        if not 0 <= bank_index < len(library.banks):
+            raise ValueError(f"bank index {bank_index} out of range")
+        bank = library.banks[bank_index]
+        plan = importing.plan_bank(bank)
+
+    if dry_run:
+        if device is not None:
+            plan = _fill_old_names(plan, device)
+        print(library.summary())
+        print(plan.summary())
+        for step in plan.steps:
+            print(f"  {step.kind} {step.target:02d} <- {step.source_label}")
+        _print_overwrites(plan)
+        return
+
+    # gate
+    if not (getattr(args, "allow_write", False) and getattr(args, "yes", False)):
+        if device is not None:
+            plan = _fill_old_names(plan, device)
+        print(plan.summary())
+        _print_overwrites(plan)
+        print("pass --allow-write and --yes to write")
+        return
+
+    if device is None:
+        device = _build_device(args)
+
+    plan = _fill_old_names(plan, device)
+
+    # backups once per destination bank
+    dest_ids = {importing.destination_bank(s.kind) for s in plan.steps}
+    backups = {}
+    for d in dest_ids:
+        backups[d] = writeflow.backup_bank(device, d)
+
+    # write
+    total = len(plan.steps)
+    for i, step in enumerate(plan.steps, start=1):
+        dest_id = importing.destination_bank(step.kind)
+        try:
+            if step.kind == "program":
+                device.write_program_record(step.record, step.target)
+            else:
+                device.write_combination_record(step.record, step.target)
+        except Exception as exc:
+            print(f"failed at step {i}/{total}: {exc}; backup at {backups[dest_id]}")
+            raise SystemExit(1) from None
+    print(
+        f"imported {total} record(s); backups: "
+        + ", ".join(f"{k}={v}" for k, v in backups.items())
+    )
+
+
+def _cmd_restore_full(device, args) -> None:  # noqa: C901
+    if not (getattr(args, "allow_write", False) and getattr(args, "yes", False)):
+        raise SystemExit(
+            "error: the write gate is locked; pass --allow-write and --yes"
+        )
+    library = sysex.read_library(args.file)
+    plan = importing.plan_restore(library)
+
+    if device is None:
+        device = _build_device(args)
+
+    plan = _fill_old_names(plan, device)
+
+    dest_ids = {importing.destination_bank(s.kind) for s in plan.steps}
+    backups = {}
+    for d in dest_ids:
+        backups[d] = writeflow.backup_bank(device, d)
+
+    total = len(plan.steps)
+    for i, step in enumerate(plan.steps, start=1):
+        dest_id = importing.destination_bank(step.kind)
+        try:
+            if step.kind == "program":
+                device.write_program_record(step.record, step.target)
+            else:
+                device.write_combination_record(step.record, step.target)
+        except Exception as exc:
+            print(f"failed at step {i}/{total}: {exc}; backup at {backups[dest_id]}")
+            raise SystemExit(1) from None
+
+    if library.multi_exp is not None:
+        try:
+            device.write_multi_exp(library.multi_exp)
+            print("loaded multi exp into edit buffer (not stored)")
+        except Exception as exc:
+            print(f"multi exp load failed: {exc}")
+    if library.multi_setup is not None:
+        print("0x55 multi setup present but not restored (write path unverified)")
+    if library.global_payload is not None:
+        print("warning: global settings present but no write path; not sent")
+
+    print(
+        f"restored {total} record(s); backups: "
+        + ", ".join(f"{k}={v}" for k, v in backups.items())
+    )
+
+
 _COMMANDS: Dict[str, Callable] = {
     "banks": _cmd_banks,
     "list": _cmd_list,
@@ -601,6 +955,10 @@ _COMMANDS: Dict[str, Callable] = {
     "set-multi": _cmd_set_multi,
     "fx": _cmd_fx,
     "set-fx": _cmd_set_fx,
+    "export": _cmd_export,
+    "backup-full": _cmd_backup_full,
+    "import": _cmd_import,
+    "restore-full": _cmd_restore_full,
 }
 
 _OFFLINE = {"banks", "list", "find", "ports"}
@@ -618,7 +976,7 @@ def _add_fx_parsers(sub) -> None:
     sp.add_argument("value", type=int)
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     parser = cli.make_parser(
         prog="x5cli",
         description="Browse a Korg X5D/X5DR's sounds.",
@@ -710,6 +1068,83 @@ def build_parser() -> argparse.ArgumentParser:
         ],
     )
     sp.add_argument("value", type=int)
+    sp = sub.add_parser("export", help="export programs/combinations to a .syx file")
+    sp.add_argument("--file", default=None, help="output .syx file path")
+    sp.add_argument(
+        "--overwrite", action="store_true", help="overwrite an existing file"
+    )
+    sp.add_argument(
+        "--favorites",
+        default=None,
+        help=f"favourites database (default: {fav.default_path()})",
+    )
+    exp = sp.add_subparsers(dest="export_mode", required=True)
+    sp_fav = exp.add_parser("favourites", help="export active A/C favourites")
+    sp_fav.add_argument("--file", required=True, help="output .syx file path")
+    sp_fav.add_argument(
+        "--overwrite",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="overwrite an existing file",
+    )
+    sp_fav.add_argument(
+        "--favorites",
+        default=argparse.SUPPRESS,
+        help=f"favourites database (default: {fav.default_path()})",
+    )
+    sp_sel = exp.add_parser("selected", help="export selected A/C slots")
+    sp_sel.add_argument("targets", nargs="+", help="BANK PC pairs, e.g. A 0 C 12")
+    sp_sel.add_argument("--file", required=True, help="output .syx file path")
+    sp_sel.add_argument(
+        "--overwrite",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="overwrite an existing file",
+    )
+    sp_bank = exp.add_parser("bank", help="export a full A or C bank")
+    sp_bank.add_argument("bank", choices=["A", "C"])
+    sp_bank.add_argument("--file", required=True, help="output .syx file path")
+    sp_bank.add_argument(
+        "--overwrite",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="overwrite an existing file",
+    )
+    sp_bf = sub.add_parser(
+        "backup-full", help="back up the whole unit into one .syx file"
+    )
+    sp_bf.add_argument("--file", required=True, help="output .syx file path")
+    sp_bf.add_argument(
+        "--overwrite", action="store_true", help="overwrite an existing file"
+    )
+    # import
+    sp_imp = sub.add_parser("import", help="import records from a .syx/.sqs file")
+    sp_imp.add_argument("file", help="input .syx/.sqs file")
+    sp_imp.add_argument(
+        "--list", action="store_true", help="list source banks and exit"
+    )
+    sp_imp.add_argument("--dry-run", action="store_true", help="parse and plan only")
+    sp_imp.add_argument(
+        "--bank-index", type=int, default=None, help="source bank index"
+    )
+    sp_imp.add_argument(
+        "--selected", nargs="+", default=None, help="selected records, e.g. A:0=5"
+    )
+    sp_imp.add_argument("--append", action="store_true", help="append to free slots")
+    sp_imp.add_argument(
+        "--bank", choices=["A", "C"], default=None, help="destination bank filter"
+    )
+    sp_imp.add_argument(
+        "--cut", action="store_true", help="cut extra records when appending"
+    )
+    sp_imp.add_argument("--allow-write", action="store_true", default=False)
+    sp_imp.add_argument("--yes", action="store_true", default=False)
+
+    sp_rf = sub.add_parser("restore-full", help="restore a full backup .syx")
+    sp_rf.add_argument("file", help="input .syx file")
+    sp_rf.add_argument("--allow-write", action="store_true", default=False)
+    sp_rf.add_argument("--yes", action="store_true", default=False)
+
     _add_fx_parsers(sub)
     return parser
 
@@ -761,10 +1196,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     # program change goes out on, --device-channel the unit's own base.
     cli.validate_common(args)
 
-    if args.command in _OFFLINE:
+    offline_import = args.command == "import" and (
+        getattr(args, "list", False)
+        or getattr(args, "dry_run", False)
+        or not (getattr(args, "allow_write", False) and getattr(args, "yes", False))
+    )
+    offline_restore = args.command == "restore-full" and not (
+        getattr(args, "allow_write", False) and getattr(args, "yes", False)
+    )
+    if args.command in _OFFLINE or offline_import or offline_restore:
         try:
             handler(None, args)
-        except (LookupError, ValueError) as exc:
+        except (LookupError, ValueError, OSError) as exc:
             sys.exit(f"error: {exc}")
         return 0
 
@@ -774,7 +1217,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         sys.exit(f"error: {exc}")
     try:
         handler(device, args)
-    except (LookupError, TimeoutError, ValueError, RuntimeError) as exc:
+    except (LookupError, TimeoutError, ValueError, RuntimeError, OSError) as exc:
         sys.exit(f"error: {exc}")
     finally:
         device.close()

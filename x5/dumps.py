@@ -220,6 +220,13 @@ class MultiDump:
     def count(self) -> int:
         return len(self.parts)
 
+    @property
+    def body(self) -> bytes:
+        data = b"".join(self.parts) + bytes(self.tail)
+        if len(data) != 208:
+            raise ValueError(f"multi body must be 208 bytes, got {len(data)}")
+        return data
+
     def record(self, number: int) -> bytes:
         """Part ``number``'s record, counting parts from 1 as the unit does."""
         if not 1 <= number <= len(self.parts):

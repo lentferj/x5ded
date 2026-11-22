@@ -239,7 +239,37 @@ class DemoDevice:
         self.selected_log.append(entry)
 
     def read_bank_dump(self, bank_id: str, *, timeout: Optional[float] = None):
-        raise LookupError("the demo device has no raw bank records to write")
+        self._tick()
+        if bank_id == "A":
+            record_size = dumps.PROGRAM_RECORD
+            function = m.Function.ALL_PROGRAM_DUMP
+        elif bank_id == "C":
+            record_size = dumps.COMBINATION_RECORD
+            function = m.Function.ALL_COMBINATION_DUMP
+        else:
+            raise LookupError(f"no bank {bank_id!r}; have A, C")
+        entry = banks.bank(bank_id)
+        records = []
+        for index in range(entry.count):
+            record = bytearray(record_size)
+            record[: m.NAME_LEN] = bytes(m.encode_name(demo_name(bank_id, index)))
+            record[m.NAME_LEN] = 0x80 | (index & 0x7F)
+            records.append(bytes(record))
+        return dumps.BulkDump(
+            function=function,
+            bank_id=bank_id,
+            leading=0,
+            record_size=record_size,
+            records=tuple(records),
+        )
+
+    def multi_setup_data(self, *, timeout: Optional[float] = None) -> bytes:
+        self._tick()
+        return bytes([0x00]) + m.pack7(bytes(29))
+
+    def global_settings(self, *, timeout: Optional[float] = None) -> bytes:
+        self._tick()
+        return bytes(33)
 
     def write_program_record(
         self, record: bytes, destination: int, *, timeout: Optional[float] = None

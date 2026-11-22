@@ -51,6 +51,9 @@ Program Change in Combination Play mode.
 from __future__ import annotations
 
 import argparse
+import dataclasses
+import datetime
+import os
 import sys
 import threading
 from typing import Dict, List, Optional
@@ -97,6 +100,7 @@ from .loading import LoadingScreen
 from .multiscreen import MultiScreen
 from .paramsui import ParamsScreen
 from .soundpicker import SoundPickerScreen
+from .transferui import FilePickerScreen
 
 # The legend's wrapping and the widget that draws it are the family's; see
 # src/vinsynlib/keys.py and src/vinsynlib/ui/hints.py, which carry the
@@ -152,6 +156,10 @@ KEY_HINTS = (
     "Z undo all",
     "w write gate",
     "b backup",
+    "e export",
+    "B full backup",
+    "I import",
+    "R restore full",
     "i device",
     "? help",
     "q quit",
@@ -236,6 +244,10 @@ class X5dedApp(App):
         Binding("Z", "undo_all", "Undo all"),
         Binding("w", "toggle_write_gate", "Write gate"),
         Binding("b", "backup", "Backup"),
+        Binding("e", "export", "Export"),
+        Binding("B", "full_backup", "Full backup"),
+        Binding("I", "import_library", "Import"),
+        Binding("R", "restore_full", "Restore full"),
         Binding("question_mark", "help", "Help"),
         Binding("tab", "switch_pane", "Switch pane"),
         Binding("q", "quit", "Quit"),
@@ -1523,6 +1535,668 @@ class X5dedApp(App):
         )
         self.notify_status("backup saved")
 
+    # --- transfer (export / backup / import / restore) ----------------------
+
+    def _default_export_path(self, suffix: str = ".syx") -> str:
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        name = f"x5ded-export-{stamp}{suffix}"
+        return os.path.join(os.path.expanduser("~/temp/x5ded-exports"), name)
+
+    def _default_full_backup_path(self) -> str:
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        return os.path.join(
+            os.path.expanduser("~/temp/x5ded-exports"),
+            f"x5ded-full-{stamp}.syx",
+        )
+
+    def action_export(self) -> None:  # noqa: C901
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+
+        def on_choice(choice):  # noqa: C901
+            if choice is None:
+                return
+            labels = ["Selected slot", "Favourites", "Current bank"]
+            kind = labels[choice]
+            targets: list[tuple[str, int]] = []
+            bank_id: str | None = None
+            mode = "selected"
+            if kind == "Selected slot":
+                entry = self._cursor_entry()
+                if entry is None or entry.bank_id not in ("A", "C"):
+                    self.notify_status("select an A or C slot first", refused=True)
+                    return
+                targets = [(entry.bank_id, entry.program_change)]
+            elif kind == "Favourites":
+                for bid in ("A", "C"):
+                    for pc in sorted(self._favorite_keys(bid)):
+                        targets.append((bid, pc))
+                if not targets:
+                    self.notify_status(
+                        "no active favourites in Bank A or C", refused=True
+                    )
+                    return
+            else:
+                if self._current_bank not in ("A", "C"):
+                    self.notify_status("current bank must be A or C", refused=True)
+                    return
+                bank_id = self._current_bank
+                mode = "bank"
+
+            path_default = self._default_export_path()
+
+            def on_path(path):
+                if not path:
+                    return
+                if not self._exchange.acquire(blocking=False):
+                    self.notify_status("busy", refused=True)
+                    return
+                self._export_worker(mode, targets, bank_id, path)
+
+            self.push_screen(PromptScreen("Export path:", path_default), on_path)
+
+        self.push_screen(
+            ChoiceScreen("Export", ["Selected slot", "Favourites", "Current bank"]),
+            on_choice,
+        )
+
+    @work(thread=True)
+    def _export_worker(self, mode: str, targets, bank_id, path: str) -> None:
+        from x5 import exporting
+
+        try:
+            with self._busy_gate, self._lock:
+                if mode == "bank":
+                    result = exporting.export_bank(self.device, bank_id, path)
+                else:
+                    result = exporting.export_selected(self.device, list(targets), path)
+            self.call_from_thread(self._export_done, result)
+        except Exception as exc:
+            self.call_from_thread(self.notify_status, f"export: {exc}", refused=True)
+        finally:
+            self._exchange.release()
+
+    def _export_done(self, result) -> None:
+        self.push_screen(
+            ReportScreen(
+                "Export",
+                f"Exported {result.count} record(s) to:\n\n{result.path}",
+            )
+        )
+        self.notify_status("export saved")
+
+    def _transfer_failed(self, message: str) -> None:
+        if isinstance(self.screen, LoadingScreen):
+            self.pop_screen()
+        self.notify_status(message, refused=True)
+
+    def action_full_backup(self) -> None:
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        default_path = self._default_full_backup_path()
+
+        def on_path(path):
+            if not path:
+                return
+            if not self._exchange.acquire(blocking=False):
+                self.notify_status("busy", refused=True)
+                return
+            self._full_backup_worker(path)
+
+        self.push_screen(PromptScreen("Full backup path:", default_path), on_path)
+
+    @work(thread=True)
+    def _full_backup_worker(self, path: str) -> None:
+        from x5 import fullbackup
+
+        try:
+            with self._busy_gate, self._lock:
+                result = fullbackup.backup_device(self.device, path)
+            self.call_from_thread(self._full_backup_done, result)
+        except Exception as exc:
+            self.call_from_thread(
+                self.notify_status, f"full backup: {exc}", refused=True
+            )
+        finally:
+            self._exchange.release()
+
+    def _full_backup_done(self, result) -> None:
+        self.push_screen(
+            ReportScreen(
+                "Full backup",
+                f"Saved {result.programs} programs, {result.combinations} "
+                f"combinations, multi={result.multi}, global={result.global_} to:\n\n"
+                f"{result.path}",
+            )
+        )
+        self.notify_status("full backup saved")
+
+    def action_import_library(self) -> None:  # noqa: C901
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+
+        def on_file(path):
+            if not path:
+                return
+            from x5 import sysex
+
+            try:
+                library = sysex.read_library(path)
+            except Exception as exc:
+                self.notify_status(f"import: {exc}", refused=True)
+                return
+
+            def on_choice(choice):
+                if choice is None:
+                    return
+                if choice == 0:
+                    # whole bank
+                    banks_list = list(library.banks)
+                    if len(banks_list) == 1:
+                        self._import_whole_bank(library, 0)
+                    else:
+                        labels = [
+                            f"{b.index}: {b.label} ({b.kind}) {len(b.records)} records"
+                            for b in banks_list
+                        ]
+
+                        def on_bank(bchoice):
+                            if bchoice is None:
+                                return
+                            self._import_whole_bank(library, bchoice)
+
+                        self.push_screen(ChoiceScreen("Source bank", labels), on_bank)
+                elif choice == 1:
+                    self._import_selected_flow(library)
+                else:
+                    self._import_append_flow(library)
+
+            self.push_screen(
+                ChoiceScreen(
+                    "Import", ["Whole bank", "Selected program", "Append free slots"]
+                ),
+                on_choice,
+            )
+
+        self.push_screen(FilePickerScreen(), on_file)
+
+    def _import_whole_bank(self, library, bank_index: int) -> None:
+        from x5 import importing
+
+        if bank_index < 0 or bank_index >= len(library.banks):
+            self.notify_status("invalid source bank", refused=True)
+            return
+        bank = library.banks[bank_index]
+        try:
+            plan = importing.plan_bank(bank)
+        except Exception as exc:
+            self.notify_status(f"import: {exc}", refused=True)
+            return
+        self._prepare_import_plan(plan)
+
+    def _import_selected_flow(self, library) -> None:
+        banks_list = list(library.banks)
+        if len(banks_list) == 1:
+            self._import_selected_pick_record(library, 0)
+        else:
+            labels = [
+                f"{b.index}: {b.label} ({b.kind}) {len(b.records)} records"
+                for b in banks_list
+            ]
+
+            def on_bank(bchoice):
+                if bchoice is None:
+                    return
+                self._import_selected_pick_record(library, bchoice)
+
+            self.push_screen(ChoiceScreen("Source bank", labels), on_bank)
+
+    def _import_selected_pick_record(self, library, bank_index: int) -> None:  # noqa: C901
+        from x5 import dumps, importing
+
+        bank = library.banks[bank_index]
+        labels = []
+        for i, rec in enumerate(bank.records):
+            name = dumps.program_name(rec.record).strip()
+            labels.append(f"{i}: {name}")
+        if not labels:
+            self.notify_status("source bank contains no records", refused=True)
+            return
+
+        def on_record(rchoice):
+            if rchoice is None:
+                return
+            source_ordinal = rchoice
+
+            def on_target(target_str):
+                if not target_str:
+                    return
+                target_str = target_str.strip()
+                target_pc: int | None = None
+                # parse A00/C12 or number
+                if target_str and target_str[0].upper() in ("A", "C"):
+                    letter = target_str[0].upper()
+                    rest = target_str[1:].strip()
+                    try:
+                        num = int(rest)
+                    except ValueError:
+                        self.notify_status("invalid target", refused=True)
+                        return
+                    dest_id = "A" if letter == "A" else "C"
+                    kind = "program" if dest_id == "A" else "combination"
+                    if kind != bank.kind:
+                        self.notify_status(
+                            "target bank does not match source kind",
+                            refused=True,
+                        )
+                        return
+                    target_pc = num
+                else:
+                    try:
+                        target_pc = int(target_str)
+                    except ValueError:
+                        self.notify_status("invalid target", refused=True)
+                        return
+                if target_pc is None or not (0 <= target_pc <= 99):
+                    self.notify_status("target out of range 0-99", refused=True)
+                    return
+                try:
+                    plan = importing.plan_selected(bank, [(source_ordinal, target_pc)])
+                except Exception as exc:
+                    self.notify_status(f"import: {exc}", refused=True)
+                    return
+                self._prepare_import_plan(plan)
+
+            self.push_screen(PromptScreen("Target (A00/C12 or 0-99):", ""), on_target)
+
+        self.push_screen(ChoiceScreen("Source record", labels), on_record)
+
+    def _import_append_flow(self, library) -> None:
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self.push_screen(LoadingScreen("Reading destination banks..."))
+        self._import_append_prepare_worker(library)
+
+    @work(thread=True)
+    def _import_append_prepare_worker(self, library) -> None:
+        from x5 import importing
+
+        try:
+            with self._busy_gate, self._lock:
+                dest_records = {}
+                needed_kinds = {b.kind for b in library.banks}
+                for kind in needed_kinds:
+                    dest_id = importing.destination_bank(kind)
+                    dest_records[dest_id] = [
+                        bytes(r) for r in self.device.read_bank_dump(dest_id).records
+                    ]
+                plan = importing.plan_append(library, dest_records, cut=False)
+                # fill old names
+                dest_ids = {importing.destination_bank(s.kind) for s in plan.steps}
+                dumps_by_dest = {
+                    d: [bytes(r) for r in self.device.read_bank_dump(d).records]
+                    for d in dest_ids
+                    if d not in dest_records
+                }
+                # merge
+                for d in dest_ids:
+                    if d not in dumps_by_dest:
+                        dumps_by_dest[d] = dest_records.get(d, [])
+                new_steps = []
+                overwrites = []
+                for step in plan.steps:
+                    dest_id = importing.destination_bank(step.kind)
+                    records = dumps_by_dest[dest_id]
+                    old = None
+                    if 0 <= step.target < len(records):
+                        from x5 import dumps as _dumps
+
+                        old = _dumps.program_name(records[step.target]).strip()
+                    new_step = dataclasses.replace(step, old_name=old)
+                    new_steps.append(new_step)
+                    overwrites.append(
+                        f"overwrite {dest_id}{step.target:02d}"
+                        + (f" ({old})" if old else "")
+                        + f" with {step.source_label}"
+                    )
+                plan = dataclasses.replace(
+                    plan, steps=tuple(new_steps), overwrites=tuple(overwrites)
+                )
+            self.call_from_thread(self._import_plan_prepared, plan)
+        except Exception as exc:
+            self.call_from_thread(self._transfer_failed, f"import: {exc}")
+        finally:
+            self._exchange.release()
+
+    def _prepare_import_plan(self, plan) -> None:
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self.push_screen(LoadingScreen("Reading destination bank..."))
+        self._import_prepare_worker(plan)
+
+    @work(thread=True)
+    def _import_prepare_worker(self, plan) -> None:
+        from x5 import importing
+
+        try:
+            with self._busy_gate, self._lock:
+                dest_ids = {importing.destination_bank(s.kind) for s in plan.steps}
+                dumps_by_dest = {
+                    d: [bytes(r) for r in self.device.read_bank_dump(d).records]
+                    for d in dest_ids
+                }
+                new_steps = []
+                overwrites = []
+                for step in plan.steps:
+                    dest_id = importing.destination_bank(step.kind)
+                    records = dumps_by_dest[dest_id]
+                    old = None
+                    if 0 <= step.target < len(records):
+                        from x5 import dumps as _dumps
+
+                        old = _dumps.program_name(records[step.target]).strip()
+                    new_step = dataclasses.replace(step, old_name=old)
+                    new_steps.append(new_step)
+                    overwrites.append(
+                        f"overwrite {dest_id}{step.target:02d}"
+                        + (f" ({old})" if old else "")
+                        + f" with {step.source_label}"
+                    )
+                plan = dataclasses.replace(
+                    plan, steps=tuple(new_steps), overwrites=tuple(overwrites)
+                )
+            self.call_from_thread(self._import_plan_prepared, plan)
+        except Exception as exc:
+            self.call_from_thread(self._transfer_failed, f"import: {exc}")
+        finally:
+            self._exchange.release()
+
+    @staticmethod
+    def _plan_summary_with_overwrites(plan, *, limit: int = 8) -> str:
+        summary = plan.summary()
+        overwrites = tuple(getattr(plan, "overwrites", ()))
+        if not overwrites:
+            return summary
+        shown = list(overwrites[:limit])
+        remaining = len(overwrites) - len(shown)
+        lines = [summary]
+        lines.extend(shown)
+        if remaining > 0:
+            lines.append(f"… and {remaining} more overwrite(s)")
+        return "\n".join(lines)
+
+    def _import_plan_prepared(self, plan) -> None:
+        if isinstance(self.screen, LoadingScreen):
+            self.pop_screen()
+        from x5ded.writeui import WritePlan
+
+        def on_confirm(ok):
+            if not ok:
+                self.notify_status("import cancelled")
+                return
+            if not self._write_gate.armed:
+                self.notify_status("write gate is locked", refused=True)
+                return
+            if not self._exchange.acquire(blocking=False):
+                self.notify_status("busy", refused=True)
+                return
+            self._import_worker(plan)
+
+        wp = WritePlan(
+            kind="import",
+            target="unit",
+            summary=self._plan_summary_with_overwrites(plan),
+            backup_path="auto",
+        )
+        self.push_screen(WriteConfirmScreen(wp), on_confirm)
+
+    @work(thread=True)
+    def _import_worker(self, plan) -> None:
+        from x5 import importing, writeflow
+
+        backups = {}
+        originals = []
+        try:
+            with self._busy_gate, self._lock:
+                dest_ids = {importing.destination_bank(s.kind) for s in plan.steps}
+                originals_by_dest = {
+                    d: [bytes(r) for r in self.device.read_bank_dump(d).records]
+                    for d in dest_ids
+                }
+                backups = {}
+                for d in dest_ids:
+                    backups[d] = writeflow.backup_bank(self.device, d)
+                originals = []
+                for step in plan.steps:
+                    dest_id = importing.destination_bank(step.kind)
+                    recs = originals_by_dest[dest_id]
+                    original = (
+                        recs[step.target] if 0 <= step.target < len(recs) else b""
+                    )
+                    if step.kind == "program":
+                        self.device.write_program_record(step.record, step.target)
+                    else:
+                        self.device.write_combination_record(step.record, step.target)
+                    originals.append((step.kind, step.target, original))
+            self.call_from_thread(
+                self._import_done, len(plan.steps), backups, originals
+            )
+        except Exception as exc:
+            self.call_from_thread(self._import_failed, exc, backups, originals)
+        finally:
+            self._exchange.release()
+
+    def _import_done(self, count, backups, originals) -> None:
+        from x5 import messages as m
+
+        for kind, target, original in originals:
+            mode = m.Mode.PROGRAM if kind == "program" else m.Mode.COMBINATION
+            self._record_write(kind, target, original, mode=mode)
+        self._refill_keeping_place()
+        backup_str = ", ".join(f"{k}={v}" for k, v in backups.items())
+        self.notify_status(f"imported {count} record(s); backups: {backup_str}")
+
+    def _import_failed(self, exc, backups, originals) -> None:
+        from x5 import messages as m
+
+        for kind, target, original in originals:
+            mode = m.Mode.PROGRAM if kind == "program" else m.Mode.COMBINATION
+            self._record_write(kind, target, original, mode=mode)
+        self._refill_keeping_place()
+        backup_str = ", ".join(f"{k}={v}" for k, v in (backups or {}).items())
+        msg = f"import failed at step {len(originals) + 1}: {exc}"
+        if backup_str:
+            msg += f"; backups: {backup_str}"
+        self.notify_status(msg, refused=True)
+
+    def action_restore_full(self) -> None:
+        if self._busy or self._starting:
+            self.notify_status("busy", refused=True)
+            return
+        if not self._write_gate.armed:
+            self.notify_status("write gate is locked", refused=True)
+            return
+
+        def on_file(path):
+            if not path:
+                return
+            from x5 import importing, sysex
+
+            try:
+                library = sysex.read_library(path)
+                plan = importing.plan_restore(library)
+            except Exception as exc:
+                self.notify_status(f"restore: {exc}", refused=True)
+                return
+            self._prepare_restore_plan(plan, library)
+
+        self.push_screen(FilePickerScreen(), on_file)
+
+    def _prepare_restore_plan(self, plan, library) -> None:
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self.push_screen(LoadingScreen("Reading destination banks..."))
+        self._restore_prepare_worker(plan, library)
+
+    @work(thread=True)
+    def _restore_prepare_worker(self, plan, library) -> None:
+        from x5 import importing
+
+        try:
+            with self._busy_gate, self._lock:
+                dest_ids = {importing.destination_bank(s.kind) for s in plan.steps}
+                dumps_by_dest = {
+                    d: [bytes(r) for r in self.device.read_bank_dump(d).records]
+                    for d in dest_ids
+                }
+                new_steps = []
+                overwrites = []
+                for step in plan.steps:
+                    dest_id = importing.destination_bank(step.kind)
+                    records = dumps_by_dest[dest_id]
+                    old = None
+                    if 0 <= step.target < len(records):
+                        from x5 import dumps as _dumps
+
+                        old = _dumps.program_name(records[step.target]).strip()
+                    new_step = dataclasses.replace(step, old_name=old)
+                    new_steps.append(new_step)
+                    overwrites.append(
+                        f"overwrite {dest_id}{step.target:02d}"
+                        + (f" ({old})" if old else "")
+                        + f" with {step.source_label}"
+                    )
+                plan = dataclasses.replace(
+                    plan, steps=tuple(new_steps), overwrites=tuple(overwrites)
+                )
+            self.call_from_thread(self._restore_plan_prepared, plan, library)
+        except Exception as exc:
+            self.call_from_thread(self._transfer_failed, f"restore: {exc}")
+        finally:
+            self._exchange.release()
+
+    def _restore_plan_prepared(self, plan, library) -> None:
+        if isinstance(self.screen, LoadingScreen):
+            self.pop_screen()
+        from x5ded.writeui import WritePlan
+
+        def on_confirm(ok):
+            if not ok:
+                self.notify_status("restore cancelled")
+                return
+            if not self._write_gate.armed:
+                self.notify_status("write gate is locked", refused=True)
+                return
+            if not self._exchange.acquire(blocking=False):
+                self.notify_status("busy", refused=True)
+                return
+            self._restore_worker(plan, library)
+
+        wp = WritePlan(
+            kind="restore",
+            target="unit",
+            summary=self._plan_summary_with_overwrites(plan),
+            backup_path="auto",
+        )
+        self.push_screen(WriteConfirmScreen(wp), on_confirm)
+
+    @work(thread=True)
+    def _restore_worker(self, plan, library) -> None:
+        from x5 import importing, writeflow
+
+        backups = {}
+        originals = []
+        multi_messages = []
+        global_warn = False
+        try:
+            with self._busy_gate, self._lock:
+                dest_ids = {importing.destination_bank(s.kind) for s in plan.steps}
+                originals_by_dest = {
+                    d: [bytes(r) for r in self.device.read_bank_dump(d).records]
+                    for d in dest_ids
+                }
+                backups = {}
+                for d in dest_ids:
+                    backups[d] = writeflow.backup_bank(self.device, d)
+                originals = []
+                for step in plan.steps:
+                    dest_id = importing.destination_bank(step.kind)
+                    recs = originals_by_dest[dest_id]
+                    original = (
+                        recs[step.target] if 0 <= step.target < len(recs) else b""
+                    )
+                    if step.kind == "program":
+                        self.device.write_program_record(step.record, step.target)
+                    else:
+                        self.device.write_combination_record(step.record, step.target)
+                    originals.append((step.kind, step.target, original))
+                # load multi into edit buffer (0x68 only; 0x55 is backed up
+                # but its write path is unverified, so it is not written)
+                multi_messages = []
+                if library.multi_exp is not None:
+                    try:
+                        self.device.write_multi_exp(library.multi_exp)
+                        multi_messages.append("multi exp loaded into edit buffer")
+                    except Exception as exc:
+                        multi_messages.append(f"multi exp failed: {exc}")
+                if library.multi_setup is not None:
+                    multi_messages.append(
+                        "0x55 multi setup present but not restored "
+                        "(write path unverified)"
+                    )
+                global_warn = library.global_payload is not None
+            self.call_from_thread(
+                self._restore_done,
+                len(plan.steps),
+                backups,
+                originals,
+                global_warn,
+                multi_messages,
+            )
+        except Exception as exc:
+            self.call_from_thread(self._restore_failed, exc, backups, originals)
+        finally:
+            self._exchange.release()
+
+    def _restore_done(
+        self, count, backups, originals, global_warn, multi_messages
+    ) -> None:
+        from x5 import messages as m
+
+        for kind, target, original in originals:
+            mode = m.Mode.PROGRAM if kind == "program" else m.Mode.COMBINATION
+            self._record_write(kind, target, original, mode=mode)
+        self._refill_keeping_place()
+        backup_str = ", ".join(f"{k}={v}" for k, v in backups.items())
+        msg = f"restored {count} record(s); backups: {backup_str}"
+        if multi_messages:
+            msg += "; " + "; ".join(multi_messages)
+        if global_warn:
+            msg += "; warning: global settings present but not written"
+        self.notify_status(msg)
+
+    def _restore_failed(self, exc, backups, originals) -> None:
+        from x5 import messages as m
+
+        for kind, target, original in originals:
+            mode = m.Mode.PROGRAM if kind == "program" else m.Mode.COMBINATION
+            self._record_write(kind, target, original, mode=mode)
+        self._refill_keeping_place()
+        backup_str = ", ".join(f"{k}={v}" for k, v in (backups or {}).items())
+        msg = f"restore failed at step {len(originals) + 1}: {exc}"
+        if backup_str:
+            msg += f"; backups: {backup_str}"
+        self.notify_status(msg, refused=True)
+
     def _parameter_map(self, bank_id: str):
         if bank_id == "A":
             return param_change.PROGRAM_PARAM_CHANGES
@@ -2711,6 +3385,17 @@ survives casual testing. x5ded keeps them apart everywhere.
   r   read this bank's names from the unit — SILENT, nothing is selected
   /   search names
   i   device identity and the unit's global channel
+
+  e   export the selected slot, favourites, or current bank — SILENT
+  B   full backup: programs, combinations, Multi and global in one .syx
+  I   import a .syx/.sqs file — writes; gate + confirm + backup
+  R   restore a full backup — writes; gate + confirm + backup
+
+Selected and favourite exports carry one record per SysEx message and no slot
+number; import assigns the records in file order or appends them to the
+trailing free slots. A full backup carries Bank A, Bank C, Multi 0x68/0x55
+and the global dump. Global settings have no verified write path, so restore
+leaves them untouched; Multi is an edit buffer and is lost on power-off.
 
 x5ded reads every bank it can be asked for as it starts, in the background
 and silently, and keeps what it read for next time — so the names are usually

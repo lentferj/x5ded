@@ -16,6 +16,7 @@ __all__ = [
     "encode_program",
     "get_value",
     "program_bank",
+    "program_label",
     "program_number",
     "set_value",
 ]
@@ -610,6 +611,26 @@ def program_number(value: int) -> int:
     if bank == "G":
         return value - 100
     raise ValueError(f"combination program byte out of range: {value}")
+
+
+def program_label(value: int, catalog=None) -> str:
+    """Render an encoded program byte as the TUI does (``A03``, ``G080``...)."""
+    bank = program_bank(value)
+    if bank is None:
+        if value == 255:
+            return "OFF (unverified)"
+        return f"unmapped {value}"
+    pc = program_number(value)
+    label = f"A{value:02d}" if bank == "A" else f"G{pc + 1:03d}"
+    name = ""
+    if catalog is not None:
+        try:
+            name = catalog.display_name(bank, pc)
+        except Exception:
+            name = ""
+    if name:
+        return f"{label} - {name}"
+    return label
 
 
 def encode_program(bank_id: str, program_change: int) -> int:

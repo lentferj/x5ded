@@ -1980,6 +1980,7 @@ class TestParameters:
             await _settle(pilot)
             await _settle(pilot)
             assert device.combo_writes[0][1][41] == 1
+            assert app.screen.record[41] == 1
 
             app.screen.dismiss(16)
             await _settle(pilot)
@@ -1988,6 +1989,126 @@ class TestParameters:
             await _settle(pilot)
             await _settle(pilot)
             assert isinstance(app.screen, CombinationScreen)
+
+    async def test_combination_bump_rejected_leaves_value(self, tmp_path, monkeypatch):
+        from textual.widgets import DataTable, Static
+
+        from x5 import combination_change
+        from x5ded.combinationscreen import CombinationScreen
+
+        device = self._ParamFakeDevice()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        self._backup(monkeypatch, tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._current_bank = "C"
+            app._fill("C")
+            app.query_one("#slot-table").focus()
+            app.action_combination()
+            await _settle(pilot)
+            assert isinstance(app.screen, CombinationScreen)
+            app.screen.action_toggle_all()
+            await _settle(pilot)
+            table = app.screen.query_one("#combination-table", DataTable)
+            row = app.screen._row_keys.index("field8")
+            table.focus()
+            table.move_cursor(row=row)
+            await pilot.pause()
+            before = combination_change.get_value(app.screen.record, 8)
+            writes_before = len(device.combo_writes)
+            assert app._exchange.acquire(blocking=False)
+            try:
+                app.screen.action_bump(1)
+                await _settle(pilot)
+                await _settle(pilot)
+            finally:
+                app._exchange.release()
+            assert len(device.combo_writes) == writes_before
+            assert combination_change.get_value(app.screen.record, 8) == before
+            status = str(app.query_one("#status", Static).content)
+            assert "busy" in status.lower()
+
+    async def test_combination_bump_write_failure_leaves_value(
+        self, tmp_path, monkeypatch
+    ):
+        from textual.widgets import DataTable, Static
+
+        from x5 import combination_change
+        from x5ded.combinationscreen import CombinationScreen
+
+        class _FailWrite(TestParameters._ParamFakeDevice):
+            def write_combination_record(self, record, destination, *, timeout=None):
+                raise RuntimeError("write refused")
+
+        device = _FailWrite()
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        self._backup(monkeypatch, tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._current_bank = "C"
+            app._fill("C")
+            app.query_one("#slot-table").focus()
+            app.action_combination()
+            await _settle(pilot)
+            assert isinstance(app.screen, CombinationScreen)
+            app.screen.action_toggle_all()
+            await _settle(pilot)
+            table = app.screen.query_one("#combination-table", DataTable)
+            row = app.screen._row_keys.index("field8")
+            table.focus()
+            table.move_cursor(row=row)
+            await pilot.pause()
+            before = combination_change.get_value(app.screen.record, 8)
+            before_byte = app.screen.record[41]
+            app.screen.action_bump(1)
+            await _settle(pilot)
+            await _settle(pilot)
+            await _settle(pilot)
+            assert isinstance(app.screen, CombinationScreen)
+            assert app.screen.record[41] == before_byte
+            assert combination_change.get_value(app.screen.record, 8) == before
+            status = str(app.query_one("#status", Static).content).lower()
+            assert "write refused" in status or "combination bump" in status
+
+    async def test_combination_bump_off_program_does_not_write(
+        self, tmp_path, monkeypatch
+    ):
+        from textual.widgets import DataTable, Static
+
+        from x5 import combination_change, dumps
+        from x5ded.combinationscreen import CombinationScreen
+
+        device = self._ParamFakeDevice()
+        record = bytearray(dumps.COMBINATION_RECORD)
+        record[40] = 255
+        device.combo_records[0] = bytes(record)
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        self._backup(monkeypatch, tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._current_bank = "C"
+            app._fill("C")
+            app.query_one("#slot-table").focus()
+            app.action_combination()
+            await _settle(pilot)
+            assert isinstance(app.screen, CombinationScreen)
+            # expand timbre 1
+            app.screen._expanded.add(0)
+            app.screen._rebuild()
+            await _settle(pilot)
+            table = app.screen.query_one("#combination-table", DataTable)
+            row = app.screen._row_keys.index("field0")
+            table.focus()
+            table.move_cursor(row=row)
+            await pilot.pause()
+            writes_before = len(device.combo_writes)
+            app.screen.action_bump(1)
+            await _settle(pilot)
+            await _settle(pilot)
+            assert len(device.combo_writes) == writes_before
+            assert app.screen.record[40] == 255
+            status = str(app.screen.query_one("#combination-status", Static).content)
+            assert "OFF" in status or "unknown" in status.lower()
 
     async def test_combination_batch_channel(self, tmp_path, monkeypatch):
         from x5 import dumps
@@ -2022,6 +2143,36 @@ class TestParameters:
         for timbre in range(8):
             assert written[51 + 12 * timbre] & 0x0F == 2
             assert written[51 + 12 * timbre] & 0xF0 == 0x10
+
+    async def test_combination_batch_channel_cancel_reopens_editor(
+        self, tmp_path, monkeypatch
+    ):
+        from x5 import dumps
+        from x5ded.combinationscreen import CombinationScreen
+
+        device = self._ParamFakeDevice()
+        record = bytearray(dumps.COMBINATION_RECORD)
+        for timbre in range(8):
+            record[51 + 12 * timbre] = 0x10
+        device.combo_records[0] = bytes(record)
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        self._backup(monkeypatch, tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._current_bank = "C"
+            app._fill("C")
+            app.query_one("#slot-table").focus()
+            app.action_combination()
+            await _settle(pilot)
+            assert isinstance(app.screen, CombinationScreen)
+            app.screen.dismiss(-2)
+            await _settle(pilot)
+            assert isinstance(app.screen, ChoiceScreen)
+            app.screen.dismiss(None)
+            await _settle(pilot)
+            await _settle(pilot)
+            assert isinstance(app.screen, CombinationScreen)
+        assert device.combo_writes == []
 
     async def test_combination_program_row_opens_picker_and_writes(
         self, tmp_path, monkeypatch
@@ -2080,6 +2231,46 @@ class TestParameters:
             await _settle(pilot)
             await _settle(pilot)
         assert device.combo_writes[0][1][40] == 179
+
+    async def test_combination_off_program_not_editable_from_picker(
+        self, tmp_path, monkeypatch
+    ):
+        from x5ded.combinationscreen import CombinationScreen
+        from x5ded.soundpicker import SoundPickerScreen
+
+        device = self._ParamFakeDevice()
+        rec = bytearray(device.combo_records[0])
+        rec[40] = 255
+        device.combo_records[0] = bytes(rec)
+        app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+        self._backup(monkeypatch, tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._current_bank = "C"
+            app._fill("C")
+            app.query_one("#slot-table").focus()
+            app.action_combination()
+            await _settle(pilot)
+            assert isinstance(app.screen, CombinationScreen)
+            app.screen.dismiss(0)
+            await _settle(pilot)
+            assert isinstance(app.screen, CombinationScreen)
+            assert not isinstance(app.screen, SoundPickerScreen)
+            status = str(app.query_one("#status", Static).content)
+            assert "OFF/unknown" in status
+            await _settle(pilot)
+        assert device.combo_writes == []
+
+    async def test_combination_program_display_unmapped_labels(self):
+        from x5ded.combinationscreen import CombinationScreen
+        from x5ded.gate import EditGate
+
+        screen = CombinationScreen(bytes(136), gate=EditGate())
+        assert screen._program_display(100).startswith("G001")
+        assert screen._program_display(179) == "G080"
+        assert screen._program_display(235) == "G136"
+        assert screen._program_display(255) == "OFF (unverified)"
+        assert screen._program_display(236) == "unmapped 236"
 
     async def test_combination_set_writes_and_records_original_undo(
         self, tmp_path, monkeypatch

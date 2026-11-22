@@ -555,6 +555,59 @@ def test_params_prints_known_parameter(tmp_path, capsys, monkeypatch) -> None:
     assert "42" in out
 
 
+def _combination_dump(record: bytearray):
+    from x5.dumps import BulkDump
+
+    records = [bytes(record) for _ in range(100)]
+    return BulkDump(
+        function=m.Function.ALL_COMBINATION_DUMP,
+        bank_id="C",
+        leading=0,
+        record_size=dumps.COMBINATION_RECORD,
+        records=tuple(records),
+    )
+
+
+def test_params_combination_program_uses_display_label(capsys) -> None:
+    from x5 import combination_change
+
+    record = bytearray(dumps.COMBINATION_RECORD)
+    combination_change.set_value(record, 0, 179)
+    bulk = _combination_dump(record)
+
+    class FakeDevice:
+        description = "fake"
+
+        def read_bank_dump(self, bank_id):
+            assert bank_id == "C"
+            return bulk
+
+    cli._cmd_params(FakeDevice(), argparse.Namespace(bank="C", number=0, param=0))
+    out = capsys.readouterr().out
+    assert "G080" in out
+    assert "179" not in out
+
+
+def test_params_combination_off_program_uses_display_label(capsys) -> None:
+    from x5 import combination_change
+
+    record = bytearray(dumps.COMBINATION_RECORD)
+    # 255 is outside the writable range; write the raw byte directly.
+    record[combination_change.COMBINATION_PARAM_CHANGES[0].offsets[0]] = 255
+    bulk = _combination_dump(record)
+
+    class FakeDevice:
+        description = "fake"
+
+        def read_bank_dump(self, bank_id):
+            assert bank_id == "C"
+            return bulk
+
+    cli._cmd_params(FakeDevice(), argparse.Namespace(bank="C", number=0, param=0))
+    out = capsys.readouterr().out
+    assert "OFF (unverified)" in out
+
+
 def test_set_without_allow_write_exits_gate_and_writes_nothing(capsys) -> None:
     class FakeDevice:
         description = "fake"

@@ -1589,16 +1589,17 @@ class X5dedApp(App):
             self.screen.dismiss(None)
         changes = combination_change.COMBINATION_PARAM_CHANGES
         name = m.decode_name(record[: m.NAME_LEN])
-        self.push_screen(
-            CombinationScreen(
-                record,
-                gate=self._write_gate,
-                name=name,
-                catalog=self.catalog,
-                on_bump=lambda number, value: self._combination_bump(
-                    entry, number, value
-                ),
+        screen = CombinationScreen(
+            record,
+            gate=self._write_gate,
+            name=name,
+            catalog=self.catalog,
+            on_bump=lambda number, value: self._combination_bump(
+                entry, number, value, screen
             ),
+        )
+        self.push_screen(
+            screen,
             lambda number: self._parameter_selected(
                 entry, record, number, changes, reopen=True
             ),
@@ -1692,25 +1693,8 @@ class X5dedApp(App):
             self.notify_status("write gate is locked", refused=True)
             return
         if entry.bank.id == "C" and 0 <= number <= 7:
-            slots = banks.slots("A")
-            slots_g = banks.slots("G")
-            bank_id = combination_change.program_bank(current)
-            pc = (
-                combination_change.program_number(current) if bank_id is not None else 0
-            )
-            current_bank = bank_id if bank_id is not None else "A"
-            self.push_screen(
-                SoundPickerScreen(
-                    slots,
-                    slots_g=slots_g,
-                    catalog=self.catalog,
-                    favorites=self.favorites,
-                    current=pc,
-                    current_bank=current_bank,
-                ),
-                lambda choice: self._combination_program_chosen(
-                    entry, number, change, choice, changes, reopen=reopen
-                ),
+            self._select_combination_program(
+                entry, number, change, current, changes, reopen=reopen
             )
             return
         self.push_screen(
@@ -1719,6 +1703,40 @@ class X5dedApp(App):
             ),
             lambda value: self._parameter_value_chosen(
                 entry, number, change, value, changes, reopen=reopen
+            ),
+        )
+
+    def _select_combination_program(
+        self,
+        entry: banks.Slot,
+        number: int,
+        change: param_change.ParamChange,
+        current: int,
+        changes,
+        *,
+        reopen: bool,
+    ) -> None:
+        bank_id = combination_change.program_bank(current)
+        if bank_id is None:
+            self.notify_status(
+                "program is OFF/unknown; not editable from the picker",
+                refused=True,
+            )
+            if reopen:
+                self._reopen_combination(entry)
+            return
+        pc = combination_change.program_number(current)
+        self.push_screen(
+            SoundPickerScreen(
+                banks.slots("A"),
+                slots_g=banks.slots("G"),
+                catalog=self.catalog,
+                favorites=self.favorites,
+                current=pc,
+                current_bank=bank_id,
+            ),
+            lambda choice: self._combination_program_chosen(
+                entry, number, change, choice, changes, reopen=reopen
             ),
         )
 
@@ -1740,6 +1758,7 @@ class X5dedApp(App):
 
     def _combination_batch_chosen(self, entry: banks.Slot, channel: int | None) -> None:
         if channel is None:
+            self._reopen_combination(entry)
             return
         plan = WritePlan(
             kind="combination",
@@ -1824,21 +1843,32 @@ class X5dedApp(App):
         self._refill_keeping_place()
         self.notify_status(f"all Timbre MIDI channels = {channel} on {entry.display}")
 
-    def _combination_bump(self, entry: banks.Slot, number: int, value: int) -> None:
+    def _combination_bump(
+        self,
+        entry: banks.Slot,
+        number: int,
+        value: int,
+        screen: CombinationScreen | None = None,
+    ) -> bool:
         if not self._write_gate.armed:
             self.notify_status("write gate is locked", refused=True)
-            return
+            return False
         if self._busy or self._starting:
             self.notify_status("busy", refused=True)
-            return
+            return False
         if not self._exchange.acquire(blocking=False):
             self.notify_status("busy", refused=True)
-            return
-        self._combination_bump_worker(entry, number, value)
+            return False
+        self._combination_bump_worker(entry, number, value, screen)
+        return True
 
     @work(thread=True)
     def _combination_bump_worker(
-        self, entry: banks.Slot, number: int, value: int
+        self,
+        entry: banks.Slot,
+        number: int,
+        value: int,
+        screen: CombinationScreen | None,
     ) -> None:
         """**MIDI only.** Write one bumped Timbre field."""
         try:
@@ -1852,7 +1882,7 @@ class X5dedApp(App):
                     bytes(new_record), entry.program_change
                 )
             self.call_from_thread(
-                self._combination_bump_done, entry, original, number, value
+                self._combination_bump_done, entry, original, number, value, screen
             )
         except Exception as exc:
             self.call_from_thread(
@@ -1862,11 +1892,18 @@ class X5dedApp(App):
             self._exchange.release()
 
     def _combination_bump_done(
-        self, entry: banks.Slot, original: bytes, number: int, value: int
+        self,
+        entry: banks.Slot,
+        original: bytes,
+        number: int,
+        value: int,
+        screen: CombinationScreen | None,
     ) -> None:
         self._record_write(
             "combination", entry.program_change, original, mode=m.Mode.COMBINATION
         )
+        if screen is not None and screen.is_attached:
+            screen.apply_bump(number, value)
         self.notify_status(f"combination parameter {number} = {value}")
 
     def _combination_program_chosen(

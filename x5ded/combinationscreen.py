@@ -69,7 +69,7 @@ class CombinationScreen(ModalScreen[int | None]):
         gate: EditGate,
         name: str = "",
         catalog: Any = None,
-        on_bump: Callable[[int, int], None] | None = None,
+        on_bump: Callable[[int, int], bool] | None = None,
     ) -> None:
         super().__init__()
         if len(record) != 136:
@@ -127,20 +127,7 @@ class CombinationScreen(ModalScreen[int | None]):
         ]
 
     def _program_display(self, value: int) -> str:
-        bank = combination_change.program_bank(value)
-        if bank is None:
-            return str(value)
-        pc = combination_change.program_number(value)
-        label = f"A{value:02d}" if bank == "A" else f"G{pc + 1:02d}"
-        name = ""
-        if self.catalog is not None:
-            try:
-                name = self.catalog.display_name(bank, pc)
-            except Exception:
-                name = ""
-        if name:
-            return f"{label} - {name}"
-        return label
+        return combination_change.program_label(value, self.catalog)
 
     def _summary(self, timbre: int) -> str:
         values = []
@@ -269,33 +256,46 @@ class CombinationScreen(ModalScreen[int | None]):
             self._expanded = set(range(8))
         self._rebuild(keep=keep)
 
-    def action_bump(self, delta: int) -> None:
+    def _bump_target(self, delta: int) -> tuple[int, int] | None:
         table = self._table
-        if table is None:
-            return
-        row = table.cursor_row
-        if row is None or not (0 <= row < table.row_count):
-            return
+        row = table.cursor_row if table is not None else None
+        if row is None or not (0 <= row < len(self._row_keys)):
+            return None
         key = self._row_keys[row]
         if not key.startswith("field"):
             self._say("collapsed — expand the timbre first")
-            return
+            return None
         if not self._gate.armed:
             self._say("write gate is locked; press w to arm it")
-            return
+            return None
         number = int(key[5:])
         change = combination_change.COMBINATION_PARAM_CHANGES[number]
         current = combination_change.get_value(self.record, number)
         if current is None:
             self._say("this field is read-only")
-            return
+            return None
+        if 0 <= number <= 7 and combination_change.program_bank(current) is None:
+            self._say("program is OFF/unknown; not editable")
+            return None
         value = max(change.minimum, min(change.maximum, current + delta))
-        if value == current:
+        return None if value == current else (number, value)
+
+    def action_bump(self, delta: int) -> None:
+        target = self._bump_target(delta)
+        if target is None:
             return
-        combination_change.set_value(self.record, number, value)
-        self._rebuild(keep=key)
+        number, value = target
         if self._on_bump is not None:
             self._on_bump(number, value)
+            return
+        combination_change.set_value(self.record, number, value)
+        self._rebuild(keep=f"field{number}")
+
+    def apply_bump(self, number: int, value: int) -> None:
+        change = combination_change.COMBINATION_PARAM_CHANGES[number]
+        value = max(change.minimum, min(change.maximum, value))
+        combination_change.set_value(self.record, number, value)
+        self._rebuild(keep=f"field{number}")
 
     def action_toggle_gate(self) -> None:
         self._gate.toggle()

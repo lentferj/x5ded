@@ -259,6 +259,11 @@ def _cmd_params(device, args) -> None:
         params_to_show = [args.param]
     else:
         params_to_show = list(changes)
+    catalog = (
+        _catalog(args)
+        if args.bank == "C" and any(0 <= pnum <= 7 for pnum in params_to_show)
+        else None
+    )
     rows = []
     for pnum in params_to_show:
         if pnum not in changes:
@@ -269,7 +274,12 @@ def _cmd_params(device, args) -> None:
             if args.bank == "C" and 0 <= pnum <= 7
             else param_change.get_value(record, pnum, changes=changes)
         )
-        val_str = "read-only" if val is None else str(val)
+        if val is None:
+            val_str = "read-only"
+        elif args.bank == "C" and 0 <= pnum <= 7:
+            val_str = combination_change.program_label(val, catalog)
+        else:
+            val_str = str(val)
         rows.append(
             [
                 str(pnum),

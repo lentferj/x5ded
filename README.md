@@ -331,7 +331,7 @@ What is shipped:
   write gate, pick an editable row, and enter a value.
 - **Edit Combination timbres.** On a Bank C slot, press `C`. The eight
   timbres start collapsed; **Enter** expands/collapses one and **`c`**
-  expands/collapses all. Fields: program (`A03 - Name` / `G80 - Name`),
+  expands/collapses all. Fields: program (`A03 - Name` / `G080 - Name`),
   level, pan, MIDI channel, key-window top/bottom and velocity-window
   top/bottom. Choosing a **PROGRAM** row opens the program browser with
   `f`, `F` and `V` favourites/rating filtering. `+`/`-` step a numeric field

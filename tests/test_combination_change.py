@@ -13,6 +13,7 @@ from x5 import dumps
 from x5.combination_change import (
     COMBINATION_PARAM_CHANGES,
     get_value,
+    program_label,
     set_value,
 )
 
@@ -86,3 +87,26 @@ def test_map_kind_counts() -> None:
         "uncertain": 55,
         "multi": 5,
     }
+
+
+def test_program_label_banks_and_unmapped() -> None:
+    assert program_label(3) == "A03"
+    assert program_label(100) == "G001"
+    assert program_label(179) == "G080"
+    assert program_label(235) == "G136"
+    assert program_label(255) == "OFF (unverified)"
+    assert program_label(236) == "unmapped 236"
+
+
+def test_program_label_appends_catalog_name_and_swallows_errors() -> None:
+    class Catalog:
+        def display_name(self, bank_id, program_change):
+            return "Piano"
+
+    assert program_label(3, Catalog()) == "A03 - Piano"
+
+    class Broken:
+        def display_name(self, bank_id, program_change):
+            raise RuntimeError("boom")
+
+    assert program_label(3, Broken()) == "A03"

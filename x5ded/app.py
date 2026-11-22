@@ -450,7 +450,14 @@ class X5dedApp(App):
         # The favourite marker leads the row rather than trailing it: it is
         # a gutter mark the eye runs down, and gluing it to the name would
         # carry it into anything that sorts or searches.
-        for label, key in (("♥", "fav"), ("#", "num"), ("name", "name"), ("PC", "pc")):
+        for label, key in (
+            ("♥", "fav"),
+            ("#", "num"),
+            ("name", "name"),
+            ("PC", "pc"),
+            ("MSB", "msb"),
+            ("LSB", "lsb"),
+        ):
             slots.add_column(label, key=key)
         self._restore_live()
         self._fill(self._current_bank)
@@ -895,6 +902,8 @@ class X5dedApp(App):
                         part.display,
                         f"Part {part.number}",
                         "",
+                        "",
+                        "",
                         key=part.key,
                     )
             finally:
@@ -925,11 +934,19 @@ class X5dedApp(App):
                     if self.view_mode == VIEW_ALL_FAVOURITES
                     else marked
                 )
+                sel = banks.bank_select(entry)
+                if sel is None:
+                    pc = str(entry.program_change)
+                    msb = lsb = "—"
+                else:
+                    msb, lsb, pc = (str(value) for value in sel)
                 table.add_row(
                     "[b]♥[/b]" if entry.number in here else "",
                     entry.display,
                     shown,
-                    str(entry.program_change),
+                    pc,
+                    msb,
+                    lsb,
                     key=entry.key,
                 )
         finally:
@@ -956,9 +973,17 @@ class X5dedApp(App):
                 "   [dim]Bank G is numbered from 1 on the unit; the "
                 "program change is one lower[/dim]"
             )
+        sel = banks.bank_select(entry)
+        if sel is None:
+            route = f"Bare Program Change [b]{entry.program_change}[/b]"
+        else:
+            msb, lsb, pc = sel
+            route = (
+                f"Bank Select MSB [b]{msb}[/b] · LSB [b]{lsb}[/b] · "
+                f"Program Change [b]{pc}[/b]"
+            )
         self.query_one("#detail", Static).update(
-            f"[b]{entry.bank.label} {entry.display}[/b]  {name}\n"
-            f"Program Change [b]{entry.program_change}[/b]{note}"
+            f"[b]{entry.bank.label} {entry.display}[/b]  {name}\n{route}{note}"
         )
 
     def notify_status(self, message: str, *, refused: bool = False) -> None:
@@ -2637,7 +2662,8 @@ Two panes. Left: the banks. Right: that bank's programs.
   Combi    100 combinations, C00-C99, each layering up to eight programs.
 
   #    what the unit's display shows
-  PC   the program change on the wire
+  PC   the actual Program Change on the wire
+  MSB/LSB  Bank Select CC#0 / CC#32 (shown as — for bare-PC combinations)
 
 **Those are different numbers on Bank G.** Korg numbers it from 1 and a
 program change counts from 0, so G001 goes out as program change 0. They are

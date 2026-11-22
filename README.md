@@ -547,6 +547,10 @@ survives casual testing. x5ded carries both and converts nowhere.
 
 ### Selecting a sound also selects its bank
 
+The browser's **MSB**, **LSB** and **PC** columns show the actual Bank Select
+CC#0/CC#32 and Program Change that Enter sends; combinations show `—` for the
+Bank Select cells because they use a bare Program Change.
+
 Enter sends Bank Select (CC#0/CC#32) followed by the Program Change, per the
 Owner's Manual: Bank A is CC#0=0/CC#32=0 with PC 0-99, Bank G melodic is
 CC#0=56 with PC 0-127, and the drum kits G129-136 are CC#0=62 with the

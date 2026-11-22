@@ -82,6 +82,26 @@ class TestStartup:
             assert panes.size.height > hints.size.height
 
 
+class TestBankSelectDisplay:
+    async def test_browser_shows_msb_lsb_and_actual_pc(self):
+        app = X5dedApp(DemoDevice(), catalog=cat.empty())
+        async with app.run_test(size=(120, 30)) as pilot:
+            await pilot.pause()
+            table = app.query_one("#slot-table", DataTable)
+            labels = [str(column.label) for column in table.columns.values()]
+            assert "MSB" in labels and "LSB" in labels
+            detail = str(app.query_one("#detail", Static).content)
+            assert "MSB" in detail and "LSB" in detail
+            app._current_bank = "G"
+            app._fill("G")
+            table.focus()
+            table.move_cursor(row=128)  # G129 drum kit
+            await pilot.pause()
+            detail = str(app.query_one("#detail", Static).content)
+            assert "MSB" in detail and "62" in detail
+            assert "Program Change" in detail and "0" in detail
+
+
 class TestCursorIsSilent:
     """The property that decides whether this can sit open next to a
     running sequencer."""

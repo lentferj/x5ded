@@ -286,3 +286,47 @@ def test_import_warns_when_a_program_is_used_by_a_combination(
     out = capsys.readouterr().out
     assert "warning: Bank A programs are used by combinations" in out
     assert 'A00 is used by C00 "UsesA00" timbre 1' in out
+
+
+def _a_bank(records):
+    return dumps.BulkDump(
+        function=m.Function.ALL_PROGRAM_DUMP,
+        bank_id="A",
+        leading=0,
+        record_size=dumps.PROGRAM_RECORD,
+        records=tuple(records),
+    )
+
+
+def test_init_bank_cli_uses_bank_a_template(tmp_path, capsys, monkeypatch):
+    _backup(monkeypatch, tmp_path)
+    records = [_record("A", i, dumps.PROGRAM_RECORD) for i in range(99)]
+    records.insert(0, b"Init Voice" + bytes(dumps.PROGRAM_RECORD - 10))
+    device = FakeDevice(a=_a_bank(records))
+    args = _parser("init-bank", "--allow-write", "--yes")
+    cli._cmd_init_bank(device, args)
+    out = capsys.readouterr().out
+    assert "initialised 100 Bank A programs" in out
+    assert len(device.writes) == 100
+    assert all(bytes(record)[:10].rstrip() == b"Init" for _pc, record in device.writes)
+
+
+def test_init_bank_cli_uses_template_file(tmp_path, capsys, monkeypatch):
+    _backup(monkeypatch, tmp_path)
+    source = tmp_path / "with-init.syx"
+    sysex.write_frames(
+        str(source),
+        [
+            sysex.bank_frame(
+                "program",
+                [b"Init Voice" + bytes(dumps.PROGRAM_RECORD - 10)],
+            )
+        ],
+    )
+    device = FakeDevice()
+    args = _parser(
+        "init-bank", "--template-file", str(source), "--allow-write", "--yes"
+    )
+    cli._cmd_init_bank(device, args)
+    assert len(device.writes) == 100
+    assert "initialised 100 Bank A programs" in capsys.readouterr().out

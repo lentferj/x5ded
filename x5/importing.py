@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 
-from x5 import combination_change, sysex
+from x5 import combination_change, initbank, sysex
 from x5 import messages as m
 
 __all__ = [
@@ -30,6 +30,7 @@ __all__ = [
     "destination_bank",
     "plan_append",
     "plan_bank",
+    "plan_init",
     "plan_restore",
     "plan_selected",
     "with_combination_warnings",
@@ -184,6 +185,21 @@ def plan_bank(bank: sysex.SourceBank) -> ImportPlan:
     if len(set(targets)) != len(targets):
         raise ValueError("duplicate targets")
     return ImportPlan(steps=tuple(steps), skipped=(), overwrites=())
+
+
+def plan_init(template: bytes, *, source_label: str = "Init template") -> ImportPlan:
+    """One Init program in every Bank A slot."""
+    record = initbank.init_record(template)
+    steps = tuple(
+        Step(
+            kind="program",
+            target=slot,
+            record=record,
+            source_label=source_label,
+        )
+        for slot in range(100)
+    )
+    return ImportPlan(steps=steps, skipped=(), overwrites=())
 
 
 def plan_selected(

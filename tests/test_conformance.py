@@ -97,12 +97,13 @@ def test_the_legend_matches_the_family() -> None:
             "B full backup",
             "I import",
             "R restore full",
+            "N init bank",
         ),
     )
 
 
 def test_the_legend_caps_where_x5ded_needs_it() -> None:
-    """The family caps the legend; x5ded chooses four lines, deliberately.
+    """The family caps the legend; x5ded chooses five lines, deliberately.
 
     The default of two is right for the canonical list, but x5ded's is
     longer: at 98 columns it needs four, and a two-line cap would hide the
@@ -112,10 +113,10 @@ def test_the_legend_caps_where_x5ded_needs_it() -> None:
     from vinsynlib.keys import LEGEND_SEPARATOR, wrap_blocks
     from vinsynlib.ui.hints import KeyHints
 
-    assert KeyHints.MAX_LINES == 4
+    assert KeyHints.MAX_LINES == 5
     lines = wrap_blocks(KEY_HINTS, 98, LEGEND_SEPARATOR).split("\n")
-    assert len(lines) <= 4
-    shown = "\n".join(lines[:4])
+    assert len(lines) <= 5
+    shown = "\n".join(lines[:5])
     for needle in ("S scan", "w write gate", "b backup", "? help", "q quit"):
         assert needle in shown, needle
 

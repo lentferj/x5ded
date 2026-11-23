@@ -286,3 +286,56 @@ async def test_import_partial_failure_records_undo(tmp_path, monkeypatch):
     assert "import failed" in status
     assert "boom" in status
     assert "backup" in status.lower()
+
+
+async def test_init_bank_from_tui_uses_bank_template(tmp_path, monkeypatch):
+    device = TransferDevice()
+    device.records[0] = b"Init Voice" + bytes(dumps.PROGRAM_RECORD - 10)
+    _backup(monkeypatch, tmp_path)
+    combo = bytearray(dumps.COMBINATION_RECORD)
+    combo[:10] = b"UsesA00   "
+    for timbre in range(8):
+        combination_change.set_value(combo, timbre, 200)
+    combination_change.set_value(combo, 0, 0)
+    device.combo_records[0] = bytes(combo)
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_init_bank()
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)
+        body = describe_plan(app.screen.plan)
+        assert "Combination dependency warning" in body
+        app.screen.dismiss(True)
+        await _settle(pilot, 80)
+    assert len(device.writes) == 100
+    assert all(record[:10].rstrip() == b"Init" for _pc, record in device.writes)
+    assert len(app._undo_log) == 100
+
+
+async def test_init_bank_from_tui_falls_back_to_file(tmp_path, monkeypatch):
+    device = TransferDevice()
+    _backup(monkeypatch, tmp_path)
+    source = tmp_path / "init-source.syx"
+    sysex.write_frames(
+        str(source),
+        [
+            sysex.bank_frame(
+                "program",
+                [b"Init Voice" + bytes(dumps.PROGRAM_RECORD - 10)],
+            )
+        ],
+    )
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_init_bank()
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, FilePickerScreen)
+        app.screen.dismiss(str(source))
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)
+        app.screen.dismiss(True)
+        await _settle(pilot, 80)
+    assert len(device.writes) == 100
+    assert all(record[:10].rstrip() == b"Init" for _pc, record in device.writes)

@@ -36,6 +36,7 @@ from x5 import (
     exporting,
     fullbackup,
     importing,
+    initbank,
     livenames,
     multi_change,
     param_change,
@@ -589,6 +590,51 @@ def _cmd_set_fx(device, args) -> None:
     print(f"FX parameter {args.effect}.{args.parameter} set to {args.value}")
 
 
+def _cmd_init_bank(device, args) -> None:
+    """Initialise every Bank A slot from an Init Voice template."""
+    template = None
+    source_label = "Init template"
+    if getattr(args, "template_file", None):
+        library = sysex.read_library(args.template_file)
+        found = initbank.find_template_in_library(library)
+        if found is None:
+            raise SystemExit(
+                f"error: no Init Voice/Init program in {args.template_file}"
+            )
+        slot, template = found
+        source_label = f"{args.template_file} record {slot}"
+    else:
+        dump = device.read_bank_dump("A")
+        if getattr(args, "template_slot", None) is not None:
+            slot = args.template_slot
+            if not 0 <= slot < len(dump.records):
+                raise SystemExit(f"error: template slot A{slot:02d} does not exist")
+            template = bytes(dump.records[slot])
+            source_label = f"Bank A{slot:02d}"
+        else:
+            found = initbank.find_template(dump.records)
+            if found is None:
+                raise SystemExit(
+                    "error: no Init Voice/Init template in Bank A; "
+                    "pass --template-file FILE or --template-slot N"
+                )
+            slot, template = found
+            source_label = f"Bank A{slot:02d}"
+
+    plan = importing.plan_init(template, source_label=source_label)
+    plan = _add_combination_warnings(plan, device)
+    _print_warnings(plan)
+    if not (getattr(args, "allow_write", False) and getattr(args, "yes", False)):
+        print(plan.summary())
+        print("pass --allow-write and --yes to initialise Bank A")
+        return
+
+    backup_path = writeflow.backup_bank(device, "A")
+    for step in plan.steps:
+        device.write_program_record(step.record, step.target)
+    print(f"initialised 100 Bank A programs; backup {backup_path}")
+
+
 def _cmd_export(device, args) -> None:
     mode = args.export_mode
     if mode == "favourites":
@@ -983,6 +1029,7 @@ _COMMANDS: Dict[str, Callable] = {
     "set-fx": _cmd_set_fx,
     "export": _cmd_export,
     "backup-full": _cmd_backup_full,
+    "init-bank": _cmd_init_bank,
     "import": _cmd_import,
     "restore-full": _cmd_restore_full,
 }
@@ -1136,6 +1183,17 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         default=argparse.SUPPRESS,
         help="overwrite an existing file",
     )
+    sp_init = sub.add_parser(
+        "init-bank", help="initialise every Bank A program from Init Voice"
+    )
+    sp_init.add_argument(
+        "--template-file", default=None, help="read Init Voice from a .syx/.sqs"
+    )
+    sp_init.add_argument(
+        "--template-slot", type=int, default=None, help="Bank A slot to use"
+    )
+    sp_init.add_argument("--allow-write", action="store_true", default=False)
+    sp_init.add_argument("--yes", action="store_true", default=False)
     sp_bf = sub.add_parser(
         "backup-full", help="back up the whole unit into one .syx file"
     )

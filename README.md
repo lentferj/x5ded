@@ -407,6 +407,15 @@ What is shipped:
   setup is backed up but is not written, because that write path is
   unverified. Global settings are in the file but have no verified write
   path, so restore reports them as untouched. Multi is lost on power-off.
+- **Initialise Bank A.** Press `N` to replace all 100 Bank A programs with
+  the unit's `Init Voice` template, renamed `Init`. The template is found in
+  Bank A if present; otherwise x5ded asks for a `.syx`/`.sqs` file containing
+  an `Init Voice` (or `Init`) program. Only the 10-byte name is changed; all
+  other template bytes are preserved. Bank A is backed up first, every record
+  is written with read-back, and each successful slot gets an undo entry.
+  x5ded also warns when a Combination uses any of the Bank A programs being
+  replaced. `x5cli init-bank --allow-write --yes` does the same; use
+  `--template-file FILE` or `--template-slot N` to choose the template.
 - **Restore a JSON bank backup.** `x5cli restore <file> --allow-write` backs
   up the current bank first, then writes the blocks back and verifies each
   one. This is the per-bank JSON envelope from `b` / `x5cli backup`, not the
@@ -503,6 +512,7 @@ new sidecar is filled from it once and the old file is left alone.
 | `B` | full backup to one `.syx` — **reads only** |
 | `I` | import a `.syx`/`.sqs` — **writes; gate + confirm + backup** |
 | `R` | restore a full backup — **writes; gate + confirm + backup** |
+| `N` | initialise all Bank A programs from `Init Voice` — **writes; gate + confirm + backup** |
 | `z` / `Z` | undo the last write / undo all — **writes** |
 | `w` | arm or lock the write gate |
 | `?` / `q` | help / quit |
@@ -538,6 +548,8 @@ x5cli import file.syx --bank-index 0 --allow-write --yes
 x5cli import file.syx --selected A:0=5 --allow-write --yes
 x5cli import file.syx --append --cut --allow-write --yes
 x5cli restore-full full.syx --allow-write --yes   # WRITE A/C + Multi edit buffer
+x5cli init-bank --allow-write --yes               # WRITE 100 Init programs
+x5cli init-bank --template-file JayB_X5D.syx --allow-write --yes
 ```
 
 `--scan` and `--config` work here as they do in `x5ded`: `x5cli status`

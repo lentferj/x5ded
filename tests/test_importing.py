@@ -123,3 +123,62 @@ def test_plan_restore():
 def test_g_never():
     with pytest.raises(ValueError):
         importing.destination_bank("combinationX")
+
+
+def _combo(name: str, programs: dict[int, int]) -> bytes:
+    from x5 import combination_change
+
+    rec = bytearray(dumps.COMBINATION_RECORD)
+    rec[:10] = name.encode()[:10].ljust(10)
+    for timbre in range(8):
+        combination_change.set_value(rec, timbre, 200)
+    for timbre, value in programs.items():
+        combination_change.set_value(rec, timbre, value)
+    return bytes(rec)
+
+
+def test_combination_warnings_for_bank_a_targets():
+    bank = sysex.SourceBank(
+        index=0,
+        kind="program",
+        label="best-of",
+        records=tuple(_prog(f"P{i}", i) for i in range(3)),
+    )
+    plan = importing.plan_bank(bank)
+    combos = [
+        _combo("Uses A00", {0: 0, 2: 2}),
+        _combo("Uses G", {0: 100}),
+        _combo("Uses A09", {0: 9}),
+    ]
+    warnings = importing.combination_warnings(plan, combos)
+    assert len(warnings) == 2
+    assert 'A00 is used by C00 "Uses A00" timbre 1' in warnings[0]
+    assert 'A02 is used by C00 "Uses A00" timbre 3' in warnings[1]
+    assert "A09" not in " ".join(warnings)
+
+
+def test_combination_warnings_skip_blank_and_init():
+    bank = sysex.SourceBank(
+        index=0, kind="program", label="b", records=(_prog("P0", 0),)
+    )
+    plan = importing.plan_bank(bank)
+    blank = bytearray(dumps.COMBINATION_RECORD)
+    from x5 import combination_change
+
+    combination_change.set_value(blank, 0, 0)
+    init = bytearray(blank)
+    init[:10] = b"Init Combi"
+    warnings = importing.combination_warnings(plan, [bytes(blank), bytes(init)])
+    assert warnings == ()
+
+
+def test_with_combination_warnings_sets_plan_field():
+    bank = sysex.SourceBank(
+        index=0, kind="program", label="b", records=(_prog("P0", 0),)
+    )
+    plan = importing.plan_bank(bank)
+    combo = _combo("Uses A00", {0: 0})
+    warned = importing.with_combination_warnings(plan, [combo])
+    assert warned.warnings
+    assert "warning(s)" in warned.summary()
+    assert not plan.warnings

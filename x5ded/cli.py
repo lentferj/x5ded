@@ -725,6 +725,26 @@ def _fill_old_names(plan, device):
     )
 
 
+def _print_warnings(plan, *, limit: int = 8) -> None:
+    warnings = tuple(getattr(plan, "warnings", ()))
+    if not warnings:
+        return
+    print("warning: Bank A programs are used by combinations:")
+    for line in warnings[:limit]:
+        print(f"  {line}")
+    remaining = len(warnings) - min(len(warnings), limit)
+    if remaining > 0:
+        print(f"  … and {remaining} more warning(s)")
+
+
+def _add_combination_warnings(plan, device):
+    """Read Bank C and add dependency warnings when the plan writes Bank A."""
+    if device is None or not any(step.kind == "program" for step in plan.steps):
+        return plan
+    dump = device.read_bank_dump("C")
+    return importing.with_combination_warnings(plan, dump.records)
+
+
 def _print_overwrites(plan, *, limit: int = 8) -> None:
     overwrites = tuple(getattr(plan, "overwrites", ()))
     if overwrites:
@@ -843,10 +863,12 @@ def _cmd_import(device, args) -> None:  # noqa: C901, PLR0912, PLR0915
     if dry_run:
         if device is not None:
             plan = _fill_old_names(plan, device)
+            plan = _add_combination_warnings(plan, device)
         print(library.summary())
         print(plan.summary())
         for step in plan.steps:
             print(f"  {step.kind} {step.target:02d} <- {step.source_label}")
+        _print_warnings(plan)
         _print_overwrites(plan)
         return
 
@@ -854,7 +876,9 @@ def _cmd_import(device, args) -> None:  # noqa: C901, PLR0912, PLR0915
     if not (getattr(args, "allow_write", False) and getattr(args, "yes", False)):
         if device is not None:
             plan = _fill_old_names(plan, device)
+            plan = _add_combination_warnings(plan, device)
         print(plan.summary())
+        _print_warnings(plan)
         _print_overwrites(plan)
         print("pass --allow-write and --yes to write")
         return
@@ -863,6 +887,8 @@ def _cmd_import(device, args) -> None:  # noqa: C901, PLR0912, PLR0915
         device = _build_device(args)
 
     plan = _fill_old_names(plan, device)
+    plan = _add_combination_warnings(plan, device)
+    _print_warnings(plan)
 
     # backups once per destination bank
     dest_ids = {importing.destination_bank(s.kind) for s in plan.steps}

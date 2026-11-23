@@ -1869,6 +1869,7 @@ class X5dedApp(App):
                 plan = dataclasses.replace(
                     plan, steps=tuple(new_steps), overwrites=tuple(overwrites)
                 )
+                plan = self._check_combination_dependencies(plan)
             self.call_from_thread(self._import_plan_prepared, plan)
         except Exception as exc:
             self.call_from_thread(self._transfer_failed, f"import: {exc}")
@@ -1913,6 +1914,7 @@ class X5dedApp(App):
                 plan = dataclasses.replace(
                     plan, steps=tuple(new_steps), overwrites=tuple(overwrites)
                 )
+                plan = self._check_combination_dependencies(plan)
             self.call_from_thread(self._import_plan_prepared, plan)
         except Exception as exc:
             self.call_from_thread(self._transfer_failed, f"import: {exc}")
@@ -1922,16 +1924,30 @@ class X5dedApp(App):
     @staticmethod
     def _plan_summary_with_overwrites(plan, *, limit: int = 8) -> str:
         summary = plan.summary()
+        warnings = tuple(getattr(plan, "warnings", ()))
         overwrites = tuple(getattr(plan, "overwrites", ()))
-        if not overwrites:
+        if not warnings and not overwrites:
             return summary
-        shown = list(overwrites[:limit])
-        remaining = len(overwrites) - len(shown)
         lines = [summary]
-        lines.extend(shown)
-        if remaining > 0:
-            lines.append(f"… and {remaining} more overwrite(s)")
+        if warnings:
+            lines.append("Combination dependency warning:")
+            lines.extend(warnings[:4])
+            if len(warnings) > 4:
+                lines.append(f"… and {len(warnings) - 4} more warning(s)")
+        if overwrites:
+            lines.extend(overwrites[:limit])
+            remaining = len(overwrites) - min(len(overwrites), limit)
+            if remaining > 0:
+                lines.append(f"… and {remaining} more overwrite(s)")
         return "\n".join(lines)
+
+    def _check_combination_dependencies(self, plan):
+        from x5 import importing
+
+        if not any(step.kind == "program" for step in plan.steps):
+            return plan
+        dump = self.device.read_bank_dump("C")
+        return importing.with_combination_warnings(plan, dump.records)
 
     def _import_plan_prepared(self, plan) -> None:
         if isinstance(self.screen, LoadingScreen):

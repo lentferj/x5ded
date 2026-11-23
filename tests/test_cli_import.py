@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from x5 import backup, dumps, sysex
+from x5 import backup, combination_change, dumps, sysex
 from x5 import messages as m
 from x5ded import cli
 
@@ -261,3 +261,28 @@ def test_import_missing_file_exits_cleanly():
     with pytest.raises(SystemExit) as exc_info:
         cli.main(["import", "/no/such/file.syx", "--list"])
     assert "error:" in str(exc_info.value)
+
+
+def test_import_warns_when_a_program_is_used_by_a_combination(
+    tmp_path, capsys, monkeypatch
+):
+    _backup(monkeypatch, tmp_path)
+    combos = [bytearray(dumps.COMBINATION_RECORD) for _ in range(100)]
+    combos[0][:10] = b"UsesA00   "
+    for timbre in range(8):
+        combination_change.set_value(combos[0], timbre, 200)
+    combination_change.set_value(combos[0], 0, 0)
+    c_dump = dumps.BulkDump(
+        function=m.Function.ALL_COMBINATION_DUMP,
+        bank_id="C",
+        leading=0,
+        record_size=dumps.COMBINATION_RECORD,
+        records=tuple(bytes(r) for r in combos),
+    )
+    device = FakeDevice(c=c_dump)
+    path = _source(tmp_path)
+    args = _parser("import", path, "--bank-index", "0", "--allow-write", "--yes")
+    cli._cmd_import(device, args)
+    out = capsys.readouterr().out
+    assert "warning: Bank A programs are used by combinations" in out
+    assert 'A00 is used by C00 "UsesA00" timbre 1' in out

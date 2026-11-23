@@ -395,7 +395,11 @@ What is shipped:
   read back and verified by the bridge. `x5cli import file.syx --list`
   describes the source; `--bank-index N`, `--selected A:0=5` and `--append`
   select a mode; `--allow-write --yes` are both required for a write.
-  `--cut` drops records that do not fit when appending.
+  `--cut` drops records that do not fit when appending. Before writing Bank A,
+  x5ded reads Bank C and warns when a target program slot is used by a
+  non-init Combination, naming the combination and timbre. The warning is
+  shown in the confirmation (and in the CLI before writing) but does not
+  block the import; the destination bank backup is still taken first.
 - **Restore a full backup.** Press `R`, or use
   `x5cli restore-full full.syx --allow-write --yes`. Bank A and C records are
   restored through the normal backup/verify fence; the Multi 0x68 body is

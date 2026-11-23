@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from textual.widgets import DataTable, Static
 
-from x5 import backup, dumps, sysex
+from x5 import backup, combination_change, dumps, sysex
 from x5 import catalog as cat
 from x5 import messages as m
 from x5ded.app import PromptScreen, X5dedApp
@@ -135,6 +135,12 @@ async def test_full_backup_from_tui(tmp_path):
 async def test_import_whole_bank_from_tui(tmp_path, monkeypatch):
     device = TransferDevice()
     device.records[0] = b"OldNameA0".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10)
+    combo = bytearray(dumps.COMBINATION_RECORD)
+    combo[:10] = b"UsesA00\x20\x20\x20"
+    for timbre in range(8):
+        combination_change.set_value(combo, timbre, 200)
+    combination_change.set_value(combo, 0, 0)
+    device.combo_records[0] = bytes(combo)
     _backup(monkeypatch, tmp_path)
     path = _source_file(tmp_path)
     app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
@@ -151,6 +157,8 @@ async def test_import_whole_bank_from_tui(tmp_path, monkeypatch):
         body = describe_plan(app.screen.plan)
         assert "A00" in body
         assert "OldNameA0" in body
+        assert "Combination dependency warning" in body
+        assert 'A00 is used by C00 "UsesA00"' in body
         assert "3 overwrite(s)" not in body or "A00" in body
         app.screen.dismiss(True)
         await _settle(pilot, 50)

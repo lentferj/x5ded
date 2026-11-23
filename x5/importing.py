@@ -17,18 +17,22 @@ which destination slots; the caller performs reads, backups and writes.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from x5 import sysex
+from x5 import combination_change, sysex
+from x5 import messages as m
 
 __all__ = [
+    "CombinationUse",
     "ImportPlan",
     "Step",
+    "combination_warnings",
     "destination_bank",
     "plan_append",
     "plan_bank",
     "plan_restore",
     "plan_selected",
+    "with_combination_warnings",
 ]
 
 
@@ -46,6 +50,7 @@ class ImportPlan:
     steps: tuple[Step, ...]
     skipped: tuple[str, ...] = ()
     overwrites: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
 
     def summary(self) -> str:
         parts = [f"{len(self.steps)} step(s)"]
@@ -53,7 +58,81 @@ class ImportPlan:
             parts.append(f"{len(self.skipped)} skipped")
         if self.overwrites:
             parts.append(f"{len(self.overwrites)} overwrite(s)")
+        if self.warnings:
+            parts.append(f"{len(self.warnings)} warning(s)")
         return ", ".join(parts)
+
+
+@dataclass(frozen=True)
+class CombinationUse:
+    """One Timbre in a Combination that points at a Bank A program."""
+
+    combination_slot: int
+    combination_name: str
+    timbre: int
+    program_slot: int
+
+    @property
+    def short(self) -> str:
+        name = self.combination_name.strip() or "?"
+        return f'C{self.combination_slot:02d} "{name}" timbre {self.timbre}'
+
+
+def _program_uses(records: Sequence[bytes]) -> dict[int, list[CombinationUse]]:
+    uses: dict[int, list[CombinationUse]] = {}
+    for slot, record in enumerate(records):
+        try:
+            raw = bytes(record)
+            if sysex.is_free_record(raw, "combination"):
+                continue
+            name = m.decode_name(raw[: m.NAME_LEN]).strip()
+            for timbre in range(8):
+                value = combination_change.get_value(raw, timbre)
+                if value is None or combination_change.program_bank(value) != "A":
+                    continue
+                program_slot = combination_change.program_number(value)
+                uses.setdefault(program_slot, []).append(
+                    CombinationUse(
+                        combination_slot=slot,
+                        combination_name=name,
+                        timbre=timbre + 1,
+                        program_slot=program_slot,
+                    )
+                )
+        except (IndexError, ValueError):
+            continue
+    return uses
+
+
+def combination_warnings(
+    plan: ImportPlan, combination_records: Sequence[bytes]
+) -> tuple[str, ...]:
+    """Warn about Combination timbres that use Bank A slots this plan writes.
+
+    Blank and ``Init Combi`` placeholders are ignored; they are not user
+    Combinations. G programs are ignored because the import only writes Bank A.
+    """
+    targets = sorted({step.target for step in plan.steps if step.kind == "program"})
+    if not targets:
+        return ()
+    uses = _program_uses(combination_records)
+    warnings: list[str] = []
+    for target in targets:
+        hit = uses.get(target)
+        if not hit:
+            continue
+        shown = ", ".join(use.short for use in hit[:3])
+        if len(hit) > 3:
+            shown += f", and {len(hit) - 3} more"
+        warnings.append(f"A{target:02d} is used by {shown}")
+    return tuple(warnings)
+
+
+def with_combination_warnings(
+    plan: ImportPlan, combination_records: Sequence[bytes]
+) -> ImportPlan:
+    """Return ``plan`` with Bank A -> Combination dependency warnings filled."""
+    return replace(plan, warnings=combination_warnings(plan, combination_records))
 
 
 def destination_bank(kind: str) -> str:

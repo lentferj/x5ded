@@ -339,3 +339,15 @@ async def test_init_bank_from_tui_falls_back_to_file(tmp_path, monkeypatch):
         await _settle(pilot, 80)
     assert len(device.writes) == 100
     assert all(record[:10].rstrip() == b"Init" for _pc, record in device.writes)
+
+
+async def test_init_bank_binding_n_opens_flow(tmp_path, monkeypatch):
+    device = TransferDevice()
+    device.records[0] = b"Init Voice" + bytes(dumps.PROGRAM_RECORD - 10)
+    _backup(monkeypatch, tmp_path)
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("N")
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)

@@ -591,48 +591,57 @@ def _cmd_set_fx(device, args) -> None:
 
 
 def _cmd_init_bank(device, args) -> None:
-    """Initialise every Bank A slot from an Init Voice template."""
+    """Initialise Bank A or the Combination bank from its Init template."""
+    bank_id = getattr(args, "bank", "A")
+    kind = "program" if bank_id == "A" else "combination"
+    label = "Bank A" if bank_id == "A" else "Combination bank"
+    names = "Init Voice" if bank_id == "A" else "Init Combi"
+    noun = "programs" if bank_id == "A" else "combinations"
     template = None
     source_label = "Init template"
     if getattr(args, "template_file", None):
         library = sysex.read_library(args.template_file)
-        found = initbank.find_template_in_library(library)
+        found = initbank.find_template_in_library(library, kind)
         if found is None:
-            raise SystemExit(
-                f"error: no Init Voice/Init program in {args.template_file}"
-            )
+            raise SystemExit(f"error: no {names} record in {args.template_file}")
         slot, template = found
         source_label = f"{args.template_file} record {slot}"
     else:
-        dump = device.read_bank_dump("A")
+        dump = device.read_bank_dump(bank_id)
         if getattr(args, "template_slot", None) is not None:
             slot = args.template_slot
             if not 0 <= slot < len(dump.records):
-                raise SystemExit(f"error: template slot A{slot:02d} does not exist")
+                raise SystemExit(
+                    f"error: template slot {bank_id}{slot:02d} does not exist"
+                )
             template = bytes(dump.records[slot])
-            source_label = f"Bank A{slot:02d}"
+            source_label = f"{bank_id}{slot:02d}"
         else:
-            found = initbank.find_template(dump.records)
+            found = initbank.find_template(dump.records, kind)
             if found is None:
                 raise SystemExit(
-                    "error: no Init Voice/Init template in Bank A; "
+                    f"error: no {names} template in {label}; "
                     "pass --template-file FILE or --template-slot N"
                 )
             slot, template = found
-            source_label = f"Bank A{slot:02d}"
+            source_label = f"{bank_id}{slot:02d}"
 
-    plan = importing.plan_init(template, source_label=source_label)
-    plan = _add_combination_warnings(plan, device)
+    plan = importing.plan_init(template, kind=kind, source_label=source_label)
+    if kind == "program":
+        plan = _add_combination_warnings(plan, device)
     _print_warnings(plan)
     if not (getattr(args, "allow_write", False) and getattr(args, "yes", False)):
         print(plan.summary())
-        print("pass --allow-write and --yes to initialise Bank A")
+        print(f"pass --allow-write and --yes to initialise {label}")
         return
 
-    backup_path = writeflow.backup_bank(device, "A")
+    backup_path = writeflow.backup_bank(device, bank_id)
     for step in plan.steps:
-        device.write_program_record(step.record, step.target)
-    print(f"initialised 100 Bank A programs; backup {backup_path}")
+        if kind == "program":
+            device.write_program_record(step.record, step.target)
+        else:
+            device.write_combination_record(step.record, step.target)
+    print(f"initialised 100 {label} {noun}; backup {backup_path}")
 
 
 def _cmd_export(device, args) -> None:
@@ -1184,13 +1193,16 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         help="overwrite an existing file",
     )
     sp_init = sub.add_parser(
-        "init-bank", help="initialise every Bank A program from Init Voice"
+        "init-bank", help="initialise Bank A or Combination from its Init template"
     )
     sp_init.add_argument(
-        "--template-file", default=None, help="read Init Voice from a .syx/.sqs"
+        "--bank", choices=["A", "C"], default="A", help="bank to initialise"
     )
     sp_init.add_argument(
-        "--template-slot", type=int, default=None, help="Bank A slot to use"
+        "--template-file", default=None, help="read the Init template from a .syx/.sqs"
+    )
+    sp_init.add_argument(
+        "--template-slot", type=int, default=None, help="slot in the chosen bank"
     )
     sp_init.add_argument("--allow-write", action="store_true", default=False)
     sp_init.add_argument("--yes", action="store_true", default=False)

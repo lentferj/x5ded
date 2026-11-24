@@ -208,21 +208,43 @@ class InitBankScreen(ModalScreen[bool | None]):
         Binding("y", "confirm", "Init"),
     ]
 
-    def __init__(self, *, gate: EditGate) -> None:
+    def __init__(self, *, gate: EditGate, bank: str = "A") -> None:
         super().__init__()
         self._gate = gate
+        self._bank = bank
         self._notice = ""
+
+    @property
+    def _is_combination(self) -> bool:
+        return self._bank == "C"
+
+    @property
+    def _title(self) -> str:
+        return (
+            "Initialise Combination bank"
+            if self._is_combination
+            else "Initialise Bank A"
+        )
+
+    @property
+    def _body(self) -> str:
+        if self._is_combination:
+            return (
+                "All 100 Combinations will be replaced with an Init Combi "
+                "template, renamed Init Combi. Only the 10-byte name is "
+                "changed. The Combination bank is backed up first."
+            )
+        return (
+            "All 100 Bank A programs will be replaced with an Init Voice "
+            "template, renamed Init Voice. Only the 10-byte name is changed. "
+            "The Bank A bank is backed up first. Combinations that use these "
+            "programs will be reported before the write."
+        )
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Static("[b]Initialise Bank A[/b]", classes="title")
-            yield Static(
-                "All 100 Bank A programs will be replaced with an Init Voice "
-                "template, renamed Init. Only the 10-byte name is changed. "
-                "Bank A is backed up first. Combinations that use these "
-                "programs will be reported before the write.",
-                classes="body",
-            )
+            yield Static(f"[b]{self._title}[/b]", classes="title")
+            yield Static(self._body, classes="body")
             yield Static("", id="init-gate", classes="gate")
             yield Static("", id="init-status", classes="status")
             yield Static(

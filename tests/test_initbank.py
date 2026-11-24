@@ -38,7 +38,7 @@ def test_init_record_changes_only_the_name():
     template = _program("Init Voice", 9)
     record = initbank.init_record(template)
     assert len(record) == dumps.PROGRAM_RECORD
-    assert m.decode_name(record[:10]) == "Init"
+    assert m.decode_name(record[:10]) == "Init Voice"
     assert record[10:] == template[10:]
 
 
@@ -46,8 +46,23 @@ def test_plan_init_covers_bank_a():
     plan = importing.plan_init(_program("Init Voice", 5))
     assert len(plan.steps) == 100
     assert [step.target for step in plan.steps] == list(range(100))
-    assert {m.decode_name(step.record[:10]) for step in plan.steps} == {"Init"}
+    assert {m.decode_name(step.record[:10]) for step in plan.steps} == {"Init Voice"}
     assert all(step.record[10] == 5 for step in plan.steps)
+
+
+def test_combination_template_and_plan():
+    template = bytearray(dumps.COMBINATION_RECORD)
+    template[:10] = b"Init Combi"
+    template[40] = 12
+    found = initbank.find_template([bytes(template)], "combination")
+    assert found is not None
+    record = initbank.init_record(found[1], "combination")
+    assert m.decode_name(record[:10]) == "Init Combi"
+    assert record[40] == 12
+    plan = importing.plan_init(found[1], kind="combination")
+    assert len(plan.steps) == 100
+    assert {step.kind for step in plan.steps} == {"combination"}
+    assert {m.decode_name(step.record[:10]) for step in plan.steps} == {"Init Combi"}
 
 
 def test_find_template_in_library(tmp_path):

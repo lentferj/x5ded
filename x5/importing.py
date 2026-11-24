@@ -187,12 +187,18 @@ def plan_bank(bank: sysex.SourceBank) -> ImportPlan:
     return ImportPlan(steps=tuple(steps), skipped=(), overwrites=())
 
 
-def plan_init(template: bytes, *, source_label: str = "Init template") -> ImportPlan:
-    """One Init program in every Bank A slot."""
-    record = initbank.init_record(template)
+def plan_init(
+    template: bytes,
+    *,
+    kind: str = "program",
+    source_label: str = "Init template",
+) -> ImportPlan:
+    """One Init record in every slot of the template's bank."""
+    _validate_kind(kind)
+    record = initbank.init_record(template, kind)
     steps = tuple(
         Step(
-            kind="program",
+            kind=kind,
             target=slot,
             record=record,
             source_label=source_label,

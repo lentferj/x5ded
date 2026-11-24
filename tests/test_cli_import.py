@@ -308,7 +308,9 @@ def test_init_bank_cli_uses_bank_a_template(tmp_path, capsys, monkeypatch):
     out = capsys.readouterr().out
     assert "initialised 100 Bank A programs" in out
     assert len(device.writes) == 100
-    assert all(bytes(record)[:10].rstrip() == b"Init" for _pc, record in device.writes)
+    assert all(
+        bytes(record)[:10].rstrip() == b"Init Voice" for _pc, record in device.writes
+    )
 
 
 def test_init_bank_cli_uses_template_file(tmp_path, capsys, monkeypatch):
@@ -330,3 +332,27 @@ def test_init_bank_cli_uses_template_file(tmp_path, capsys, monkeypatch):
     cli._cmd_init_bank(device, args)
     assert len(device.writes) == 100
     assert "initialised 100 Bank A programs" in capsys.readouterr().out
+
+
+def test_init_combination_bank_cli(tmp_path, capsys, monkeypatch):
+    _backup(monkeypatch, tmp_path)
+    records = [bytearray(dumps.COMBINATION_RECORD) for _ in range(100)]
+    records[0][:10] = b"Init Combi"
+    records[0][40] = 12
+    c_dump = dumps.BulkDump(
+        function=m.Function.ALL_COMBINATION_DUMP,
+        bank_id="C",
+        leading=0,
+        record_size=dumps.COMBINATION_RECORD,
+        records=tuple(bytes(r) for r in records),
+    )
+    device = FakeDevice(c=c_dump)
+    args = _parser("init-bank", "--bank", "C", "--allow-write", "--yes")
+    cli._cmd_init_bank(device, args)
+    out = capsys.readouterr().out
+    assert "initialised 100 Combination bank combinations" in out
+    assert len(device.combo_writes) == 100
+    assert all(
+        record[:10].rstrip() == b"Init Combi" for _pc, record in device.combo_writes
+    )
+    assert all(record[40] == 12 for _pc, record in device.combo_writes)

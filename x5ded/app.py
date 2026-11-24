@@ -2217,15 +2217,28 @@ class X5dedApp(App):
         self.notify_status(msg, refused=True)
 
     def action_init_bank(self) -> None:
-        """Initialise every Bank A program from an Init Voice template."""
+        """Initialise Bank A or the Combination bank from an Init template."""
         if self._busy or self._starting:
             self.notify_status("busy", refused=True)
             return
+        bank_id = self._current_bank
+        if bank_id not in ("A", "C"):
+            self.notify_status("select Bank A or Combination first", refused=True)
+            return
         self.push_screen(
-            InitBankScreen(gate=self._write_gate), self._init_bank_confirmed
+            InitBankScreen(gate=self._write_gate, bank=bank_id),
+            lambda confirmed: self._init_bank_confirmed(bank_id, confirmed),
         )
 
-    def _init_bank_confirmed(self, confirmed: bool | None) -> None:
+    @staticmethod
+    def _init_kind(bank_id: str) -> str:
+        return "program" if bank_id == "A" else "combination"
+
+    @staticmethod
+    def _init_label(bank_id: str) -> str:
+        return "Bank A" if bank_id == "A" else "Combination bank"
+
+    def _init_bank_confirmed(self, bank_id: str, confirmed: bool | None) -> None:
         if not confirmed:
             return
         if not self._write_gate.armed:
@@ -2235,16 +2248,16 @@ class X5dedApp(App):
             self.notify_status("busy", refused=True)
             return
         self.push_screen(LoadingScreen("Finding the Init template..."))
-        self._init_find_worker()
+        self._init_find_worker(bank_id)
 
     @work(thread=True)
-    def _init_find_worker(self) -> None:
+    def _init_find_worker(self, bank_id: str) -> None:
         found = None
         failure = None
         try:
             with self._busy_gate, self._lock:
-                dump = self.device.read_bank_dump("A")
-                found = initbank.find_template(dump.records)
+                dump = self.device.read_bank_dump(bank_id)
+                found = initbank.find_template(dump.records, self._init_kind(bank_id))
         except Exception as exc:
             failure = exc
         finally:
@@ -2252,72 +2265,82 @@ class X5dedApp(App):
         if failure is not None:
             self.call_from_thread(self._transfer_failed, f"init: {failure}")
         elif found is None:
-            self.call_from_thread(self._init_template_missing)
+            self.call_from_thread(self._init_template_missing, bank_id)
         else:
             slot, template = found
             self.call_from_thread(
-                self._init_template_found, template, f"Bank A{slot:02d}"
+                self._init_template_found,
+                bank_id,
+                template,
+                f"{bank_id}{slot:02d}",
             )
 
-    def _init_template_missing(self) -> None:
+    def _init_template_missing(self, bank_id: str) -> None:
         if isinstance(self.screen, LoadingScreen):
             self.pop_screen()
+        names = "Init Voice" if bank_id == "A" else "Init Combi"
+        label = self._init_label(bank_id)
         self.notify_status(
-            "no Init Voice/Init template in Bank A; choose a .syx with one",
+            f"no {names} template in {label}; choose a .syx with one",
             refused=True,
         )
         self.push_screen(
             FilePickerScreen(
-                status_message="Choose a .syx/.sqs file containing Init Voice"
+                status_message=f"Choose a .syx/.sqs file containing {names}"
             ),
-            self._init_file_chosen,
+            lambda path: self._init_file_chosen(bank_id, path),
         )
 
-    def _init_file_chosen(self, path: str | None) -> None:
+    def _init_file_chosen(self, bank_id: str, path: str | None) -> None:
         if not path:
             return
         from x5 import sysex
 
         try:
             library = sysex.read_library(path)
-            found = initbank.find_template_in_library(library)
+            found = initbank.find_template_in_library(library, self._init_kind(bank_id))
         except Exception as exc:
             self.notify_status(f"init: {exc}", refused=True)
             return
+        names = "Init Voice" if bank_id == "A" else "Init Combi"
         if found is None:
-            self.notify_status(f"init: no Init Voice/Init in {path}", refused=True)
+            self.notify_status(f"init: no {names} in {path}", refused=True)
             return
         slot, template = found
-        self._start_init_from_template(template, f"{path} record {slot}")
+        self._start_init_from_template(bank_id, template, f"{path} record {slot}")
 
-    def _init_template_found(self, template: bytes, source: str) -> None:
+    def _init_template_found(self, bank_id: str, template: bytes, source: str) -> None:
         if isinstance(self.screen, LoadingScreen):
             self.pop_screen()
-        self._start_init_from_template(template, source)
+        self._start_init_from_template(bank_id, template, source)
 
-    def _start_init_from_template(self, template: bytes, source: str) -> None:
+    def _start_init_from_template(
+        self, bank_id: str, template: bytes, source: str
+    ) -> None:
         if not self._exchange.acquire(blocking=False):
             self.notify_status("busy", refused=True)
             return
-        self.push_screen(LoadingScreen("Reading combinations..."))
-        self._init_prepare_worker(template, source)
+        self.push_screen(LoadingScreen("Preparing the Init plan..."))
+        self._init_prepare_worker(bank_id, template, source)
 
     @work(thread=True)
-    def _init_prepare_worker(self, template: bytes, source: str) -> None:
+    def _init_prepare_worker(self, bank_id: str, template: bytes, source: str) -> None:
         from x5 import importing
 
         try:
             with self._busy_gate, self._lock:
-                plan = importing.plan_init(template, source_label=source)
-                combos = self.device.read_bank_dump("C")
-                plan = importing.with_combination_warnings(plan, combos.records)
-            self.call_from_thread(self._init_plan_prepared, plan)
+                kind = self._init_kind(bank_id)
+                plan = importing.plan_init(template, kind=kind, source_label=source)
+                if kind == "program":
+                    combos = self.device.read_bank_dump("C")
+                    plan = importing.with_combination_warnings(plan, combos.records)
+            self.call_from_thread(self._init_plan_prepared, bank_id, plan)
         except Exception as exc:
             self.call_from_thread(self._transfer_failed, f"init: {exc}")
         finally:
             self._exchange.release()
 
-    def _init_plan_prepared(self, plan) -> None:
+    def _init_plan_prepared(self, bank_id: str, plan) -> None:
         if isinstance(self.screen, LoadingScreen):
             self.pop_screen()
         from x5ded.writeui import WritePlan
@@ -2332,53 +2355,66 @@ class X5dedApp(App):
             if not self._exchange.acquire(blocking=False):
                 self.notify_status("busy", refused=True)
                 return
-            self._init_worker(plan)
+            self._init_worker(bank_id, plan)
 
+        target = (
+            "Bank A (100 programs)"
+            if bank_id == "A"
+            else "Combination bank (100 combinations)"
+        )
         wp = WritePlan(
             kind="init",
-            target="Bank A (100 programs)",
+            target=target,
             summary=self._plan_summary_with_overwrites(plan),
             backup_path="auto",
         )
         self.push_screen(WriteConfirmScreen(wp), on_confirm)
 
     @work(thread=True)
-    def _init_worker(self, plan) -> None:
+    def _init_worker(self, bank_id: str, plan) -> None:
         from x5 import writeflow
 
+        kind = self._init_kind(bank_id)
         backups = {}
         originals = []
         try:
             with self._busy_gate, self._lock:
-                dump = self.device.read_bank_dump("A")
+                dump = self.device.read_bank_dump(bank_id)
                 old = [bytes(record) for record in dump.records]
-                backups["A"] = writeflow.backup_bank(self.device, "A")
+                backups[bank_id] = writeflow.backup_bank(self.device, bank_id)
                 for step in plan.steps:
                     original = old[step.target]
-                    self.device.write_program_record(step.record, step.target)
-                    originals.append(("program", step.target, original))
-            self.call_from_thread(self._init_done, backups, originals)
+                    if kind == "program":
+                        self.device.write_program_record(step.record, step.target)
+                    else:
+                        self.device.write_combination_record(step.record, step.target)
+                    originals.append((kind, step.target, original))
+            self.call_from_thread(self._init_done, bank_id, backups, originals)
         except Exception as exc:
             self.call_from_thread(self._init_failed, exc, backups, originals)
         finally:
             self._exchange.release()
 
-    def _init_done(self, backups, originals) -> None:
+    def _init_done(self, bank_id: str, backups, originals) -> None:
         from x5 import messages as m
 
+        mode = m.Mode.PROGRAM if bank_id == "A" else m.Mode.COMBINATION
         for kind, target, original in originals:
-            self._record_write(kind, target, original, mode=m.Mode.PROGRAM)
+            self._record_write(kind, target, original, mode=mode)
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in backups.items())
+        label = self._init_label(bank_id)
+        noun = "programs" if bank_id == "A" else "combinations"
         self.notify_status(
-            f"initialised {len(originals)} Bank A programs; backups: {backup_str}"
+            f"initialised {len(originals)} {label} {noun}; backups: {backup_str}"
         )
 
     def _init_failed(self, exc, backups, originals) -> None:
         from x5 import messages as m
 
         for kind, target, original in originals:
-            self._record_write(kind, target, original, mode=m.Mode.PROGRAM)
+            mode = m.Mode.PROGRAM if kind == "program" else m.Mode.COMBINATION
+            self._record_write(kind, target, original, mode=mode)
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in (backups or {}).items())
         msg = f"init failed at step {len(originals) + 1}: {exc}"
@@ -3579,7 +3615,7 @@ survives casual testing. x5ded keeps them apart everywhere.
   B   full backup: programs, combinations, Multi and global in one .syx
   I   import a .syx/.sqs file — writes; gate + confirm + backup
   R   restore a full backup — writes; gate + confirm + backup
-  N   initialise all Bank A programs from an Init Voice template — writes
+  N   initialise Bank A or the Combination bank from its Init template — writes
       (opens a window; w arms the gate, ctrl+s or y starts)
 
 Selected and favourite exports carry one record per SysEx message and no slot

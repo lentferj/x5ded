@@ -312,7 +312,7 @@ async def test_init_bank_from_tui_uses_bank_template(tmp_path, monkeypatch):
         app.screen.dismiss(True)
         await _settle(pilot, 80)
     assert len(device.writes) == 100
-    assert all(record[:10].rstrip() == b"Init" for _pc, record in device.writes)
+    assert all(record[:10].rstrip() == b"Init Voice" for _pc, record in device.writes)
     assert len(app._undo_log) == 100
 
 
@@ -344,7 +344,7 @@ async def test_init_bank_from_tui_falls_back_to_file(tmp_path, monkeypatch):
         app.screen.dismiss(True)
         await _settle(pilot, 80)
     assert len(device.writes) == 100
-    assert all(record[:10].rstrip() == b"Init" for _pc, record in device.writes)
+    assert all(record[:10].rstrip() == b"Init Voice" for _pc, record in device.writes)
 
 
 async def test_init_bank_binding_n_opens_flow(tmp_path, monkeypatch):
@@ -379,3 +379,32 @@ async def test_init_bank_gate_is_visible_and_usable():
         await _settle(pilot)
         gate = str(app.screen.query_one("#init-gate", Static).content)
         assert "ARMED" in gate
+
+
+async def test_init_combination_bank_from_tui(tmp_path, monkeypatch):
+    device = TransferDevice()
+    combo = bytearray(dumps.COMBINATION_RECORD)
+    combo[:10] = b"Init Combi"
+    combo[40] = 12
+    device.combo_records[0] = bytes(combo)
+    _backup(monkeypatch, tmp_path)
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._current_bank = "C"
+        await pilot.press("N")
+        await _settle(pilot)
+        assert isinstance(app.screen, InitBankScreen)
+        title = str(app.screen.query_one(".title", Static).content)
+        assert "Combination" in title
+        app.screen.dismiss(True)
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)
+        app.screen.dismiss(True)
+        await _settle(pilot, 80)
+    assert len(device.combo_writes) == 100
+    assert all(
+        record[:10].rstrip() == b"Init Combi" for _pc, record in device.combo_writes
+    )
+    assert all(record[40] == 12 for _pc, record in device.combo_writes)
+    assert device.writes == []

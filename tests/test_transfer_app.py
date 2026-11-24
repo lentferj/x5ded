@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import threading
+
 from textual.widgets import DataTable, Static
 
+from vinsynlib.ui.modals import ChoiceScreen
 from x5 import backup, combination_change, dumps, sysex
 from x5 import catalog as cat
 from x5 import messages as m
 from x5ded.app import PromptScreen, X5dedApp
-from x5ded.transferui import FilePickerScreen, InitBankScreen
+from x5ded.transferui import (
+    FilePickerScreen,
+    ImportMappingScreen,
+    InitBankScreen,
+    TransferProgressScreen,
+)
 from x5ded.writeui import WriteConfirmScreen, describe_plan
 
 
@@ -222,16 +230,16 @@ async def test_import_selected_program_from_tui(tmp_path, monkeypatch):
         app.screen.dismiss(path)
         await _settle(pilot)
         app.screen.dismiss(1)  # selected program
-        await _settle(pilot)
-        app.screen.dismiss(2)  # third source record
-        await _settle(pilot)
-        assert isinstance(app.screen, PromptScreen)
-        app.screen.dismiss("A07")
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, ImportMappingScreen)
+        app.screen.assign(0, 3)
+        app.screen.assign(2, 7)
+        app.screen.action_import_plan()
         await _settle(pilot, 40)
         assert isinstance(app.screen, WriteConfirmScreen)
         app.screen.dismiss(True)
         await _settle(pilot, 40)
-    assert [target for target, _record in device.writes] == [7]
+    assert [target for target, _record in device.writes] == [3, 7]
 
 
 async def test_import_append_from_tui(tmp_path, monkeypatch):
@@ -408,3 +416,121 @@ async def test_init_combination_bank_from_tui(tmp_path, monkeypatch):
     )
     assert all(record[40] == 12 for _pc, record in device.combo_writes)
     assert device.writes == []
+
+
+async def test_selected_combination_import_updates_name_without_r(
+    tmp_path, monkeypatch
+):
+    device = TransferDevice()
+    _backup(monkeypatch, tmp_path)
+    combo = bytearray(dumps.COMBINATION_RECORD)
+    combo[:10] = b"ImportedC".ljust(10)
+    combo[40] = 12
+    source = tmp_path / "combo.syx"
+    sysex.write_frames(str(source), [sysex.bank_frame("combination", [bytes(combo)])])
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_import_library()
+        await _settle(pilot)
+        app.screen.dismiss(str(source))
+        await _settle(pilot)
+        app.screen.dismiss(1)  # selected program
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, ImportMappingScreen)
+        app.screen.assign(0, 99)
+        app.screen.action_import_plan()
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)
+        app.screen.dismiss(True)
+        await _settle(pilot, 40)
+        assert app.catalog.display_name("C", 99) == "ImportedC"
+
+
+async def test_init_bank_shows_progress_screen(tmp_path, monkeypatch):
+    class SlowDevice(TransferDevice):
+        def __init__(self):
+            super().__init__()
+            self.started = threading.Event()
+            self.release = threading.Event()
+
+        def write_program_record(self, record, destination, *, timeout=None):
+            self.started.set()
+            self.release.wait(5)
+            return super().write_program_record(record, destination, timeout=timeout)
+
+    device = SlowDevice()
+    device.records[0] = b"Init Voice" + bytes(dumps.PROGRAM_RECORD - 10)
+    _backup(monkeypatch, tmp_path)
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_init_bank()
+        await _settle(pilot)
+        app.screen.dismiss(True)
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)
+        app.screen.dismiss(True)
+        for _ in range(50):
+            await pilot.pause()
+            if device.started.is_set():
+                break
+        assert device.started.is_set()
+        assert isinstance(app.screen, TransferProgressScreen)
+        device.release.set()
+        await _settle(pilot, 80)
+    assert len(device.writes) == 100
+
+
+async def test_combination_import_can_move_referenced_programs(tmp_path, monkeypatch):
+    device = TransferDevice()
+    _backup(monkeypatch, tmp_path)
+    programs = [
+        b"SourceA0".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10),
+        b"SourceA1".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10),
+        b"SourceA2".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10),
+    ]
+    combo = bytearray(dumps.COMBINATION_RECORD)
+    combo[:10] = b"UsesA0A2".ljust(10)
+    for timbre in range(8):
+        combination_change.set_value(combo, timbre, 200)
+    combination_change.set_value(combo, 0, 0)
+    combination_change.set_value(combo, 2, 2)
+    source = tmp_path / "with-programs.syx"
+    sysex.write_frames(
+        str(source),
+        [
+            sysex.bank_frame("program", programs),
+            sysex.bank_frame("combination", [bytes(combo)]),
+        ],
+    )
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_import_library()
+        await _settle(pilot)
+        app.screen.dismiss(str(source))
+        await _settle(pilot)
+        app.screen.dismiss(1)  # selected program
+        await _settle(pilot)
+        app.screen.dismiss(1)  # combination source bank
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, ImportMappingScreen)
+        app.screen.assign(0, 99)
+        app.screen.action_import_plan()
+        await _settle(pilot)
+        assert isinstance(app.screen, ChoiceScreen)
+        app.screen.dismiss(0)  # import referenced programs
+        await _settle(pilot)
+        assert isinstance(app.screen, ChoiceScreen)
+        app.screen.dismiss(1)  # move to free slots
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)
+        app.screen.dismiss(True)
+        await _settle(pilot, 50)
+    assert [target for target, _record in device.writes] == [0, 1]
+    assert device.writes[0][1][:10].rstrip() == b"SourceA0"
+    assert device.writes[1][1][:10].rstrip() == b"SourceA2"
+    written_combo = dict(device.combo_writes)[99]
+    assert combination_change.get_value(written_combo, 0) == 0
+    assert combination_change.get_value(written_combo, 2) == 1

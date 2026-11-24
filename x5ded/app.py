@@ -101,7 +101,12 @@ from .loading import LoadingScreen
 from .multiscreen import MultiScreen
 from .paramsui import ParamsScreen
 from .soundpicker import SoundPickerScreen
-from .transferui import FilePickerScreen, InitBankScreen
+from .transferui import (
+    FilePickerScreen,
+    ImportMappingScreen,
+    InitBankScreen,
+    TransferProgressScreen,
+)
 
 # The legend's wrapping and the widget that draws it are the family's; see
 # src/vinsynlib/keys.py and src/vinsynlib/ui/hints.py, which carry the
@@ -1722,7 +1727,7 @@ class X5dedApp(App):
 
             self.push_screen(
                 ChoiceScreen(
-                    "Import", ["Whole bank", "Selected program", "Append free slots"]
+                    "Import", ["Whole bank", "Selected records", "Append free slots"]
                 ),
                 on_choice,
             )
@@ -1736,6 +1741,15 @@ class X5dedApp(App):
             self.notify_status("invalid source bank", refused=True)
             return
         bank = library.banks[bank_index]
+        if bank.kind == "combination":
+            programs = self._first_program_bank(library)
+            if programs is not None:
+                pairs = [
+                    (i, rec.slot if rec.slot is not None else i)
+                    for i, rec in enumerate(bank.records)
+                ]
+                self._import_mapping_chosen(library, bank, pairs)
+                return
         try:
             plan = importing.plan_bank(bank)
         except Exception as exc:
@@ -1743,10 +1757,14 @@ class X5dedApp(App):
             return
         self._prepare_import_plan(plan)
 
+    @staticmethod
+    def _first_program_bank(library):
+        return next((b for b in library.banks if b.kind == "program"), None)
+
     def _import_selected_flow(self, library) -> None:
         banks_list = list(library.banks)
         if len(banks_list) == 1:
-            self._import_selected_pick_record(library, 0)
+            self._import_selected_mapping(library, 0)
         else:
             labels = [
                 f"{b.index}: {b.label} ({b.kind}) {len(b.records)} records"
@@ -1756,69 +1774,163 @@ class X5dedApp(App):
             def on_bank(bchoice):
                 if bchoice is None:
                     return
-                self._import_selected_pick_record(library, bchoice)
+                self._import_selected_mapping(library, bchoice)
 
             self.push_screen(ChoiceScreen("Source bank", labels), on_bank)
 
-    def _import_selected_pick_record(self, library, bank_index: int) -> None:  # noqa: C901
-        from x5 import dumps, importing
-
+    def _import_selected_mapping(self, library, bank_index: int) -> None:
+        if not 0 <= bank_index < len(library.banks):
+            self.notify_status("invalid source bank", refused=True)
+            return
         bank = library.banks[bank_index]
-        labels = []
-        for i, rec in enumerate(bank.records):
-            name = dumps.program_name(rec.record).strip()
-            labels.append(f"{i}: {name}")
-        if not labels:
+        if not bank.records:
             self.notify_status("source bank contains no records", refused=True)
             return
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self.push_screen(LoadingScreen("Reading destination slots..."))
+        self._import_mapping_worker(library, bank)
 
-        def on_record(rchoice):
-            if rchoice is None:
+    @work(thread=True)
+    def _import_mapping_worker(self, library, bank) -> None:
+        from x5 import importing
+
+        try:
+            with self._busy_gate, self._lock:
+                dest_id = importing.destination_bank(bank.kind)
+                targets = [
+                    bytes(record)
+                    for record in self.device.read_bank_dump(dest_id).records
+                ]
+            self.call_from_thread(self._import_mapping_ready, library, bank, targets)
+        except Exception as exc:
+            self.call_from_thread(self._transfer_failed, f"import: {exc}")
+        finally:
+            self._exchange.release()
+
+    def _import_mapping_ready(self, library, bank, targets) -> None:
+        if isinstance(self.screen, LoadingScreen):
+            self.pop_screen()
+        title = f"Assign {bank.kind}s"
+        self.push_screen(
+            ImportMappingScreen(bank, targets, title=title),
+            lambda pairs: self._import_mapping_chosen(library, bank, pairs),
+        )
+
+    def _import_mapping_chosen(self, library, bank, pairs) -> None:
+        if not pairs:
+            return
+        from x5 import importing
+
+        programs = (
+            self._first_program_bank(library) if bank.kind == "combination" else None
+        )
+        if programs is not None:
+            refs: set[int] = set()
+            for source_ordinal, _target in pairs:
+                record = bank.records[source_ordinal].record
+                refs.update(importing.combination_program_slots(record))
+            if refs:
+                labels = [
+                    f"Import the {len(refs)} referenced Bank A program(s) too",
+                    "Import only the Combination(s)",
+                ]
+
+                def on_program_choice(choice):
+                    if choice is None:
+                        return
+                    if choice == 1:
+                        self._finish_selected_plan(bank, pairs)
+                    else:
+                        self._ask_program_placement(bank, pairs, programs)
+
+                self.push_screen(
+                    ChoiceScreen("Combination import: referenced programs", labels),
+                    on_program_choice,
+                )
                 return
-            source_ordinal = rchoice
+        self._finish_selected_plan(bank, pairs)
 
-            def on_target(target_str):
-                if not target_str:
-                    return
-                target_str = target_str.strip()
-                target_pc: int | None = None
-                # parse A00/C12 or number
-                if target_str and target_str[0].upper() in ("A", "C"):
-                    letter = target_str[0].upper()
-                    rest = target_str[1:].strip()
-                    try:
-                        num = int(rest)
-                    except ValueError:
-                        self.notify_status("invalid target", refused=True)
-                        return
-                    dest_id = "A" if letter == "A" else "C"
-                    kind = "program" if dest_id == "A" else "combination"
-                    if kind != bank.kind:
-                        self.notify_status(
-                            "target bank does not match source kind",
-                            refused=True,
-                        )
-                        return
-                    target_pc = num
-                else:
-                    try:
-                        target_pc = int(target_str)
-                    except ValueError:
-                        self.notify_status("invalid target", refused=True)
-                        return
-                if target_pc is None or not (0 <= target_pc <= 99):
-                    self.notify_status("target out of range 0-99", refused=True)
-                    return
-                try:
-                    plan = importing.plan_selected(bank, [(source_ordinal, target_pc)])
-                except Exception as exc:
-                    self.notify_status(f"import: {exc}", refused=True)
-                    return
-                self._prepare_import_plan(plan)
+    def _ask_program_placement(self, bank, pairs, programs) -> None:
+        labels = [
+            "Keep the source Bank A slots",
+            "Move referenced programs to free Bank A slots (defragment)",
+        ]
 
-            self.push_screen(PromptScreen("Target (A00/C12 or 0-99):", ""), on_target)
+        def on_placement(choice):
+            if choice is None:
+                return
+            self._build_combined_plan(
+                bank,
+                pairs,
+                programs,
+                "keep" if choice == 0 else "free",
+            )
 
-        self.push_screen(ChoiceScreen("Source record", labels), on_record)
+        self.push_screen(ChoiceScreen("Program destinations", labels), on_placement)
+
+    def _finish_selected_plan(self, bank, pairs) -> None:
+        from x5 import importing
+
+        try:
+            plan = importing.plan_selected(bank, pairs)
+        except Exception as exc:
+            self.notify_status(f"import: {exc}", refused=True)
+            return
+        self._prepare_import_plan(plan)
+
+    def _build_combined_plan(self, bank, pairs, programs, placement: str) -> None:
+        from x5 import importing
+
+        if placement == "keep":
+            try:
+                plan = importing.plan_combination_selection(
+                    bank,
+                    programs,
+                    pairs,
+                    import_programs=True,
+                    placement="keep",
+                )
+            except Exception as exc:
+                self.notify_status(f"import: {exc}", refused=True)
+                return
+            self._prepare_import_plan(plan)
+            return
+
+        if not self._exchange.acquire(blocking=False):
+            self.notify_status("busy", refused=True)
+            return
+        self.push_screen(LoadingScreen("Finding free Bank A slots..."))
+        self._combined_free_worker(bank, pairs, programs)
+
+    @work(thread=True)
+    def _combined_free_worker(self, bank, pairs, programs) -> None:
+        from x5 import importing
+
+        plan = None
+        failure = None
+        try:
+            with self._busy_gate, self._lock:
+                dest = [
+                    bytes(record) for record in self.device.read_bank_dump("A").records
+                ]
+                plan = importing.plan_combination_selection(
+                    bank,
+                    programs,
+                    pairs,
+                    dest,
+                    import_programs=True,
+                    placement="free",
+                )
+        except Exception as exc:
+            failure = exc
+        finally:
+            self._exchange.release()
+        if failure is not None:
+            self.call_from_thread(self._transfer_failed, f"import: {failure}")
+        elif plan is not None:
+            self.call_from_thread(self._prepare_import_plan, plan)
 
     def _import_append_flow(self, library) -> None:
         if not self._exchange.acquire(blocking=False):
@@ -2006,29 +2118,51 @@ class X5dedApp(App):
                         self.device.write_combination_record(step.record, step.target)
                     originals.append((step.kind, step.target, original))
             self.call_from_thread(
-                self._import_done, len(plan.steps), backups, originals
+                self._import_done, plan, len(plan.steps), backups, originals
             )
         except Exception as exc:
-            self.call_from_thread(self._import_failed, exc, backups, originals)
+            self.call_from_thread(self._import_failed, plan, exc, backups, originals)
         finally:
             self._exchange.release()
 
-    def _import_done(self, count, backups, originals) -> None:
+    def _apply_plan_names(self, plan, *, only=None) -> None:
+        """Show imported names immediately, without a fresh bank read."""
+        if self.catalog is None:
+            return
+        changed = False
+        for step in plan.steps:
+            key = (step.kind, step.target)
+            if only is not None and key not in only:
+                continue
+            bank_id = "A" if step.kind == "program" else "C"
+            name = m.decode_name(step.record[: m.NAME_LEN]).strip()
+            if not name:
+                continue
+            self.catalog.set_live_name(bank_id, step.target, name)
+            changed = True
+        if changed:
+            self._save_live()
+
+    def _import_done(self, plan, count, backups, originals) -> None:
         from x5 import messages as m
 
         for kind, target, original in originals:
             mode = m.Mode.PROGRAM if kind == "program" else m.Mode.COMBINATION
             self._record_write(kind, target, original, mode=mode)
+        self._apply_plan_names(plan)
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in backups.items())
         self.notify_status(f"imported {count} record(s); backups: {backup_str}")
 
-    def _import_failed(self, exc, backups, originals) -> None:
+    def _import_failed(self, plan, exc, backups, originals) -> None:
         from x5 import messages as m
 
         for kind, target, original in originals:
             mode = m.Mode.PROGRAM if kind == "program" else m.Mode.COMBINATION
             self._record_write(kind, target, original, mode=mode)
+        self._apply_plan_names(
+            plan, only={(kind, target) for kind, target, _ in originals}
+        )
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in (backups or {}).items())
         msg = f"import failed at step {len(originals) + 1}: {exc}"
@@ -2175,6 +2309,7 @@ class X5dedApp(App):
                 global_warn = library.global_payload is not None
             self.call_from_thread(
                 self._restore_done,
+                plan,
                 len(plan.steps),
                 backups,
                 originals,
@@ -2182,18 +2317,19 @@ class X5dedApp(App):
                 multi_messages,
             )
         except Exception as exc:
-            self.call_from_thread(self._restore_failed, exc, backups, originals)
+            self.call_from_thread(self._restore_failed, plan, exc, backups, originals)
         finally:
             self._exchange.release()
 
-    def _restore_done(
-        self, count, backups, originals, global_warn, multi_messages
+    def _restore_done(  # noqa: PLR0917
+        self, plan, count, backups, originals, global_warn, multi_messages
     ) -> None:
         from x5 import messages as m
 
         for kind, target, original in originals:
             mode = m.Mode.PROGRAM if kind == "program" else m.Mode.COMBINATION
             self._record_write(kind, target, original, mode=mode)
+        self._apply_plan_names(plan)
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in backups.items())
         msg = f"restored {count} record(s); backups: {backup_str}"
@@ -2203,12 +2339,15 @@ class X5dedApp(App):
             msg += "; warning: global settings present but not written"
         self.notify_status(msg)
 
-    def _restore_failed(self, exc, backups, originals) -> None:
+    def _restore_failed(self, plan, exc, backups, originals) -> None:
         from x5 import messages as m
 
         for kind, target, original in originals:
             mode = m.Mode.PROGRAM if kind == "program" else m.Mode.COMBINATION
             self._record_write(kind, target, original, mode=mode)
+        self._apply_plan_names(
+            plan, only={(kind, target) for kind, target, _ in originals}
+        )
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in (backups or {}).items())
         msg = f"restore failed at step {len(originals) + 1}: {exc}"
@@ -2222,6 +2361,13 @@ class X5dedApp(App):
             self.notify_status("busy", refused=True)
             return
         bank_id = self._current_bank
+        if bank_id not in ("A", "C"):
+            entry = self._cursor_entry()
+            bank_id = (
+                entry.bank_id
+                if entry is not None and entry.bank_id in ("A", "C")
+                else bank_id
+            )
         if bank_id not in ("A", "C"):
             self.notify_status("select Bank A or Combination first", refused=True)
             return
@@ -2355,6 +2501,10 @@ class X5dedApp(App):
             if not self._exchange.acquire(blocking=False):
                 self.notify_status("busy", refused=True)
                 return
+            label = self._init_label(bank_id)
+            self.push_screen(
+                TransferProgressScreen(f"Initialising {label}", total=len(plan.steps))
+            )
             self._init_worker(bank_id, plan)
 
         target = (
@@ -2382,25 +2532,35 @@ class X5dedApp(App):
                 dump = self.device.read_bank_dump(bank_id)
                 old = [bytes(record) for record in dump.records]
                 backups[bank_id] = writeflow.backup_bank(self.device, bank_id)
-                for step in plan.steps:
+                for done, step in enumerate(plan.steps, start=1):
                     original = old[step.target]
                     if kind == "program":
                         self.device.write_program_record(step.record, step.target)
                     else:
                         self.device.write_combination_record(step.record, step.target)
                     originals.append((kind, step.target, original))
-            self.call_from_thread(self._init_done, bank_id, backups, originals)
+                    self.call_from_thread(
+                        self._init_progress, done, len(plan.steps), step.target
+                    )
+            self.call_from_thread(self._init_done, plan, bank_id, backups, originals)
         except Exception as exc:
-            self.call_from_thread(self._init_failed, exc, backups, originals)
+            self.call_from_thread(self._init_failed, plan, exc, backups, originals)
         finally:
             self._exchange.release()
 
-    def _init_done(self, bank_id: str, backups, originals) -> None:
+    def _init_progress(self, done: int, total: int, target: int) -> None:
+        if isinstance(self.screen, TransferProgressScreen):
+            self.screen.set_progress(done, total, f"writing slot {target:02d}")
+
+    def _init_done(self, plan, bank_id: str, backups, originals) -> None:
+        if isinstance(self.screen, TransferProgressScreen):
+            self.pop_screen()
         from x5 import messages as m
 
         mode = m.Mode.PROGRAM if bank_id == "A" else m.Mode.COMBINATION
         for kind, target, original in originals:
             self._record_write(kind, target, original, mode=mode)
+        self._apply_plan_names(plan)
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in backups.items())
         label = self._init_label(bank_id)
@@ -2409,12 +2569,17 @@ class X5dedApp(App):
             f"initialised {len(originals)} {label} {noun}; backups: {backup_str}"
         )
 
-    def _init_failed(self, exc, backups, originals) -> None:
+    def _init_failed(self, plan, exc, backups, originals) -> None:
+        if isinstance(self.screen, TransferProgressScreen):
+            self.pop_screen()
         from x5 import messages as m
 
         for kind, target, original in originals:
             mode = m.Mode.PROGRAM if kind == "program" else m.Mode.COMBINATION
             self._record_write(kind, target, original, mode=mode)
+        self._apply_plan_names(
+            plan, only={(kind, target) for kind, target, _ in originals}
+        )
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in (backups or {}).items())
         msg = f"init failed at step {len(originals) + 1}: {exc}"

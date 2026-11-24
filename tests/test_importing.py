@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from x5 import dumps, importing, sysex
+from x5 import combination_change, dumps, importing, sysex
 
 
 def _prog(name, slot=None):
@@ -182,3 +182,101 @@ def test_with_combination_warnings_sets_plan_field():
     assert warned.warnings
     assert "warning(s)" in warned.summary()
     assert not plan.warnings
+
+
+def _combo_bank(name, programs):
+    return sysex.SourceBank(
+        index=1,
+        kind="combination",
+        label="combos",
+        records=(
+            sysex.LibraryRecord(
+                function=0x4D,
+                kind="combination",
+                slot=0,
+                record=_combo(name, programs),
+                source="f",
+            ),
+        ),
+    )
+
+
+def _program_bank(records):
+    return sysex.SourceBank(
+        index=0,
+        kind="program",
+        label="programs",
+        records=tuple(
+            sysex.LibraryRecord(
+                function=0x4C,
+                kind="program",
+                slot=i,
+                record=rec,
+                source="f",
+            )
+            for i, rec in enumerate(records)
+        ),
+    )
+
+
+def test_combination_import_keeps_and_rewrites_programs():
+    combos = _combo_bank("Uses A0/A2", {0: 0, 2: 2})
+    programs = _program_bank(
+        [_prog("P0", 0).record, _prog("P1", 1).record, _prog("P2", 2).record]
+    )
+    plan = importing.plan_combination_selection(
+        combos,
+        programs,
+        [(0, 99)],
+        import_programs=True,
+        placement="keep",
+    )
+    assert [s.kind for s in plan.steps] == ["program", "program", "combination"]
+    assert [s.target for s in plan.steps] == [0, 2, 99]
+    record = plan.steps[-1].record
+    assert combination_change.get_value(record, 0) == 0
+    assert combination_change.get_value(record, 2) == 2
+
+
+def test_combination_import_free_slots_and_rewrites_programs():
+    combos = _combo_bank("Uses A0/A2", {0: 0, 2: 2})
+    programs = _program_bank(
+        [_prog("P0", 0).record, _prog("P1", 1).record, _prog("P2", 2).record]
+    )
+    dest = [b"Used".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10) for _ in range(5)]
+    dest += [
+        b"Init Voice".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10) for _ in range(95)
+    ]
+    plan = importing.plan_combination_selection(
+        combos,
+        programs,
+        [(0, 4)],
+        dest,
+        import_programs=True,
+        placement="free",
+    )
+    assert [s.kind for s in plan.steps] == ["program", "program", "combination"]
+    assert [s.target for s in plan.steps] == [5, 6, 4]
+    record = plan.steps[-1].record
+    assert combination_change.get_value(record, 0) == 5
+    assert combination_change.get_value(record, 2) == 6
+
+
+def test_combination_import_without_programs_leaves_record():
+    combos = _combo_bank("Uses A0", {0: 0})
+    plan = importing.plan_combination_selection(combos, None, [(0, 9)])
+    assert len(plan.steps) == 1
+    assert plan.steps[0].kind == "combination"
+    assert combination_change.get_value(plan.steps[0].record, 0) == 0
+
+
+def test_combination_import_missing_program_warns_and_does_not_remap():
+    combos = _combo_bank("Uses A0/A2", {0: 0, 2: 2})
+    programs = _program_bank([_prog("P0", 0).record])
+    plan = importing.plan_combination_selection(
+        combos, programs, [(0, 3)], import_programs=True, placement="keep"
+    )
+    assert len(plan.steps) == 2
+    assert plan.warnings
+    assert "A02" in plan.warnings[0]
+    assert combination_change.get_value(plan.steps[-1].record, 2) == 2

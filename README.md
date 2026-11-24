@@ -389,17 +389,26 @@ What is shipped:
   per-combination FX data are inside their records; the Multi effect setup
   is the 0x55 block. `x5cli backup-full --file full.syx` does the same.
 - **Import.** Press `I`, choose a `.syx` or `.sqs` file, then choose a whole
-  source bank, one selected program, or append to the trailing free slots.
-  The write gate and a confirmation are required. A destination bank is
-  backed up once before the first record is written, and every record is
-  read back and verified by the bridge. `x5cli import file.syx --list`
-  describes the source; `--bank-index N`, `--selected A:0=5` and `--append`
-  select a mode; `--allow-write --yes` are both required for a write.
-  `--cut` drops records that do not fit when appending. Before writing Bank A,
-  x5ded reads Bank C and warns when a target program slot is used by a
-  non-init Combination, naming the combination and timbre. The warning is
-  shown in the confirmation (and in the CLI before writing) but does not
-  block the import; the destination bank backup is still taken first.
+  source bank, selected records, or append to the trailing free slots.
+  Selected import opens a mapping window: source records on the left, target
+  slots on the right. `a` assigns the current source to the current target,
+  `u` removes it, `tab` switches panes, and `i` imports all assignments in one
+  plan. The write gate and a confirmation are required. A destination bank is
+  backed up once before the first record is written, and every record is read
+  back and verified by the bridge. Imported names are shown immediately,
+  without a separate `r` read.
+  When a file contains both Combinations and programs, importing Combinations
+  asks whether to import the referenced Bank A programs too. Only the
+  referenced programs are selected. A second choice keeps their source slots
+  or packs them into free Bank A slots and rewrites the Combinations to the
+  new targets. `x5cli import file.syx --list` describes the source;
+  `--bank-index N`, `--selected A:0=5`, `--append`, and
+  `--programs keep|free` select a mode; `--allow-write --yes` are both
+  required for a write. `--cut` drops records that do not fit when appending.
+  Before writing Bank A, x5ded reads Bank C and warns when a target program
+  slot is used by a non-init Combination, naming the combination and timbre.
+  The warning is shown in the confirmation (and in the CLI before writing) but
+  does not block the import; the destination bank backup is still taken first.
 - **Restore a full backup.** Press `R`, or use
   `x5cli restore-full full.syx --allow-write --yes`. Bank A and C records are
   restored through the normal backup/verify fence; the Multi 0x68 body is
@@ -415,9 +424,9 @@ What is shipped:
   10-byte name is changed; all other template bytes are preserved. The
   template is found in the selected bank if present; otherwise x5ded asks
   for a `.syx`/`.sqs` file containing one. The selected bank is backed up
-  first, every record is written with read-back, and each successful slot
-  gets an undo entry. Initialising Bank A also warns when a Combination uses
-  any of the programs being replaced. `x5cli init-bank --bank A|C
+  first, a progress window reports n/100 while every record is written with
+  read-back, and each successful slot gets an undo entry. Initialising Bank A
+  also warns when a Combination uses any of the programs being replaced. `x5cli init-bank --bank A|C
   --allow-write --yes` does the same; use `--template-file FILE` or
   `--template-slot N` to choose the template.
 - **Restore a JSON bank backup.** `x5cli restore <file> --allow-write` backs
@@ -551,6 +560,8 @@ x5cli import file.syx --list                       # parse only
 x5cli import file.syx --bank-index 0 --allow-write --yes
 x5cli import file.syx --selected A:0=5 --allow-write --yes
 x5cli import file.syx --append --cut --allow-write --yes
+x5cli import file.syx --selected C:0=99 --programs free --allow-write --yes
+x5cli import file.syx --selected C:0=99 --programs keep --allow-write --yes
 x5cli restore-full full.syx --allow-write --yes   # WRITE A/C + Multi edit buffer
 x5cli init-bank --bank A --allow-write --yes      # WRITE 100 Init Voice programs
 x5cli init-bank --bank C --allow-write --yes      # WRITE 100 Init Combi combinations
@@ -589,6 +600,12 @@ The 0x51 global record has no verified write path, so a full restore leaves
 it untouched and says so. Multi is an edit buffer: 0x68 can be loaded into
 the edit buffer, but the unit does not store it, so the result is lost on
 power-off. The 0x55 setup is backed up but is not written (unverified).
+
+When importing Combinations, `--programs keep` imports only the Bank A records
+those Combinations reference into their original slots. `--programs free`
+packs those referenced records into free Bank A slots and rewrites the
+Combination records to the new targets. Source programs not referenced by a
+selected Combination are not imported.
 
 ## Names are not included
 

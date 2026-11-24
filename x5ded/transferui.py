@@ -5,17 +5,25 @@
 from __future__ import annotations
 
 import os
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import DataTable, Label, Static
+from textual.widgets import DataTable, Label, ProgressBar, Static
+
+from x5 import messages as m
+from x5 import sysex
 
 from .gate import EditGate
 
-__all__ = ["FilePickerScreen", "InitBankScreen"]
+__all__ = [
+    "FilePickerScreen",
+    "ImportMappingScreen",
+    "InitBankScreen",
+    "TransferProgressScreen",
+]
 
 IMPORT_KINDS = (".syx", ".sqs")
 
@@ -279,3 +287,253 @@ class InitBankScreen(ModalScreen[bool | None]):
 
     def action_cancel(self) -> None:
         self.dismiss(None)
+
+
+class ImportMappingScreen(ModalScreen[list[tuple[int, int]] | None]):
+    """Assign source records to destination slots, then import in one plan.
+
+    Left is the source bank; right is the destination bank (Bank A for
+    programs, Bank C for combinations). ``a`` assigns the source under the
+    cursor to the target under the cursor, ``u`` removes the target's
+    assignment, ``tab`` switches panes, and ``i`` returns the source/target
+    pairs.
+    """
+
+    DEFAULT_CSS = """
+    ImportMappingScreen { align: center middle; }
+    ImportMappingScreen > Vertical {
+        width: 96%; height: 88%; border: thick $accent;
+        background: $surface; padding: 1 2;
+    }
+    ImportMappingScreen .title { margin-bottom: 1; }
+    ImportMappingScreen .hint { margin-bottom: 1; color: $text-secondary; }
+    ImportMappingScreen Horizontal { height: 1fr; }
+    ImportMappingScreen DataTable { width: 1fr; height: 1fr; }
+    ImportMappingScreen #mapping-target { border-left: solid $panel; }
+    ImportMappingScreen .status { height: auto; color: $text; padding: 0 1; }
+    ImportMappingScreen .status.refused {
+        background: $error; color: $text; text-style: bold;
+    }
+    """
+
+    BINDINGS: ClassVar[list] = [
+        Binding("escape", "cancel", "Cancel"),
+        Binding("q", "cancel", "Cancel"),
+        Binding("tab", "switch_pane", "Switch pane"),
+        Binding("a", "assign", "Assign"),
+        Binding("space", "assign", "Assign"),
+        Binding("u", "unassign", "Unassign"),
+        Binding("i", "import_plan", "Import"),
+    ]
+
+    def __init__(
+        self,
+        source: sysex.SourceBank,
+        targets: list[bytes],
+        *,
+        title: str = "Assign import targets",
+    ) -> None:
+        super().__init__()
+        self.source = source
+        self.targets = [bytes(record) for record in targets]
+        self.assignments: dict[int, int] = {}
+        self._title = title
+        self._source_table: DataTable | None = None
+        self._target_table: DataTable | None = None
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Static(f"[b]{self._title}[/b]", classes="title")
+            yield Static(
+                "source left · target right · tab switches pane · "
+                "a assigns · u unassigns · i imports · esc cancels",
+                classes="hint",
+            )
+            with Horizontal():
+                source: DataTable[Any] = DataTable(
+                    id="mapping-source", cursor_type="row"
+                )
+                source.add_column("#", key="index")
+                source.add_column("source", key="name")
+                source.add_column("target", key="target")
+                self._source_table = source
+                yield source
+                target: DataTable[Any] = DataTable(
+                    id="mapping-target", cursor_type="row"
+                )
+                target.add_column("target", key="slot")
+                target.add_column("current", key="name")
+                target.add_column("source", key="source")
+                self._target_table = target
+                yield target
+            yield Static("", id="mapping-status", classes="status")
+
+    def on_mount(self) -> None:
+        self._rebuild()
+        if self._source_table is not None:
+            self._source_table.focus()
+        self._say(f"{len(self.assignments)} assigned")
+
+    def source_name(self, index: int) -> str:
+        return m.decode_name(self.source.records[index].record[: m.NAME_LEN])
+
+    def target_name(self, target: int) -> str:
+        return m.decode_name(self.targets[target][: m.NAME_LEN])
+
+    def assigned_source(self, target: int) -> int | None:
+        for source, assigned in self.assignments.items():
+            if assigned == target:
+                return source
+        return None
+
+    def _rebuild(self) -> None:
+        source = self._source_table
+        target = self._target_table
+        if source is None or target is None:
+            return
+        source_row = source.cursor_row
+        target_row = target.cursor_row
+        source.clear()
+        target.clear()
+        for index in range(len(self.source.records)):
+            assigned = self.assignments.get(index)
+            source.add_row(
+                str(index),
+                self.source_name(index),
+                f"{self._bank_id()}{assigned:02d}" if assigned is not None else "",
+                key=f"s{index}",
+            )
+        for slot in range(len(self.targets)):
+            assigned = self.assigned_source(slot)
+            target.add_row(
+                f"{self._bank_id()}{slot:02d}",
+                self.target_name(slot),
+                (
+                    f"{assigned}: {self.source_name(assigned)}"
+                    if assigned is not None
+                    else ""
+                ),
+                key=f"t{slot}",
+            )
+        try:
+            if source.row_count:
+                source.move_cursor(row=min(source_row, source.row_count - 1))
+            if target.row_count:
+                target.move_cursor(row=min(target_row, target.row_count - 1))
+        except Exception:
+            pass
+
+    def _bank_id(self) -> str:
+        return "A" if self.source.kind == "program" else "C"
+
+    def assign(self, source_index: int, target: int) -> None:
+        if not 0 <= source_index < len(self.source.records):
+            self._say("invalid source", refused=True)
+            return
+        if not 0 <= target < len(self.targets):
+            self._say("invalid target", refused=True)
+            return
+        old_source = self.assigned_source(target)
+        if old_source is not None:
+            self.assignments.pop(old_source, None)
+        self.assignments[source_index] = target
+        self._rebuild()
+        self._say(f"assigned source {source_index} to {self._bank_id()}{target:02d}")
+
+    def action_assign(self) -> None:
+        source = self._source_table
+        target = self._target_table
+        if (
+            source is None
+            or target is None
+            or not source.row_count
+            or not target.row_count
+        ):
+            return
+        self.assign(source.cursor_row, target.cursor_row)
+
+    def action_unassign(self) -> None:
+        target = self._target_table
+        if target is None or not target.row_count:
+            return
+        slot = target.cursor_row
+        old_source = self.assigned_source(slot)
+        if old_source is None:
+            self._say("target has no assignment", refused=True)
+            return
+        self.assignments.pop(old_source, None)
+        self._rebuild()
+        self._say(f"unassigned {self._bank_id()}{slot:02d}")
+
+    def action_switch_pane(self) -> None:
+        source = self._source_table
+        target = self._target_table
+        if source is None or target is None:
+            return
+        if source.has_focus:
+            target.focus()
+        else:
+            source.focus()
+
+    def action_import_plan(self) -> None:
+        if not self.assignments:
+            self._say("assign at least one source to a target first", refused=True)
+            return
+        self.dismiss(sorted(self.assignments.items()))
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+    def _say(self, message: str, *, refused: bool = False) -> None:
+        try:
+            status = self.query_one("#mapping-status", Static)
+        except Exception:
+            return
+        status.update(message)
+        if refused:
+            status.add_class("refused")
+        else:
+            status.remove_class("refused")
+
+
+class TransferProgressScreen(ModalScreen[None]):
+    """A determinate progress window for a multi-record transfer."""
+
+    DEFAULT_CSS = """
+    TransferProgressScreen { align: center middle; }
+    TransferProgressScreen > Vertical {
+        width: 76%; height: auto; border: thick $accent;
+        background: $surface; padding: 1 2;
+    }
+    TransferProgressScreen .title { text-style: bold; margin-bottom: 1; }
+    TransferProgressScreen .line { margin-bottom: 1; }
+    TransferProgressScreen .status { height: auto; color: $text-muted; }
+    """
+
+    def __init__(self, title: str, total: int) -> None:
+        super().__init__()
+        self._title = title
+        self._total = max(total, 1)
+        self._done = 0
+        self._line = ""
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Static(f"[b]{self._title}[/b]", classes="title")
+            yield Static(self._line, id="transfer-line", classes="line")
+            yield ProgressBar(total=self._total, show_eta=False)
+            yield Static(f"0/{self._total}", id="transfer-count", classes="status")
+
+    def set_progress(self, done: int, total: int, line: str = "") -> None:
+        self._done = min(done, total)
+        self._total = max(total, 1)
+        if line:
+            self._line = line
+        try:
+            self.query_one("#transfer-line", Static).update(self._line)
+            self.query_one("#transfer-count", Static).update(
+                f"{self._done}/{self._total}"
+            )
+            self.query_one(ProgressBar).update(total=self._total, progress=self._done)
+        except Exception:
+            pass

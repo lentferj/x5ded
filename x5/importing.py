@@ -26,10 +26,12 @@ __all__ = [
     "CombinationUse",
     "ImportPlan",
     "Step",
+    "combination_program_slots",
     "combination_warnings",
     "destination_bank",
     "plan_append",
     "plan_bank",
+    "plan_combination_selection",
     "plan_init",
     "plan_restore",
     "plan_selected",
@@ -243,6 +245,120 @@ def plan_selected(
     if len(steps) > 100:
         raise ValueError("too many selected records")
     return ImportPlan(steps=tuple(steps), skipped=(), overwrites=())
+
+
+def _source_program_map(bank: sysex.SourceBank) -> dict[int, bytes]:
+    """Source Bank A slot -> record, using ordinal for slotless records."""
+    if bank.kind != "program":
+        raise ValueError(f"source bank is {bank.kind}, not program")
+    out: dict[int, bytes] = {}
+    for ordinal, record in enumerate(bank.records):
+        slot = record.slot if record.slot is not None else ordinal
+        if 0 <= slot <= 99:
+            out[slot] = bytes(record.record)
+    return out
+
+
+def _combination_refs(record: bytes) -> list[int]:
+    refs: list[int] = []
+    for timbre in range(8):
+        value = combination_change.get_value(record, timbre)
+        if value is None or combination_change.program_bank(value) != "A":
+            continue
+        refs.append(combination_change.program_number(value))
+    return refs
+
+
+def combination_program_slots(record: bytes) -> list[int]:
+    """Bank A program slots referenced by one Combination record."""
+    return _combination_refs(record)
+
+
+def _rewrite_combination(record: bytes, mapping: dict[int, int]) -> bytes:
+    new_record = bytearray(record)
+    for timbre in range(8):
+        value = combination_change.get_value(new_record, timbre)
+        if value is None or combination_change.program_bank(value) != "A":
+            continue
+        slot = combination_change.program_number(value)
+        target = mapping.get(slot)
+        if target is not None:
+            combination_change.set_value(new_record, timbre, target)
+    return bytes(new_record)
+
+
+def plan_combination_selection(  # noqa: PLR0913
+    source_combinations: sysex.SourceBank,
+    source_programs: sysex.SourceBank | None,
+    pairs: Iterable[tuple[int, int]],
+    destination_programs: Sequence[bytes] | None = None,
+    *,
+    import_programs: bool = False,
+    placement: str = "keep",
+) -> ImportPlan:
+    """Plan selected Combinations and optionally the Bank A records they use.
+
+    ``pairs`` are ``(source_ordinal, target_combination)``. With
+    ``import_programs`` only the Bank A slots referenced by those selected
+    Combinations are imported, not the whole source bank. ``placement`` is
+    ``keep`` (same source slots) or ``free`` (pack into the destination
+    Bank A's trailing free slots); in either case the selected Combination
+    records are rewritten to the chosen target slots.
+    """
+    _validate_kind(source_combinations.kind)
+    if source_combinations.kind != "combination":
+        raise ValueError("combination selection needs a combination source bank")
+    cplan = plan_selected(source_combinations, pairs)
+    if not import_programs:
+        return cplan
+    if placement not in ("keep", "free"):
+        raise ValueError("placement must be keep or free")
+    if source_programs is None:
+        raise ValueError("the source file has no program bank to import")
+    source_map = _source_program_map(source_programs)
+
+    used: set[int] = set()
+    for step in cplan.steps:
+        used.update(_combination_refs(step.record))
+    needed = sorted(used)
+    missing = [slot for slot in needed if slot not in source_map]
+    warnings = [
+        (
+            f"A{slot:02d} is referenced by a selected Combination "
+            "but is not in the source program bank"
+        )
+        for slot in missing
+    ]
+    available = [slot for slot in needed if slot in source_map]
+    if placement == "keep":
+        mapping = {slot: slot for slot in available}
+    else:
+        if destination_programs is None:
+            raise ValueError("destination Bank A is needed for free-slot placement")
+        free = _free_slots(destination_programs, "program")
+        if len(free) < len(available):
+            raise ValueError("not enough free Bank A slots for the referenced programs")
+        mapping = dict(zip(available, free, strict=False))
+
+    program_steps = tuple(
+        Step(
+            kind="program",
+            target=mapping[slot],
+            record=source_map[slot],
+            source_label=f"source A{slot:02d}",
+        )
+        for slot in available
+    )
+    combination_steps = tuple(
+        replace(step, record=_rewrite_combination(step.record, mapping))
+        for step in cplan.steps
+    )
+    return ImportPlan(
+        steps=program_steps + combination_steps,
+        skipped=cplan.skipped,
+        overwrites=cplan.overwrites,
+        warnings=tuple(warnings),
+    )
 
 
 def _dest_records_for_kind(

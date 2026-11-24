@@ -750,6 +750,17 @@ def _source_bank(library, kind, bank_index):
     raise ValueError(f"no source bank of kind {kind}")
 
 
+def _source_program_bank(library, bank_index=None):
+    if bank_index is not None:
+        if not 0 <= bank_index < len(library.banks):
+            raise ValueError(f"program bank index {bank_index} out of range")
+        bank = library.banks[bank_index]
+        if bank.kind != "program":
+            raise ValueError(f"bank {bank_index} is {bank.kind}, not program")
+        return bank
+    return next((b for b in library.banks if b.kind == "program"), None)
+
+
 def _read_dest_records(device, dest_id):
     dump = device.read_bank_dump(dest_id)
     return [bytes(r) for r in dump.records]
@@ -867,36 +878,77 @@ def _cmd_import(device, args) -> None:  # noqa: C901, PLR0912, PLR0915
             library, dest_records, cut=getattr(args, "cut", False)
         )
     elif getattr(args, "selected", None):
-        tokens = list(args.selected)
-        # validate and build plan manually preserving token order
-        bank_index = getattr(args, "bank_index", None)
-        steps = []
-        seen_targets_by_kind: dict[str, set[int]] = {
-            "program": set(),
-            "combination": set(),
-        }
-        for token in tokens:
-            _letter, kind, ordinal, target = _parse_selected_token(token)
-            if not 0 <= target <= 99:
-                raise ValueError(f"target {target} out of range 0-99")
-            bank = _source_bank(library, kind, bank_index)
-            if not 0 <= ordinal < len(bank.records):
-                raise ValueError(
-                    f"source ordinal {ordinal} out of range 0-{len(bank.records) - 1}"
-                )
-            if target in seen_targets_by_kind[kind]:
-                raise ValueError(f"duplicate target {target}")
-            seen_targets_by_kind[kind].add(target)
-            rec = bank.records[ordinal]
-            steps.append(
-                importing.Step(
-                    kind=kind,
-                    target=target,
-                    record=bytes(rec.record),
-                    source_label=bank.label,
-                )
+        parsed_tokens = [_parse_selected_token(token) for token in args.selected]
+        programs_mode = getattr(args, "programs", "none")
+        if programs_mode != "none":
+            kinds = {kind for _letter, kind, _ordinal, _target in parsed_tokens}
+            if kinds != {"combination"}:
+                raise ValueError("--programs applies to selected Combinations only")
+            bank_index = getattr(args, "bank_index", None)
+            bank = _source_bank(library, "combination", bank_index)
+            pairs = []
+            seen_targets: set[int] = set()
+            for _letter, _kind, ordinal, target in parsed_tokens:
+                if not 0 <= target <= 99:
+                    raise ValueError(f"target {target} out of range 0-99")
+                if target in seen_targets:
+                    raise ValueError(f"duplicate target {target}")
+                seen_targets.add(target)
+                if not 0 <= ordinal < len(bank.records):
+                    raise ValueError(
+                        f"source ordinal {ordinal} out of range "
+                        f"0-{len(bank.records) - 1}"
+                    )
+                pairs.append((ordinal, target))
+            program_bank = _source_program_bank(
+                library, getattr(args, "program_bank_index", None)
             )
-        plan = importing.ImportPlan(steps=tuple(steps), skipped=(), overwrites=())
+            dest_a = None
+            if programs_mode == "free":
+                if device is None:
+                    raise ValueError(
+                        "free program placement needs the unit; run with "
+                        "--allow-write --yes"
+                    )
+                dest_a = _read_dest_records(device, "A")
+            plan = importing.plan_combination_selection(
+                bank,
+                program_bank,
+                pairs,
+                dest_a,
+                import_programs=True,
+                placement=programs_mode,
+            )
+        else:
+            # Validate and build the plan manually, preserving token order.
+            bank_index = getattr(args, "bank_index", None)
+            steps = []
+            seen_targets_by_kind: dict[str, set[int]] = {
+                "program": set(),
+                "combination": set(),
+            }
+            for _letter, kind, ordinal, target in parsed_tokens:
+                if not 0 <= target <= 99:
+                    raise ValueError(f"target {target} out of range 0-99")
+                bank = _source_bank(library, kind, bank_index)
+                if not 0 <= ordinal < len(bank.records):
+                    raise ValueError(
+                        f"source ordinal {ordinal} out of range "
+                        f"0-{len(bank.records) - 1}"
+                    )
+                if target in seen_targets_by_kind[kind]:
+                    raise ValueError(f"duplicate target {target}")
+                seen_targets_by_kind[kind].add(target)
+                rec = bank.records[ordinal]
+                steps.append(
+                    importing.Step(
+                        kind=kind,
+                        target=target,
+                        record=bytes(rec.record),
+                        source_label=bank.label,
+                    )
+                )
+            plan = importing.ImportPlan(steps=tuple(steps), skipped=(), overwrites=())
     else:
         # whole bank
         bank_index = getattr(args, "bank_index", None)
@@ -913,7 +965,33 @@ def _cmd_import(device, args) -> None:  # noqa: C901, PLR0912, PLR0915
         if not 0 <= bank_index < len(library.banks):
             raise ValueError(f"bank index {bank_index} out of range")
         bank = library.banks[bank_index]
-        plan = importing.plan_bank(bank)
+        programs_mode = getattr(args, "programs", "none")
+        if bank.kind == "combination" and programs_mode != "none":
+            pairs = [
+                (i, rec.slot if rec.slot is not None else i)
+                for i, rec in enumerate(bank.records)
+            ]
+            program_bank = _source_program_bank(
+                library, getattr(args, "program_bank_index", None)
+            )
+            dest_a = None
+            if programs_mode == "free":
+                if device is None:
+                    raise ValueError(
+                        "free program placement needs the unit; run with "
+                        "--allow-write --yes"
+                    )
+                dest_a = _read_dest_records(device, "A")
+            plan = importing.plan_combination_selection(
+                bank,
+                program_bank,
+                pairs,
+                dest_a,
+                import_programs=True,
+                placement=programs_mode,
+            )
+        else:
+            plan = importing.plan_bank(bank)
 
     if dry_run:
         if device is not None:
@@ -1222,6 +1300,18 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sp_imp.add_argument("--dry-run", action="store_true", help="parse and plan only")
     sp_imp.add_argument(
         "--bank-index", type=int, default=None, help="source bank index"
+    )
+    sp_imp.add_argument(
+        "--programs",
+        choices=["none", "keep", "free"],
+        default="none",
+        help="for Combination imports: also import referenced Bank A programs",
+    )
+    sp_imp.add_argument(
+        "--program-bank-index",
+        type=int,
+        default=None,
+        help="source program bank index used by --programs",
     )
     sp_imp.add_argument(
         "--selected", nargs="+", default=None, help="selected records, e.g. A:0=5"

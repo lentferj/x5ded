@@ -356,3 +356,83 @@ def test_init_combination_bank_cli(tmp_path, capsys, monkeypatch):
         record[:10].rstrip() == b"Init Combi" for _pc, record in device.combo_writes
     )
     assert all(record[40] == 12 for _pc, record in device.combo_writes)
+
+
+def test_import_combination_with_referenced_programs_to_free_slots(
+    tmp_path, capsys, monkeypatch
+):
+    _backup(monkeypatch, tmp_path)
+    programs = [
+        b"SourceA0".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10),
+        b"SourceA1".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10),
+        b"SourceA2".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10),
+    ]
+    combo = bytearray(dumps.COMBINATION_RECORD)
+    combo[:10] = b"UsesA0A2".ljust(10)
+    for timbre in range(8):
+        combination_change.set_value(combo, timbre, 200)
+    combination_change.set_value(combo, 0, 0)
+    combination_change.set_value(combo, 2, 2)
+    source = tmp_path / "with-programs.syx"
+    sysex.write_frames(
+        str(source),
+        [
+            sysex.bank_frame("program", programs),
+            sysex.bank_frame("combination", [bytes(combo)]),
+        ],
+    )
+    dest = [_record("Used", i, dumps.PROGRAM_RECORD) for i in range(98)] + [
+        b"Init Voice".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10) for _ in range(2)
+    ]
+    device = FakeDevice(a=_a_bank(dest))
+    args = _parser(
+        "import",
+        str(source),
+        "--selected",
+        "C:0=99",
+        "--programs",
+        "free",
+        "--allow-write",
+        "--yes",
+    )
+    cli._cmd_import(device, args)
+    assert [target for target, _record in device.writes] == [98, 99]
+    written = dict(device.combo_writes)[99]
+    assert combination_change.get_value(written, 0) == 98
+    assert combination_change.get_value(written, 2) == 99
+    assert "imported 3 record(s)" in capsys.readouterr().out
+
+
+def test_import_combination_with_programs_keep_slots(tmp_path, capsys, monkeypatch):
+    _backup(monkeypatch, tmp_path)
+    programs = [
+        b"SourceA0".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10),
+        b"SourceA1".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10),
+    ]
+    combo = bytearray(dumps.COMBINATION_RECORD)
+    combo[:10] = b"UsesA0".ljust(10)
+    for timbre in range(8):
+        combination_change.set_value(combo, timbre, 200)
+    combination_change.set_value(combo, 0, 0)
+    source = tmp_path / "keep-programs.syx"
+    sysex.write_frames(
+        str(source),
+        [
+            sysex.bank_frame("program", programs),
+            sysex.bank_frame("combination", [bytes(combo)]),
+        ],
+    )
+    device = FakeDevice()
+    args = _parser(
+        "import",
+        str(source),
+        "--selected",
+        "C:0=4",
+        "--programs",
+        "keep",
+        "--allow-write",
+        "--yes",
+    )
+    cli._cmd_import(device, args)
+    assert [target for target, _record in device.writes] == [0]
+    assert combination_change.get_value(dict(device.combo_writes)[4], 0) == 0

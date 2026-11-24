@@ -13,7 +13,9 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Label, Static
 
-__all__ = ["FilePickerScreen"]
+from .gate import EditGate
+
+__all__ = ["FilePickerScreen", "InitBankScreen"]
 
 IMPORT_KINDS = (".syx", ".sqs")
 
@@ -180,3 +182,78 @@ class FilePickerScreen(ModalScreen[str | None]):
         self._filtering = True
         self._filter = ""
         self._populate()
+
+
+class InitBankScreen(ModalScreen[bool | None]):
+    """Confirm initialising Bank A, with the write gate in the same window."""
+
+    DEFAULT_CSS = """
+    InitBankScreen { align: center middle; }
+    InitBankScreen > Vertical {
+        width: 76%; height: auto; border: thick $accent;
+        background: $surface; padding: 1 2;
+    }
+    InitBankScreen .title { text-style: bold; margin-bottom: 1; }
+    InitBankScreen .body { margin-bottom: 1; }
+    InitBankScreen .gate { text-style: bold; margin-bottom: 1; }
+    InitBankScreen .status { height: auto; color: $text; margin-bottom: 1; }
+    InitBankScreen .note { color: $text-muted; }
+    """
+
+    BINDINGS: ClassVar[list] = [
+        Binding("escape", "cancel", "Cancel"),
+        Binding("q", "cancel", "Cancel"),
+        Binding("w", "toggle_gate", "Write gate"),
+        Binding("ctrl+s", "confirm", "Init", priority=True),
+        Binding("y", "confirm", "Init"),
+    ]
+
+    def __init__(self, *, gate: EditGate) -> None:
+        super().__init__()
+        self._gate = gate
+        self._notice = ""
+
+    def compose(self) -> ComposeResult:
+        with Vertical():
+            yield Static("[b]Initialise Bank A[/b]", classes="title")
+            yield Static(
+                "All 100 Bank A programs will be replaced with an Init Voice "
+                "template, renamed Init. Only the 10-byte name is changed. "
+                "Bank A is backed up first. Combinations that use these "
+                "programs will be reported before the write.",
+                classes="body",
+            )
+            yield Static("", id="init-gate", classes="gate")
+            yield Static("", id="init-status", classes="status")
+            yield Static(
+                "[dim]w gate · ctrl+s or y init · esc / q cancel[/dim]",
+                classes="note",
+            )
+
+    def on_mount(self) -> None:
+        self._refresh()
+
+    def _refresh(self) -> None:
+        state = "ARMED" if self._gate.armed else "locked"
+        suffix = "" if self._gate.armed else " — press w to arm it"
+        self.query_one("#init-gate", Static).update(f"Write gate: {state}{suffix}")
+        if self._notice:
+            self.query_one("#init-status", Static).update(self._notice)
+        else:
+            self.query_one("#init-status", Static).update(
+                "[dim]No template is read and nothing is sent until you confirm.[/dim]"
+            )
+
+    def action_toggle_gate(self) -> None:
+        self._gate.toggle()
+        self._refresh()
+
+    def action_confirm(self) -> None:
+        if not self._gate.armed:
+            self._notice = "write gate is locked; press w to arm it"
+            self._refresh()
+            return
+        self.dismiss(True)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)

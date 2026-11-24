@@ -407,10 +407,11 @@ What is shipped:
   setup is backed up but is not written, because that write path is
   unverified. Global settings are in the file but have no verified write
   path, so restore reports them as untouched. Multi is lost on power-off.
-- **Initialise Bank A.** Press `N` to replace all 100 Bank A programs with
-  the unit's `Init Voice` template, renamed `Init`. The template is found in
-  Bank A if present; otherwise x5ded asks for a `.syx`/`.sqs` file containing
-  an `Init Voice` (or `Init`) program. Only the 10-byte name is changed; all
+- **Initialise Bank A.** Press `N` to open the Init Bank window. Press `w`
+  there to arm the write gate, then `ctrl+s` or `y` to start. All 100 Bank A
+  programs are replaced with the unit's `Init Voice` template, renamed
+  `Init`. The template is found in Bank A if present; otherwise x5ded asks
+  for a `.syx`/`.sqs` file containing an `Init Voice` (or `Init`) program. Only the 10-byte name is changed; all
   other template bytes are preserved. Bank A is backed up first, every record
   is written with read-back, and each successful slot gets an undo entry.
   x5ded also warns when a Combination uses any of the Bank A programs being

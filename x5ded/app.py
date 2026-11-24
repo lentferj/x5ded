@@ -101,7 +101,7 @@ from .loading import LoadingScreen
 from .multiscreen import MultiScreen
 from .paramsui import ParamsScreen
 from .soundpicker import SoundPickerScreen
-from .transferui import FilePickerScreen
+from .transferui import FilePickerScreen, InitBankScreen
 
 # The legend's wrapping and the widget that draws it are the family's; see
 # src/vinsynlib/keys.py and src/vinsynlib/ui/hints.py, which carry the
@@ -2221,6 +2221,13 @@ class X5dedApp(App):
         if self._busy or self._starting:
             self.notify_status("busy", refused=True)
             return
+        self.push_screen(
+            InitBankScreen(gate=self._write_gate), self._init_bank_confirmed
+        )
+
+    def _init_bank_confirmed(self, confirmed: bool | None) -> None:
+        if not confirmed:
+            return
         if not self._write_gate.armed:
             self.notify_status("write gate is locked", refused=True)
             return
@@ -3573,6 +3580,7 @@ survives casual testing. x5ded keeps them apart everywhere.
   I   import a .syx/.sqs file — writes; gate + confirm + backup
   R   restore a full backup — writes; gate + confirm + backup
   N   initialise all Bank A programs from an Init Voice template — writes
+      (opens a window; w arms the gate, ctrl+s or y starts)
 
 Selected and favourite exports carry one record per SysEx message and no slot
 number; import assigns the records in file order or appends them to the

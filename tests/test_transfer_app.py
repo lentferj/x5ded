@@ -6,7 +6,7 @@ from x5 import backup, combination_change, dumps, sysex
 from x5 import catalog as cat
 from x5 import messages as m
 from x5ded.app import PromptScreen, X5dedApp
-from x5ded.transferui import FilePickerScreen
+from x5ded.transferui import FilePickerScreen, InitBankScreen
 from x5ded.writeui import WriteConfirmScreen, describe_plan
 
 
@@ -302,6 +302,9 @@ async def test_init_bank_from_tui_uses_bank_template(tmp_path, monkeypatch):
     async with app.run_test() as pilot:
         await pilot.pause()
         app.action_init_bank()
+        await _settle(pilot)
+        assert isinstance(app.screen, InitBankScreen)
+        app.screen.dismiss(True)
         await _settle(pilot, 40)
         assert isinstance(app.screen, WriteConfirmScreen)
         body = describe_plan(app.screen.plan)
@@ -330,6 +333,9 @@ async def test_init_bank_from_tui_falls_back_to_file(tmp_path, monkeypatch):
     async with app.run_test() as pilot:
         await pilot.pause()
         app.action_init_bank()
+        await _settle(pilot)
+        assert isinstance(app.screen, InitBankScreen)
+        app.screen.dismiss(True)
         await _settle(pilot, 40)
         assert isinstance(app.screen, FilePickerScreen)
         app.screen.dismiss(str(source))
@@ -349,5 +355,27 @@ async def test_init_bank_binding_n_opens_flow(tmp_path, monkeypatch):
     async with app.run_test() as pilot:
         await pilot.pause()
         await pilot.press("N")
+        await _settle(pilot)
+        assert isinstance(app.screen, InitBankScreen)
+        app.screen.dismiss(True)
         await _settle(pilot, 40)
         assert isinstance(app.screen, WriteConfirmScreen)
+
+
+async def test_init_bank_gate_is_visible_and_usable():
+    device = TransferDevice()
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=False)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("N")
+        await _settle(pilot)
+        assert isinstance(app.screen, InitBankScreen)
+        await pilot.press("ctrl+s")
+        await _settle(pilot)
+        assert isinstance(app.screen, InitBankScreen)
+        status = str(app.screen.query_one("#init-status", Static).content)
+        assert "locked" in status.lower()
+        await pilot.press("w")
+        await _settle(pilot)
+        gate = str(app.screen.query_one("#init-gate", Static).content)
+        assert "ARMED" in gate

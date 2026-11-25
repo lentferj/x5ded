@@ -8,6 +8,7 @@ from vinsynlib.ui.modals import ChoiceScreen
 from x5 import backup, combination_change, dumps, sysex
 from x5 import catalog as cat
 from x5 import messages as m
+from x5.favorites import Favorites
 from x5ded.app import PromptScreen, X5dedApp
 from x5ded.transferui import (
     FilePickerScreen,
@@ -396,7 +397,9 @@ async def test_init_combination_bank_from_tui(tmp_path, monkeypatch):
     combo[40] = 12
     device.combo_records[0] = bytes(combo)
     _backup(monkeypatch, tmp_path)
-    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    store = Favorites(str(tmp_path / "fav.db"))
+    store.add("C", 2, name="Old C02")
+    app = X5dedApp(device, catalog=cat.empty(), favorites=store, allow_write=True)
     async with app.run_test() as pilot:
         await pilot.pause()
         app._current_bank = "C"
@@ -416,6 +419,7 @@ async def test_init_combination_bank_from_tui(tmp_path, monkeypatch):
     )
     assert all(record[40] == 12 for _pc, record in device.combo_writes)
     assert device.writes == []
+    assert 2 not in store.keys_for_bank("C")
 
 
 async def test_selected_combination_import_updates_name_without_r(
@@ -428,7 +432,9 @@ async def test_selected_combination_import_updates_name_without_r(
     combo[40] = 12
     source = tmp_path / "combo.syx"
     sysex.write_frames(str(source), [sysex.bank_frame("combination", [bytes(combo)])])
-    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    store = Favorites(str(tmp_path / "fav.db"))
+    store.add("C", 99, name="Old C99")
+    app = X5dedApp(device, catalog=cat.empty(), favorites=store, allow_write=True)
     async with app.run_test() as pilot:
         await pilot.pause()
         app.action_import_library()
@@ -445,6 +451,7 @@ async def test_selected_combination_import_updates_name_without_r(
         app.screen.dismiss(True)
         await _settle(pilot, 40)
         assert app.catalog.display_name("C", 99) == "ImportedC"
+        assert 99 not in store.keys_for_bank("C")
 
 
 async def test_init_bank_shows_progress_screen(tmp_path, monkeypatch):

@@ -396,7 +396,8 @@ What is shipped:
   plan. The write gate and a confirmation are required. A destination bank is
   backed up once before the first record is written, and every record is read
   back and verified by the bridge. Imported names are shown immediately,
-  without a separate `r` read.
+  without a separate `r` read. Active favourite marks on overwritten slots
+  are cleared; their annotations remain dormant and return when re-favourited.
   When a file contains both Combinations and programs, importing Combinations
   asks whether to import the referenced Bank A programs too. Only the
   referenced programs are selected. A second choice keeps their source slots
@@ -425,8 +426,10 @@ What is shipped:
   template is found in the selected bank if present; otherwise x5ded asks
   for a `.syx`/`.sqs` file containing one. The selected bank is backed up
   first, a progress window reports n/100 while every record is written with
-  read-back, and each successful slot gets an undo entry. Initialising Bank A
-  also warns when a Combination uses any of the programs being replaced. `x5cli init-bank --bank A|C
+  read-back, and each successful slot gets an undo entry. Active favourite
+  marks on replaced slots are cleared; their tags and notes stay dormant and
+  return if the slot is favourited again. Initialising Bank A also warns when
+  a Combination uses any of the programs being replaced. `x5cli init-bank --bank A|C
   --allow-write --yes` does the same; use `--template-file FILE` or
   `--template-slot N` to choose the template.
 - **Restore a JSON bank backup.** `x5cli restore <file> --allow-write` backs

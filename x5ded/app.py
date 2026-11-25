@@ -2125,6 +2125,29 @@ class X5dedApp(App):
         finally:
             self._exchange.release()
 
+    def _clear_plan_favorites(self, plan, *, only=None) -> int:
+        """Un-favourite slots whose stored content this plan replaced."""
+        if self.favorites is None:
+            return 0
+        cleared = 0
+        for step in plan.steps:
+            key = (step.kind, step.target)
+            if only is not None and key not in only:
+                continue
+            bank_id = "A" if step.kind == "program" else "C"
+            if self.favorites.remove(bank_id, step.target):
+                cleared += 1
+        return cleared
+
+    def _clear_bank_favorites(self, bank_id: str) -> int:
+        if self.favorites is None:
+            return 0
+        cleared = 0
+        for number in list(self.favorites.keys_for_bank(bank_id)):
+            if self.favorites.remove(bank_id, number):
+                cleared += 1
+        return cleared
+
     def _apply_plan_names(self, plan, *, only=None) -> None:
         """Show imported names immediately, without a fresh bank read."""
         if self.catalog is None:
@@ -2150,9 +2173,13 @@ class X5dedApp(App):
             mode = m.Mode.PROGRAM if kind == "program" else m.Mode.COMBINATION
             self._record_write(kind, target, original, mode=mode)
         self._apply_plan_names(plan)
+        cleared = self._clear_plan_favorites(plan)
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in backups.items())
-        self.notify_status(f"imported {count} record(s); backups: {backup_str}")
+        msg = f"imported {count} record(s); backups: {backup_str}"
+        if cleared:
+            msg += f"; cleared {cleared} favourite mark(s)"
+        self.notify_status(msg)
 
     def _import_failed(self, plan, exc, backups, originals) -> None:
         from x5 import messages as m
@@ -2163,9 +2190,14 @@ class X5dedApp(App):
         self._apply_plan_names(
             plan, only={(kind, target) for kind, target, _ in originals}
         )
+        cleared = self._clear_plan_favorites(
+            plan, only={(kind, target) for kind, target, _ in originals}
+        )
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in (backups or {}).items())
         msg = f"import failed at step {len(originals) + 1}: {exc}"
+        if cleared:
+            msg += f"; cleared {cleared} favourite mark(s)"
         if backup_str:
             msg += f"; backups: {backup_str}"
         self.notify_status(msg, refused=True)
@@ -2330,9 +2362,12 @@ class X5dedApp(App):
             mode = m.Mode.PROGRAM if kind == "program" else m.Mode.COMBINATION
             self._record_write(kind, target, original, mode=mode)
         self._apply_plan_names(plan)
+        cleared = self._clear_plan_favorites(plan)
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in backups.items())
         msg = f"restored {count} record(s); backups: {backup_str}"
+        if cleared:
+            msg += f"; cleared {cleared} favourite mark(s)"
         if multi_messages:
             msg += "; " + "; ".join(multi_messages)
         if global_warn:
@@ -2348,9 +2383,14 @@ class X5dedApp(App):
         self._apply_plan_names(
             plan, only={(kind, target) for kind, target, _ in originals}
         )
+        cleared = self._clear_plan_favorites(
+            plan, only={(kind, target) for kind, target, _ in originals}
+        )
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in (backups or {}).items())
         msg = f"restore failed at step {len(originals) + 1}: {exc}"
+        if cleared:
+            msg += f"; cleared {cleared} favourite mark(s)"
         if backup_str:
             msg += f"; backups: {backup_str}"
         self.notify_status(msg, refused=True)
@@ -2561,13 +2601,15 @@ class X5dedApp(App):
         for kind, target, original in originals:
             self._record_write(kind, target, original, mode=mode)
         self._apply_plan_names(plan)
+        cleared = self._clear_bank_favorites(bank_id)
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in backups.items())
         label = self._init_label(bank_id)
         noun = "programs" if bank_id == "A" else "combinations"
-        self.notify_status(
-            f"initialised {len(originals)} {label} {noun}; backups: {backup_str}"
-        )
+        msg = f"initialised {len(originals)} {label} {noun}; backups: {backup_str}"
+        if cleared:
+            msg += f"; cleared {cleared} favourite mark(s)"
+        self.notify_status(msg)
 
     def _init_failed(self, plan, exc, backups, originals) -> None:
         if isinstance(self.screen, TransferProgressScreen):
@@ -2580,9 +2622,14 @@ class X5dedApp(App):
         self._apply_plan_names(
             plan, only={(kind, target) for kind, target, _ in originals}
         )
+        cleared = self._clear_plan_favorites(
+            plan, only={(kind, target) for kind, target, _ in originals}
+        )
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in (backups or {}).items())
         msg = f"init failed at step {len(originals) + 1}: {exc}"
+        if cleared:
+            msg += f"; cleared {cleared} favourite mark(s)"
         if backup_str:
             msg += f"; backups: {backup_str}"
         self.notify_status(msg, refused=True)

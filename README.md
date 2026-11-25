@@ -391,7 +391,8 @@ What is shipped:
 - **Import.** Press `I`, choose a `.syx` or `.sqs` file, then choose a whole
   source bank, selected records, or append to the trailing free slots.
   Selected import opens a mapping window: source records on the left, target
-  slots on the right. `a` assigns the current source to the current target,
+  slots on the right. The file browser remembers its last folder across
+  repeated `I` calls and across restarts. `a` assigns the current source to the current target,
   `u` removes it, `tab` switches panes, and `i` imports all assignments in one
   plan. The write gate and a confirmation are required. A destination bank is
   backed up once before the first record is written, and every record is read

@@ -230,6 +230,9 @@ class X5dedApp(App):
     DataTable { height: 1fr; }
     #detail { height: 3; padding: 0 1; border-top: solid $panel; }
     #status { height: 1; background: $boost; color: $text; padding: 0 1; }
+    #status.refused {
+        background: $error 30%; color: $text; text-style: bold;
+    }
     """
 
     BINDINGS = [
@@ -1008,7 +1011,12 @@ class X5dedApp(App):
 
     def notify_status(self, message: str, *, refused: bool = False) -> None:
         prefix = "[b]refused[/b] · " if refused else ""
-        self.query_one("#status", Static).update(prefix + message)
+        status = self.query_one("#status", Static)
+        status.update(prefix + message)
+        if refused:
+            status.add_class("refused")
+        else:
+            status.remove_class("refused")
 
     # --- navigation ---------------------------------------------------------
 

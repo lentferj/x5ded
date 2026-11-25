@@ -13,6 +13,7 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Label, ProgressBar, Static
 
+from x5 import config as cfg
 from x5 import messages as m
 from x5 import sysex
 
@@ -63,6 +64,29 @@ class FilePickerScreen(ModalScreen[str | None]):
     def folder(self) -> str:
         return self._path
 
+    @property
+    def _ui_state_path(self) -> str | None:
+        """The injected config path, or None in tests and demo runs."""
+        return getattr(self.app, "_config_path", None)
+
+    def _start_path(self) -> str:
+        if self._asked is not None:
+            return self._asked
+        remembered = cfg.load_ui_str("import.folder", self._ui_state_path)
+        home = os.path.expanduser("~")
+        if not remembered:
+            return home
+        if os.path.isdir(remembered) and os.access(remembered, os.R_OK):
+            return remembered
+        self._notice = f"{remembered} is gone or unreadable; showing your home folder"
+        return home
+
+    def _save_folder(self) -> None:
+        path = self._ui_state_path
+        if path is None:
+            return
+        cfg.save_ui_state("import.folder", self._path, path)
+
     def compose(self) -> ComposeResult:
         with Vertical(id="picker-dialog"):
             yield Label("", id="picker-title")
@@ -78,8 +102,7 @@ class FilePickerScreen(ModalScreen[str | None]):
             )
 
     def on_mount(self) -> None:
-        if self._asked is None:
-            self._path = os.path.expanduser("~")
+        self._path = self._start_path()
         self._populate()
         self.query_one("#picker-table", DataTable).focus()
 
@@ -146,6 +169,7 @@ class FilePickerScreen(ModalScreen[str | None]):
         )
 
     def action_cancel(self) -> None:
+        self._save_folder()
         self.dismiss(None)
 
     def action_choose(self) -> None:
@@ -158,9 +182,11 @@ class FilePickerScreen(ModalScreen[str | None]):
             self._path = os.path.join(self._path, name)
             self._filtering = False
             self._filter = ""
+            self._save_folder()
             self._populate()
             return
         chosen = os.path.join(self._path, name)
+        self._save_folder()
         self.dismiss(chosen)
 
     def action_parent(self) -> None:
@@ -178,12 +204,14 @@ class FilePickerScreen(ModalScreen[str | None]):
         self._path = parent
         self._filtering = False
         self._filter = ""
+        self._save_folder()
         self._populate()
 
     def action_home(self) -> None:
         self._path = os.path.expanduser("~")
         self._filtering = False
         self._filter = ""
+        self._save_folder()
         self._populate()
 
     def action_filter(self) -> None:

@@ -62,11 +62,13 @@ __all__ = [
     "load_device_id",
     "load_last_port",
     "load_scan_offer_dismissed",
+    "load_ui_str",
     "migrate_legacy_config",
     "save_channel",
     "save_device_id",
     "save_last_port",
     "save_scan_offer_dismissed",
+    "save_ui_state",
     "update",
 ]
 
@@ -110,3 +112,17 @@ def load_scan_offer_dismissed(path: str | None = None) -> bool:
 def save_scan_offer_dismissed(value: bool, path: str | None = None) -> None:
     """Remember the scan offer's "don't ask again" answer."""
     _settings.save_ui_state("scan.offer_dismissed", value, path)
+
+
+def load_ui_str(
+    key: str, path: str | None = None, *, default: str | None = None
+) -> str | None:
+    """Read one namespaced UI-state string from the config cache."""
+    return _settings.load_ui_str(key, path, default=default)
+
+
+def save_ui_state(
+    key: str, value: str | int | float | bool | None, path: str | None = None
+) -> None:
+    """Write one namespaced UI-state scalar, or forget it with ``None``."""
+    _settings.save_ui_state(key, value, path)

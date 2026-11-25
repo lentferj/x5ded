@@ -2480,3 +2480,15 @@ class TestParameters:
             await _settle(pilot)
 
         assert device.writes == []
+
+
+async def test_refused_status_uses_the_alarm_class():
+    app = X5dedApp(DemoDevice(), catalog=cat.empty())
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.notify_status("write gate is locked", refused=True)
+        status = app.query_one("#status", Static)
+        assert status.has_class("refused")
+        assert "refused" in str(status.content).lower()
+        app.notify_status("ready")
+        assert not status.has_class("refused")

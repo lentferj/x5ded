@@ -2,7 +2,7 @@ import os
 
 import pytest
 from textual.app import App, ComposeResult
-from textual.widgets import Static
+from textual.widgets import DataTable, Static
 
 from x5ded.transferui import FilePickerScreen, TransferProgressScreen
 
@@ -74,3 +74,38 @@ async def test_progress_screen_shows_count():
         )
         assert "3/10" in str(screen.query_one("#transfer-count", Static).content)
         assert screen.query_one(ProgressBar).progress == 3
+
+
+@pytest.mark.asyncio
+async def test_picker_remembers_the_last_folder(tmp_path):
+    config_path = str(tmp_path / "config.toml")
+    first = tmp_path / "first"
+    first.mkdir()
+    sub = first / "sub"
+    sub.mkdir()
+    (sub / "a.syx").write_bytes(b"\x00")
+
+    app = PickerApp()
+    app._config_path = config_path
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.push_screen(FilePickerScreen(path=str(first)))
+        await pilot.pause()
+        screen = app.screen
+        table = screen.query_one("#picker-table", DataTable)
+        table.focus()
+        table.move_cursor(row=screen._rows.index((True, "sub")))
+        await pilot.pause()
+        screen.action_choose()
+        await pilot.pause()
+        assert screen.folder == str(sub)
+        await pilot.press("escape")
+        await pilot.pause()
+
+    second = PickerApp()
+    second._config_path = config_path
+    async with second.run_test() as pilot:
+        await pilot.pause()
+        second.push_screen(FilePickerScreen())
+        await pilot.pause()
+        assert second.screen.folder == str(sub)

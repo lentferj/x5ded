@@ -41,6 +41,13 @@ the raw one, so a rename changes the latter only. :func:`fx_bytes` returns
 the effect block itself, which is what separates a full duplicate from an
 FX-only one.
 
+The duplicate layer sits on those fingerprints. :meth:`SyxLibrary.find_matches`
+classifies an incoming record against the active stored rows as a full
+duplicate or an FX-only one and says when the names differ;
+:meth:`SyxLibrary.discard` can fold a discarded row's annotations into a
+survivor before deleting it; and :meth:`SyxLibrary.duplicate_groups` scans
+stored content with the same tiers and the plan's best-row order.
+
 The file lives beside ``favorites.db`` in the per-platform data directory
 and is safe to use from the app's main thread and its import worker: one
 connection, one lock, and every result fetched inside it.
@@ -71,6 +78,7 @@ __all__ = [
     "SCHEMA_VERSION",
     "DuplicateGroup",
     "SyxLibrary",
+    "SyxMatch",
     "SyxRecord",
     "default_path",
     "full_digest",
@@ -250,6 +258,21 @@ class SyxRecord:
 
 
 @dataclass(frozen=True)
+class SyxMatch:
+    """One stored row that duplicates an incoming record, and how closely.
+
+    ``tier`` is ``"full"`` when the sound and the effect block both match and
+    ``"fx-only"`` when only the sound does. ``names_differ`` is the extra
+    warning the plan attaches to a full hit whose name is not the incoming
+    record's; a name is never a reason to call two sounds different.
+    """
+
+    row: SyxRecord
+    tier: str
+    names_differ: bool
+
+
+@dataclass(frozen=True)
 class DuplicateGroup:
     """Rows sharing one kind and sound fingerprint, and their survivor.
 
@@ -263,6 +286,21 @@ class DuplicateGroup:
     digest: str
     best: SyxRecord
     others: tuple[SyxRecord, ...]
+
+    def with_tiers(self) -> tuple[tuple[SyxRecord, str], ...]:
+        """Every row with its tier against ``best``, the survivor first.
+
+        The survivor is a full duplicate of itself by definition; every other
+        row is classified against it exactly as
+        :meth:`SyxLibrary.find_matches` classifies an incoming record. The
+        pairs keep ``others``' id order, so the ``--report`` shape is the
+        same on every scan.
+        """
+        pairs = [(self.best, "full")]
+        pairs.extend(
+            (row, _tier(self.best.record, row.record, self.kind)) for row in self.others
+        )
+        return tuple(pairs)
 
 
 class _LockedConnection:
@@ -424,10 +462,42 @@ class SyxLibrary:
             raise RuntimeError("sysex library lost the row it just wrote")
         return int(row["id"])
 
-    def discard(self, record_id: int) -> None:
-        """Delete one row outright; a missing id is named in a ``KeyError``."""
+    def discard(self, record_id: int, *, merge_into: int | None = None) -> None:
+        """Delete one row, optionally folding its annotations into a survivor.
+
+        Without ``merge_into`` this is the hard delete: the row is gone, and a
+        missing id is a :class:`KeyError` as before. With a survivor id the
+        survivor keeps the higher rating, is a favourite if either row was,
+        and takes the discarded row's tags, note and earlier ``imported_at``
+        only where it has none of its own. Tags are never concatenated: the
+        survivor's list, when it has one, is the list. Merging a row into
+        itself, or naming a row that is not there, is a :class:`ValueError`
+        that names the id, and nothing is deleted.
+        """
+        if merge_into is not None and merge_into == record_id:
+            raise ValueError(
+                f"cannot merge record {record_id} into itself; "
+                f"that would discard the row it merges into"
+            )
         with self._db.transaction():
-            self._require(record_id)
+            if merge_into is None:
+                self._require(record_id)
+                self._db.execute("DELETE FROM records WHERE id = ?", (record_id,))
+                return
+            doomed = self._row_or_refuse(record_id)
+            survivor = self._row_or_refuse(merge_into)
+            self._db.execute(
+                "UPDATE records SET rating = ?, favourite = ?, tags = ?, "
+                "note = ?, imported_at = ? WHERE id = ?",
+                (
+                    max(survivor.rating, doomed.rating),
+                    1 if survivor.favourite or doomed.favourite else 0,
+                    survivor.tags or doomed.tags,
+                    survivor.note or doomed.note,
+                    min(survivor.imported_at, doomed.imported_at),
+                    survivor.id,
+                ),
+            )
             self._db.execute("DELETE FROM records WHERE id = ?", (record_id,))
 
     # --- reading ----------------------------------------------------------
@@ -440,6 +510,38 @@ class SyxLibrary:
             (record_id,),
         )
         return None if row is None else _record(row)
+
+    def find_matches(self, record: bytes | Sequence[int], kind: str) -> list[SyxMatch]:
+        """Active rows of ``kind`` that are the same sound as ``record``.
+
+        The tier is ``"full"`` when the effect block matches too and
+        ``"fx-only"`` when only the sound does. The incoming name is derived
+        from the record the way :meth:`insert_record` derives it -- trailing
+        spaces only, so the instrument's leading centring is kept -- and
+        compared as stored: a row whose name differs is still a full duplicate
+        when the sound and FX match, and ``names_differ`` says so. Rows of
+        another kind, and rows hidden with :meth:`set_active`, are never
+        matches. Matches come back by id.
+        """
+        data = _record_bytes(record, kind)
+        name = m.decode_name(data[: m.NAME_LEN])
+        rows = self._db.rows(
+            # The column list is a module constant; kind and digest are values.
+            f"SELECT {_COLUMNS} FROM records "  # noqa: S608
+            "WHERE kind = ? AND sound_digest = ? AND active = 1 ORDER BY id",
+            (kind, sound_digest(data, kind)),
+        )
+        matches: list[SyxMatch] = []
+        for row in rows:
+            stored = _record(row)
+            matches.append(
+                SyxMatch(
+                    row=stored,
+                    tier=_tier(data, stored.record, kind),
+                    names_differ=name != stored.name,
+                )
+            )
+        return matches
 
     def list_records(  # noqa: PLR0913 -- one keyword per filter is the API
         self,
@@ -622,6 +724,13 @@ class SyxLibrary:
         )
         self._db.commit()
 
+    def _row_or_refuse(self, record_id: int) -> SyxRecord:
+        """One row for a merge, refused by id when it is not there."""
+        stored = self.get(record_id)
+        if stored is None:
+            raise ValueError(f"no library record with id {record_id}")
+        return stored
+
     def _require(self, record_id: int) -> sqlite3.Row:
         row = self._db.execute(
             "SELECT id, favourite FROM records WHERE id = ?", (record_id,)
@@ -727,6 +836,17 @@ def _survivor_key(row: SyxRecord) -> tuple[int, bool, float, int]:
     two fields are the plan's deterministic tiebreaks.
     """
     return (-row.rating, not row.favourite, row.imported_at, row.id)
+
+
+def _tier(record: bytes, stored: bytes, kind: str) -> str:
+    """``"full"`` when the effect blocks match, ``"fx-only"`` when not.
+
+    Callers have already established that the two records share a sound
+    digest; this compares only the effect block that digest masks.
+    """
+    if fx_bytes(record, kind) == fx_bytes(stored, kind):
+        return "full"
+    return "fx-only"
 
 
 def default_path() -> str:

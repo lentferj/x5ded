@@ -96,6 +96,7 @@ def test_the_legend_matches_the_family() -> None:
             "e export",
             "B full backup",
             "I import",
+            "L library",
             "R restore full",
             "N init bank",
         ),

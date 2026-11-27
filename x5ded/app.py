@@ -165,6 +165,7 @@ KEY_HINTS = (
     "e export",
     "B full backup",
     "I import",
+    "L library",
     "R restore full",
     "N init bank",
     "i device",
@@ -257,6 +258,7 @@ class X5dedApp(App):
         Binding("e", "export", "Export"),
         Binding("B", "full_backup", "Full backup"),
         Binding("I", "import_library", "Import"),
+        Binding("L", "open_library", "Library"),
         Binding("R", "restore_full", "Restore full"),
         Binding("N", "init_bank", "Init bank"),
         Binding("question_mark", "help", "Help"),
@@ -277,6 +279,7 @@ class X5dedApp(App):
         *,
         catalog=None,
         favorites=None,
+        library=None,
         config_path: Optional[str] = None,
         live_path: Optional[str] = None,
         allow_write: bool = False,
@@ -287,6 +290,8 @@ class X5dedApp(App):
         #: Injected, never opened here, so a test cannot write into the
         #: user's real database.
         self.favorites = favorites
+        #: Injected library store/path/None. Coerced by the library screen.
+        self.library = library
         #: Where the send channel is remembered. Injected and None
         #: in tests, so a test cannot drop a config into the
         #: working directory.
@@ -1255,6 +1260,23 @@ class X5dedApp(App):
 
     def action_help(self) -> None:
         self.push_screen(ReportScreen("x5ded", f"{build_line()}\n\n{_HELP}"))
+
+    def action_open_library(self) -> None:
+        """Open the persistent sysex library browser."""
+        from x5ded.library import LibraryScreen
+
+        self.push_screen(
+            LibraryScreen(
+                library=self.library,
+                favorites=self.favorites,
+                write_gate=self._write_gate,
+                ui_state_path=self._config_path,
+                device=self.device,
+                exchange=self._exchange,
+                busy_gate=self._busy_gate,
+                is_busy=lambda: self._busy,
+            )
+        )
 
     def action_toggle_write_gate(self) -> None:
         self._write_gate.toggle()

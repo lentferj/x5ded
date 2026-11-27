@@ -276,3 +276,4 @@ A final regression pass repeats this before the review phase.
   18 skipped** (`pytest -q`, ~5 min). The kickoff re-records it on
   `sysex-db` before T1.
 - 2026-11-27 — T1 library store: model `opencode/deepseek-v4.1-flash-free`. tests/test_syxdb.py 66 passed; ruff/format/mypy clean; full suite **687 passed, 18 skipped** (baseline 621/18 held). sound_digest is the authorised raw-record placeholder; T2 replaces the mask. Status: done.
+- 2026-11-27 — T2 fingerprints: model `opencode/deepseek-v4.1-flash-free`. Name mask = first m.NAME_LEN (10) bytes of the record; FX mask = the 29-byte effect block at effects.block_offset(kind) (135 program / 11 combination), derived, no hardcoded offsets; tests/test_syxdb_fingerprint.py 23 passed (exhaustive masked-region byte walk included); ruff/format/mypy clean; T1+T2 89 passed. full_digest keeps the raw-record form (no kind argument). Status: done.

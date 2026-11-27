@@ -33,10 +33,13 @@ a centred name keeps its leading spaces. Two imported records may honestly
 share a name, so :meth:`SyxLibrary.display_names` adds a ``#n`` suffix at
 render time only, and the real name is what reaches the unit.
 
-The sound fingerprint's name-and-FX mask belongs to the fingerprint layer;
-until it lands, :func:`sound_digest` hashes the validated record itself so
-the column contract is fixed from the first insert. :func:`full_digest` is
-already the content identity over the raw record.
+The sound fingerprint clears two regions before hashing: the first
+:data:`x5.messages.NAME_LEN` bytes, which hold the name in both kinds, and
+the 29-byte common effect block at :func:`x5.effects.block_offset`.
+:func:`sound_digest` hashes that masked record; :func:`full_digest` hashes
+the raw one, so a rename changes the latter only. :func:`fx_bytes` returns
+the effect block itself, which is what separates a full duplicate from an
+FX-only one.
 
 The file lives beside ``favorites.db`` in the per-platform data directory
 and is safe to use from the app's main thread and its import worker: one
@@ -55,13 +58,15 @@ import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
-from x5 import dumps
+from x5 import dumps, effects
 from x5 import favorites as favs
 from x5 import messages as m
 
 __all__ = [
     "COMBINATION",
     "DB_NAME",
+    "NAME_MASK_BYTES",
+    "NAME_MASK_START",
     "PROGRAM",
     "SCHEMA_VERSION",
     "DuplicateGroup",
@@ -69,6 +74,8 @@ __all__ = [
     "SyxRecord",
     "default_path",
     "full_digest",
+    "fx_bytes",
+    "masked_sound",
     "sound_digest",
 ]
 
@@ -136,22 +143,84 @@ _ORDERS = {
 
 
 # --- fingerprints ------------------------------------------------------------
+#
+# The sound fingerprint clears two regions of the record and hashes the rest.
+#
+# The **name** is the first :data:`x5.messages.NAME_LEN` bytes of either kind:
+# :func:`x5.dumps.program_name` reads ``record[:m.NAME_LEN]``, and the record
+# layout puts the name first for programs and combinations alike. Clearing it
+# makes a rename the same sound.
+#
+# The **effect block** is the common 29-byte block from ``docs/EFFECTS.md``
+# (the manual's page 181, "11 EFFECT PARAMETER"), placed by
+# :func:`x5.effects.block_offset`: 135 in a program and 11 in a combination.
+# Its width is :data:`x5.effects.EFFECT_BLOCK_SIZE`. Clearing it makes two
+# records that sound alike but carry different FX an FX-only duplicate rather
+# than a different sound.
+#
+# Both regions are derived from the modules that own them. Nothing here
+# repeats an offset or a size as a literal, so a corrected layout moves the
+# mask with it.
+
+#: First byte of the name field. Both kinds carry the name first, which is
+#: what :func:`x5.dumps.program_name` reads.
+NAME_MASK_START = 0
+
+#: Bytes the name occupies, from :data:`x5.messages.NAME_LEN`.
+NAME_MASK_BYTES = m.NAME_LEN
+
+
+def masked_sound(record: bytes | Sequence[int], kind: str) -> bytes:
+    """The record with its name and effect block cleared to zero.
+
+    The two regions come from the modules that own them: the name from
+    :data:`x5.messages.NAME_LEN` and the effect block from
+    :func:`x5.effects.block_offset` plus :data:`x5.effects.EFFECT_BLOCK_SIZE`
+    (``docs/EFFECTS.md``). The record is validated against its kind first, so
+    a wrong-sized one is refused exactly as the import path refuses it.
+    """
+    data = bytearray(_record_bytes(record, kind))
+    for start, stop in _mask_ranges(kind):
+        data[start:stop] = bytes(stop - start)
+    return bytes(data)
 
 
 def sound_digest(record: bytes | Sequence[int], kind: str) -> str:
-    """The sound fingerprint of one record of ``kind``.
+    """SHA-256 hex over :func:`masked_sound` for one record of ``kind``.
 
-    The name-and-FX mask belongs to the fingerprint layer; until it lands,
-    this hashes the validated record itself. The signature and the stored
-    column do not change when the mask arrives, so rows written now keep
-    their contract.
+    Two records differing only in their name or their effect block share this
+    digest; together with ``kind`` it is the duplicate checker's grouping
+    key. Nothing is truncated, and a wrong-sized record is refused.
     """
-    return hashlib.sha256(_record_bytes(record, kind)).hexdigest()
+    return hashlib.sha256(masked_sound(record, kind)).hexdigest()
 
 
 def full_digest(record: bytes | Sequence[int]) -> str:
     """The full-content fingerprint: SHA-256 hex over the raw record."""
     return hashlib.sha256(bytes(record)).hexdigest()
+
+
+def fx_bytes(record: bytes | Sequence[int], kind: str) -> bytes:
+    """The 29-byte common effect block of one record of ``kind``.
+
+    The block starts at :func:`x5.effects.block_offset` (``docs/EFFECTS.md``:
+    135 in a program, 11 in a combination) and is
+    :data:`x5.effects.EFFECT_BLOCK_SIZE` bytes wide. Two records with equal
+    :func:`sound_digest` are a full duplicate when these bytes match and an
+    FX-only one when they differ.
+    """
+    data = _record_bytes(record, kind)
+    start = effects.block_offset(kind)
+    return data[start : start + effects.EFFECT_BLOCK_SIZE]
+
+
+def _mask_ranges(kind: str) -> tuple[tuple[int, int], ...]:
+    """The half-open byte ranges :func:`masked_sound` clears for ``kind``."""
+    start = effects.block_offset(kind)
+    return (
+        (NAME_MASK_START, NAME_MASK_START + NAME_MASK_BYTES),
+        (start, start + effects.EFFECT_BLOCK_SIZE),
+    )
 
 
 # --- rows --------------------------------------------------------------------

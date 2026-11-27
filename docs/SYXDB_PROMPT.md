@@ -275,3 +275,4 @@ A final regression pass repeats this before the review phase.
   (`combo-import-warning` tip, measured 2026-11-27): **621 passed,
   18 skipped** (`pytest -q`, ~5 min). The kickoff re-records it on
   `sysex-db` before T1.
+- 2026-11-27 — T1 library store: model `opencode/deepseek-v4.1-flash-free`. tests/test_syxdb.py 66 passed; ruff/format/mypy clean; full suite **687 passed, 18 skipped** (baseline 621/18 held). sound_digest is the authorised raw-record placeholder; T2 replaces the mask. Status: done.

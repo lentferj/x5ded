@@ -27,7 +27,7 @@ import contextlib
 import dataclasses
 import os
 import sys
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Sequence
 
 from vinsynlib import cli, midi, render
 from vinsynlib import favorites as vfav
@@ -1536,6 +1536,259 @@ def _cmd_db_capture(device, args) -> int:
     return 1 if failed else 0
 
 
+def _build_source_bank(rows, kind: str) -> sysex.SourceBank:
+    function = (
+        m.Function.PROGRAM_DUMP
+        if kind == "program"
+        else m.Function.COMBINATION_PARAMETER_DUMP
+    )
+    records = tuple(
+        sysex.LibraryRecord(
+            function=function,
+            kind=kind,
+            slot=None,
+            record=bytes(row.record),
+            source=row.name,
+        )
+        for row in rows
+    )
+    return sysex.SourceBank(
+        index=0, kind=kind, label="library selection", records=records
+    )
+
+
+def _cmd_db_send(device, args) -> int:  # noqa: C901, PLR0912, PLR0915
+    append = bool(getattr(args, "append", False))
+    program_tokens = list(getattr(args, "program", None) or [])
+    combination_tokens = list(getattr(args, "combination", None) or [])
+
+    parsed_programs: list[tuple[int, int]] = []
+    for token in program_tokens:
+        if "=" not in token:
+            raise ValueError(f"--program wants ID=DST, got {token!r}")
+        left, _, right = token.partition("=")
+        try:
+            src_id = int(left)
+        except ValueError as exc:
+            raise ValueError(f"--program id {left!r} is not a number") from exc
+        try:
+            dst = int(right)
+        except ValueError as exc:
+            raise ValueError(
+                f"--program destination {right!r} is not a number"
+            ) from exc
+        if not 0 <= dst <= 99:
+            raise ValueError(f"destination slot is 0-99, got {dst}")
+        parsed_programs.append((src_id, dst))
+
+    parsed_combinations: list[tuple[int, int]] = []
+    for token in combination_tokens:
+        if "=" not in token:
+            raise ValueError(f"--combination wants ID=DST, got {token!r}")
+        left, _, right = token.partition("=")
+        try:
+            src_id = int(left)
+        except ValueError as exc:
+            raise ValueError(f"--combination id {left!r} is not a number") from exc
+        try:
+            dst = int(right)
+        except ValueError as exc:
+            raise ValueError(
+                f"--combination destination {right!r} is not a number"
+            ) from exc
+        if not 0 <= dst <= 99:
+            raise ValueError(f"destination slot is 0-99, got {dst}")
+        parsed_combinations.append((src_id, dst))
+
+    if append and (parsed_programs or parsed_combinations):
+        raise ValueError("--append cannot be combined with --program/--combination")
+    if getattr(args, "cut", False) and not append:
+        raise ValueError("--cut only means something with --append")
+    if not append and not parsed_programs and not parsed_combinations:
+        raise ValueError("nothing selected; nothing sent")
+
+    at_least = (
+        None
+        if getattr(args, "rating_at_least", None) is None
+        else _rating_stars(args.rating_at_least, "--rating-at-least")
+    )
+    exactly = (
+        None
+        if getattr(args, "rating_exactly", None) is None
+        else _rating_stars(args.rating_exactly, "--rating-exactly")
+    )
+    try:
+        fav_choice = _favourite_choice(args)
+    except ValueError as exc:
+        raise SystemExit(f"error: {exc}") from None
+
+    kind_filter = getattr(args, "kind", None)
+    search = getattr(args, "search", None)
+    dry_run = bool(getattr(args, "dry_run", False))
+
+    with _library_store(args, create=not dry_run) as library:
+        all_rows = library.list_records(order="id", inactive=False)
+        filtered_rows = library.list_records(
+            kind=kind_filter,
+            search=search,
+            favourites=fav_choice,
+            rating_equal=exactly,
+            rating_at_least=at_least,
+            order="id",
+            inactive=False,
+        )
+        all_by_id = {row.id: row for row in all_rows}
+        any_filter = (
+            search is not None
+            or fav_choice is not None
+            or at_least is not None
+            or exactly is not None
+            or kind_filter is not None
+        )
+        candidate_rows = filtered_rows if any_filter else all_rows
+
+        if append and not candidate_rows:
+            raise ValueError("nothing selected; nothing sent")
+
+        by_kind: dict[str, list] = {}
+        for row in candidate_rows:
+            by_kind.setdefault(row.kind, []).append(row)
+
+        banks_list: list[sysex.SourceBank] = []
+        id_to_index_by_kind: dict[str, dict[int, int]] = {}
+        for kind in ("program", "combination"):
+            rows_k = by_kind.get(kind, [])
+            if not rows_k:
+                continue
+            banks_list.append(_build_source_bank(rows_k, kind))
+            id_to_index_by_kind[kind] = {
+                row.id: index for index, row in enumerate(rows_k)
+            }
+
+        if append:
+            # duplicate targets are not applicable; plan_append handles slots
+            if dry_run and device is None:
+                print(f"library: {len(candidate_rows)} record(s) selected")
+                print("dry run: no device access")
+                return 0
+            if device is None:
+                device = _build_device(args)
+            dest_records: dict[str, Sequence[bytes]] = {}
+            for bank in banks_list:
+                dest_id = importing.destination_bank(bank.kind)
+                if dest_id not in dest_records:
+                    dest_records[dest_id] = _read_dest_records(device, dest_id)
+            library_obj = sysex.Library(
+                banks=tuple(banks_list),
+                global_payload=None,
+                multi_setup=None,
+                multi_exp=None,
+                foreign=0,
+                skipped=0,
+            )
+            try:
+                plan = importing.plan_append(
+                    library_obj, dest_records, cut=getattr(args, "cut", False)
+                )
+            except ValueError as exc:
+                raise ValueError(str(exc)) from exc
+            for note in getattr(plan, "skipped", ()):
+                print(f"note: {note}", file=sys.stderr)
+        else:
+            token_map = {
+                "program": parsed_programs,
+                "combination": parsed_combinations,
+            }
+            # validate ids against filters
+            for kind, tokens in token_map.items():
+                for src_id, _dst in tokens:
+                    if src_id not in all_by_id:
+                        raise ValueError(f"no library record with id {src_id}")
+                    row = all_by_id[src_id]
+                    if row.kind != kind:
+                        raise ValueError(f"id {src_id} is a {row.kind}, not a {kind}")
+                    if src_id not in id_to_index_by_kind.get(kind, {}):
+                        raise ValueError(
+                            f"id {src_id} does not match the selection filters"
+                        )
+            # duplicate target check per kind
+            for _kind, tokens in token_map.items():
+                seen_dsts: set[int] = set()
+                for _src_id, dst in tokens:
+                    if dst in seen_dsts:
+                        raise ValueError(f"duplicate target {dst}")
+                    seen_dsts.add(dst)
+
+            plan_steps: list = []
+            for kind in ("program", "combination"):
+                tokens = token_map[kind]
+                if not tokens:
+                    continue
+                bank = next(b for b in banks_list if b.kind == kind)
+                id_to_index = id_to_index_by_kind[kind]
+                pairs = [(id_to_index[src_id], dst) for src_id, dst in tokens]
+                try:
+                    sub_plan = importing.plan_selected(bank, pairs)
+                except ValueError as exc:
+                    raise ValueError(str(exc)) from exc
+                plan_steps.extend(sub_plan.steps)
+            plan = importing.ImportPlan(
+                steps=tuple(plan_steps), skipped=(), overwrites=()
+            )
+
+        if not plan.steps:
+            raise ValueError("nothing selected; nothing sent")
+
+        if dry_run:
+            print(f"library: {len(candidate_rows)} record(s) selected")
+            print(plan.summary())
+            for step in plan.steps:
+                print(f"  {step.kind} {step.target:02d} <- {step.source_label}")
+            _print_overwrites(plan)
+            return 0
+
+        if not (getattr(args, "allow_write", False) and getattr(args, "yes", False)):
+            if device is not None:
+                plan = _fill_old_names(plan, device)
+                plan = _add_combination_warnings(plan, device)
+            print(plan.summary())
+            _print_warnings(plan)
+            _print_overwrites(plan)
+            print("pass --allow-write and --yes to write")
+            return 0
+
+        if device is None:
+            device = _build_device(args)
+
+        plan = _fill_old_names(plan, device)
+        plan = _add_combination_warnings(plan, device)
+        _print_warnings(plan)
+
+        dest_ids = {importing.destination_bank(s.kind) for s in plan.steps}
+        backups: dict[str, str] = {}
+        for d in dest_ids:
+            backups[d] = writeflow.backup_bank(device, d)
+
+        total = len(plan.steps)
+        for i, step in enumerate(plan.steps, start=1):
+            dest_id = importing.destination_bank(step.kind)
+            try:
+                if step.kind == "program":
+                    device.write_program_record(step.record, step.target)
+                else:
+                    device.write_combination_record(step.record, step.target)
+            except Exception as exc:
+                print(
+                    f"failed at step {i}/{total}: {exc}; backup at {backups[dest_id]}"
+                )
+                raise SystemExit(1) from None
+        print(
+            f"sent {total} record(s); backups: "
+            + ", ".join(f"{k}={v}" for k, v in backups.items())
+        )
+        return 0
+
+
 def _needs_device(args) -> bool:
     return args.command not in _OFFLINE
 
@@ -1577,6 +1830,7 @@ _COMMANDS: Dict[str, Callable] = {
     "db-note": _cmd_db_note,
     "db-dedupe": _cmd_db_dedupe,
     "db-capture": _cmd_db_capture,
+    "db-send": _cmd_db_send,
 }
 
 _OFFLINE = {
@@ -1961,6 +2215,49 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         ),
     )
 
+    # db-send — a write: needs the gate unless --dry-run.
+    sp_send = sub.add_parser(
+        "db-send",
+        help="send library records to the unit through the existing planner (write)",
+    )
+    sp_send.add_argument(
+        "--program",
+        action="append",
+        default=None,
+        metavar="ID=DST",
+        help="send library row ID to destination slot DST (0-99); repeatable",
+    )
+    sp_send.add_argument(
+        "--combination",
+        action="append",
+        default=None,
+        metavar="ID=DST",
+        help="send library row ID to destination slot DST (0-99); repeatable",
+    )
+    sp_send.add_argument(
+        "--append",
+        action="store_true",
+        default=False,
+        help="send the selected rows to trailing free slots",
+    )
+    sp_send.add_argument("--search", default=None, metavar="RE")
+    sp_send.add_argument("--kind", choices=["program", "combination"], default=None)
+    sp_send.add_argument("--favs", action="store_true", default=False)
+    sp_send.add_argument(
+        "--non-favs", dest="non_favs", action="store_true", default=False
+    )
+    sp_send.add_argument("--rating-at-least", type=int, default=None, metavar="0-5")
+    sp_send.add_argument("--rating-exactly", type=int, default=None, metavar="0-5")
+    sp_send.add_argument(
+        "--cut", action="store_true", default=False, help="drop what does not fit"
+    )
+    sp_send.add_argument("--dry-run", action="store_true", default=False)
+    sp_send.add_argument("--allow-write", action="store_true", default=False)
+    sp_send.add_argument("--yes", action="store_true", default=False)
+    sp_send.add_argument(
+        "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
+    )
+
     _add_fx_parsers(sub)
     return parser
 
@@ -2020,7 +2317,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     offline_restore = args.command == "restore-full" and not (
         getattr(args, "allow_write", False) and getattr(args, "yes", False)
     )
-    if args.command in _OFFLINE or offline_import or offline_restore:
+    offline_db_send = args.command == "db-send" and (
+        getattr(args, "dry_run", False)
+        or not (getattr(args, "allow_write", False) and getattr(args, "yes", False))
+    )
+    if args.command in _OFFLINE or offline_import or offline_restore or offline_db_send:
         try:
             handler(None, args)
         except (LookupError, ValueError, OSError) as exc:

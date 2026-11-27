@@ -1407,6 +1407,135 @@ def _cmd_db_dedupe(_device, args) -> int:
     return 0
 
 
+def _db_capture_banks(args) -> list[str]:
+    """Which banks a capture will read: the named one, or A then C.
+
+    Bank G is refused before any read. It cannot be dumped at all, so asking
+    the device for it would be inventing a request the instrument does not
+    offer; the refusal is named here as well as in ``read_bank_dump``.
+    """
+    bank_id = getattr(args, "bank", None)
+    if bank_id is None:
+        return ["A", "C"]
+    if bank_id == "G":
+        raise SystemExit(
+            "error: Bank G is read-only General MIDI with no dump request; "
+            "it is never captured"
+        )
+    if bank_id not in ("A", "C"):
+        raise SystemExit(f"error: capture banks are A and C, not {bank_id!r}")
+    return [bank_id]
+
+
+def _db_capture_annotations(
+    args, bank_ids: list[str]
+) -> dict[tuple[str, int], fav.Favorite]:
+    """The banks' favourite entries, read once before the device sweep.
+
+    Capture copies each slot's favourite, rating, tags and note into the row
+    it inserts; it does not link the two stores. A ``--demo`` run with no
+    explicit ``--favorites`` does not open the user's store at all -- the
+    demo's names are invented and must not be looked up as if they were real.
+    An absent store is not created just to find nothing in it.
+    """
+    if getattr(args, "demo", False) and getattr(args, "favorites", None) is None:
+        return {}
+    path = getattr(args, "favorites", None) or fav.default_path()
+    if path != ":memory:" and not os.path.exists(path):
+        return {}
+    favorites = fav.Favorites(path)
+    try:
+        found: dict[tuple[str, int], fav.Favorite] = {}
+        for bank_id in bank_ids:
+            for slot in favorites.keys_for_bank(bank_id):
+                entry = favorites.get(bank_id, slot)
+                if entry is not None:
+                    found[(bank_id, slot)] = entry
+        return found
+    finally:
+        favorites.close()
+
+
+def _cmd_db_capture(device, args) -> int:
+    """Read whole banks off the unit into the library. **A read, not a write.**
+
+    There is no per-slot request: one bank dump gives all 100 records, and a
+    refused dump (the known intermittent "data format error" included) is
+    named for the bank as a whole. The other bank is still read, and the exit
+    status says that something failed. Bank G is never asked for.
+
+    The duplicate policy is ``db-import``'s. A favourite slot carries its
+    annotations into the new row as a one-time copy; a duplicate that is
+    skipped keeps its original row and annotations untouched.
+    """
+    bank_ids = _db_capture_banks(args)
+    policy = getattr(args, "dupe_policy", None) or "warn"
+    annotations = _db_capture_annotations(args, bank_ids)
+    failed: list[str] = []
+    inserted = skipped_full = skipped_fx = warned = 0
+    with _library_store(args) as library:
+        for bank_id in bank_ids:
+            label = f"device {bank_id}"
+            kind = "program" if bank_id == "A" else "combination"
+            try:
+                dump = device.read_bank_dump(bank_id)
+            except Exception as exc:
+                # A refused dump leaves no invented bytes behind. Name the
+                # bank and keep going: the two reads are independent.
+                message = f"cannot read {label}: {exc}"
+                failed.append(message)
+                print(f"error: {message}", file=sys.stderr)
+                continue
+            records = list(dump.records)
+            print(f"{label}: {len(records)} {kind}(s) to capture")
+            for slot, record in enumerate(records):
+                name = m.decode_name(record[: m.NAME_LEN])
+                matches = (
+                    [] if policy == "bypass" else library.find_matches(record, kind)
+                )
+                skipped = _db_skip(matches, policy)
+                if skipped is not None:
+                    if skipped.tier == "full":
+                        skipped_full += 1
+                    else:
+                        skipped_fx += 1
+                    print(
+                        f"  {label} {slot:03d}  {name}  -> skip: "
+                        f"{_DUPE_TEXT[skipped.tier]} of row {skipped.row.id} "
+                        f'"{skipped.row.name}"'
+                    )
+                    continue
+                if policy == "warn":
+                    for match in matches:
+                        _db_warning(slot, name, match)
+                        warned += 1
+                entry = annotations.get((bank_id, slot))
+                row_id = library.insert_record(
+                    bytes(record),
+                    kind=kind,
+                    source_kind="device",
+                    source_path="",
+                    source_slot=slot,
+                    source_label=label,
+                    favourite=entry is not None,
+                    rating=0 if entry is None else entry.rating,
+                    tags="" if entry is None else entry.tags,
+                    note="" if entry is None else entry.note,
+                )
+                inserted += 1
+                print(f"  {label} {slot:03d}  {name}  -> row {row_id}")
+        held = library.count()
+    print(
+        f"\ndevice: inserted {inserted}, skipped {skipped_full} full "
+        f"duplicate(s), skipped {skipped_fx} same-sound hit(s), "
+        f"{warned} duplicate warning(s)"
+    )
+    if failed:
+        print(f"failed bank(s): {len(failed)}; see the named error line(s) above")
+    print(f"library now holds {held} record(s)")
+    return 1 if failed else 0
+
+
 def _needs_device(args) -> bool:
     return args.command not in _OFFLINE
 
@@ -1447,6 +1576,7 @@ _COMMANDS: Dict[str, Callable] = {
     "db-tag": _cmd_db_tag,
     "db-note": _cmd_db_note,
     "db-dedupe": _cmd_db_dedupe,
+    "db-capture": _cmd_db_capture,
 }
 
 _OFFLINE = {
@@ -1786,6 +1916,51 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
     )
 
+    # db-capture — a device read: no write gate, and not in _OFFLINE.
+    sp_cap = sub.add_parser(
+        "db-capture",
+        help="read Bank A/C off the unit into the sysex library (device read)",
+    )
+    sp_cap.add_argument(
+        "--bank",
+        choices=["A", "C"],
+        default=None,
+        help="bank to capture (default: both A and C)",
+    )
+    policy = sp_cap.add_mutually_exclusive_group()
+    policy.add_argument(
+        "--no-dupe-check",
+        dest="dupe_policy",
+        action="store_const",
+        const="bypass",
+        help="insert every record, with no duplicate check or warning",
+    )
+    policy.add_argument(
+        "--discard-full",
+        dest="dupe_policy",
+        action="store_const",
+        const="discard-full",
+        help="silently skip 100%% duplicates (sound and FX identical)",
+    )
+    policy.add_argument(
+        "--discard-sound",
+        dest="dupe_policy",
+        action="store_const",
+        const="discard-sound",
+        help="silently skip every same-sound hit, FX differences included",
+    )
+    sp_cap.add_argument(
+        "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
+    )
+    sp_cap.add_argument(
+        "--favorites",
+        default=None,
+        help=(
+            "favourites database to copy annotations from "
+            f"(default: {fav.default_path()}; never written here)"
+        ),
+    )
+
     _add_fx_parsers(sub)
     return parser
 
@@ -1857,12 +2032,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     except Exception as exc:
         sys.exit(f"error: {exc}")
     try:
-        handler(device, args)
+        # A handler that reports a partial failure returns a non-zero status;
+        # every other device command returns None and keeps the usual zero.
+        code = handler(device, args)
     except (LookupError, TimeoutError, ValueError, RuntimeError, OSError) as exc:
         sys.exit(f"error: {exc}")
     finally:
         device.close()
-    return 0
+    return code or 0
 
 
 if __name__ == "__main__":

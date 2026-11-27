@@ -280,3 +280,4 @@ A final regression pass repeats this before the review phase.
 - 2026-11-27 — T3 duplicate API: model `opencode/beam-free` (deepseek-v4.1-flash-free hit its free quota; fallback ladder step 2 applied). tests/test_syxdb_duplicates.py passed (130 total across test_syxdb*); ruff/format/mypy clean. find_matches (full/fx-only + names_differ), discard(merge_into) merge, DuplicateGroup.with_tiers. Status: done. W0 store work complete.
 - 2026-11-27 — W0 wave gate: full suite **751 passed, 18 skipped**; make check fully green. W0 complete.
 - 2026-11-27 — T4 CLI db-import/db-list/annotations: model `opencode/beam-free` (deepseek free quota still exhausted; ladder step 2). tests/test_cli_syxdb.py created; 100 relevant tests passed; ruff/format/mypy clean; db-* classified offline. Status: done.
+- 2026-11-27 — T5 CLI db-dedupe: model `opencode/beam-free`. tests/test_cli_syxdb_dedupe.py created; 55 relevant tests passed; ruff/format/mypy clean. Status: done.

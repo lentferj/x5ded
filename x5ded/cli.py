@@ -1345,6 +1345,68 @@ def _cmd_db_note(_device, args) -> None:
     print(f"noted row {args.id}")
 
 
+def _cmd_db_dedupe(_device, args) -> int:
+    report = bool(getattr(args, "report", False))
+    discard_full = bool(getattr(args, "discard_full", False))
+    discard_sound = bool(getattr(args, "discard_sound", False))
+    if report and (discard_full or discard_sound):
+        print(
+            "error: --report is not allowed with --discard-full or --discard-sound",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+
+    with _library_store(args) as library:
+        groups = library.duplicate_groups()
+
+        full_count = sum(
+            1
+            for group in groups
+            for _row, tier in group.with_tiers()[1:]
+            if tier == "full"
+        )
+        fx_count = sum(
+            1
+            for group in groups
+            for _row, tier in group.with_tiers()[1:]
+            if tier == "fx-only"
+        )
+        duplicate_rows = sum(len(group.others) for group in groups)
+
+        if not groups:
+            print("no duplicates: empty library (no duplicate groups)")
+            print("0 group(s), 0 duplicate row(s), 0 full, 0 fx-only")
+            return 0
+
+        for group in groups:
+            rows = [group.best, *group.others]
+            names = library.display_names(rows)
+            best_name = names[group.best.id]
+            stars = vfav.rating_cell(group.best.rating)
+            fav = "\u2665" if group.best.favourite else ""
+            print(f"group: sound digest {group.digest[:12]}")
+            print(f"  best  {group.best.id}  {best_name}  {stars}  {fav}".rstrip())
+            for row, tier in group.with_tiers()[1:]:
+                text = _DUPE_TEXT[tier]
+                if tier == "full" and row.name != group.best.name:
+                    text += "; names differ"
+                print(f"  {row.id}  {row.name}  {text}")
+
+        if discard_full or discard_sound:
+            for group in groups:
+                for row, tier in group.with_tiers()[1:]:
+                    if not (discard_sound or (discard_full and tier == "full")):
+                        continue
+                    library.discard(row.id, merge_into=group.best.id)
+                    print(f"  discarded row {row.id}, merged into {group.best.id}")
+
+        print(
+            f"{len(groups)} group(s), {duplicate_rows} duplicate row(s), "
+            f"{full_count} full, {fx_count} fx-only"
+        )
+    return 0
+
+
 def _needs_device(args) -> bool:
     return args.command not in _OFFLINE
 
@@ -1384,6 +1446,7 @@ _COMMANDS: Dict[str, Callable] = {
     "db-rate": _cmd_db_rate,
     "db-tag": _cmd_db_tag,
     "db-note": _cmd_db_note,
+    "db-dedupe": _cmd_db_dedupe,
 }
 
 _OFFLINE = {
@@ -1397,6 +1460,7 @@ _OFFLINE = {
     "db-rate",
     "db-tag",
     "db-note",
+    "db-dedupe",
 }
 
 
@@ -1690,6 +1754,35 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sp.add_argument("id", type=int, metavar="ID")
     sp.add_argument("note", metavar="TEXT")
     sp.add_argument(
+        "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
+    )
+
+    # db-dedupe
+    sp_dd = sub.add_parser(
+        "db-dedupe",
+        help="scan the sysex library for duplicate groups (offline)",
+    )
+    sp_dd.add_argument(
+        "--report",
+        action="store_true",
+        default=False,
+        help="list duplicate groups and change nothing (the default)",
+    )
+    sp_dd.add_argument(
+        "--discard-full",
+        action="store_true",
+        default=False,
+        dest="discard_full",
+        help="discard full (sound and FX identical) duplicates, merging annotations",
+    )
+    sp_dd.add_argument(
+        "--discard-sound",
+        action="store_true",
+        default=False,
+        dest="discard_sound",
+        help="discard every duplicate, FX differences included",
+    )
+    sp_dd.add_argument(
         "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
     )
 

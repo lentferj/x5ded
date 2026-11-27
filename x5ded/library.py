@@ -41,9 +41,10 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Static
 
 from vinsynlib.favorites import rating_cell
-from vinsynlib.ui.confirm import ConfirmScreen
-from vinsynlib.ui.modals import RatingFilter, RatingFilterScreen
-from x5 import syxdb
+from vinsynlib.ui.confirm import ConfirmScreen as _BaseConfirmScreen
+from vinsynlib.ui.modals import ChoiceScreen, RatingFilter, RatingFilterScreen
+from x5 import messages as m
+from x5 import sysex, syxdb
 from x5ded.gate import EditGate
 
 __all__ = [
@@ -85,6 +86,29 @@ def _coerce_library(value: Any) -> syxdb.SyxLibrary:
             f"library must be a store, a path, or None, not {value!r}"
         ) from exc
     return syxdb.SyxLibrary(path)
+
+
+class ConfirmScreen(_BaseConfirmScreen):
+    """One duplicate question where ``q``/``esc`` can abort the whole run.
+
+    ``y`` inserts and ``n`` discards the incoming record.  ``q`` and
+    ``escape`` instead set :attr:`stopped` and close with ``False``; the
+    caller then offers to keep the rows this run has already inserted or
+    revert them.
+    """
+
+    BINDINGS: ClassVar[list[Any]] = [
+        Binding("y", "confirm", "Insert"),
+        Binding("n", "cancel", "Discard"),
+        Binding("escape", "stop", "Stop import"),
+        Binding("q", "stop", "Stop import"),
+    ]
+
+    stopped: bool = False
+
+    def action_stop(self) -> None:
+        self.stopped = True
+        self.dismiss(False)
 
 
 class _PromptScreen(ModalScreen[str | None]):
@@ -154,6 +178,7 @@ class LibraryScreen(ModalScreen[None]):
         Binding("v", "cycle_view", "View"),
         Binding("s", "sort_cycle", "Sort"),
         Binding("w", "toggle_write_gate", "Write gate"),
+        Binding("I", "import_file", "Import file"),
         Binding("E", "erase", "Erase"),
         Binding("escape", "close", "Close"),
         Binding("q", "close", "Close"),
@@ -189,6 +214,29 @@ class LibraryScreen(ModalScreen[None]):
         self._rating_filter: RatingFilter | None = None
         self._sort = "id"
         self._sort_cycle = ("id", "name", "rating", "added")
+
+        # Duplicate-policy table for file import (and later capture).
+        self._DUPE_TEXT: dict[str, str] = {
+            "full": "100% duplicate (sound and FX identical)",
+            "fx-only": "same sound, FX settings differ",
+        }
+        self._POLICY_CHOICES: tuple[str, ...] = (
+            "bypass duplicate checking",
+            "auto-discard 100% matches",
+            "auto-discard also fx-only-differing",
+            "decide per hit (default)",
+        )
+        self._POLICIES: tuple[str, ...] = (
+            "bypass",
+            "discard-full",
+            "discard-sound",
+            "per-hit",
+        )
+
+        # Chain state for long interactive runs.
+        self._import_token: object | None = None
+        self._chain_token: object | None = None
+        self._chain_live: bool = False
 
     # --- accessors ---------------------------------------------------------
 
@@ -498,6 +546,264 @@ class LibraryScreen(ModalScreen[None]):
         self._refill_keeping_place()
         self._say(f"sort: {self._sort}")
 
+    # --- file import chain -------------------------------------------------
+
+    def _chain_is_live(self) -> bool:
+        return self._import_token is not None
+
+    @property
+    def chain_live(self) -> bool:
+        return self._chain_live
+
+    def action_import(self) -> None:
+        """Import records from a file into the library (``I``)."""
+        if self._chain_is_live():
+            self._say("busy — a chain is live", refused=True)
+            return
+        if self._capture_busy():
+            self._say("busy", refused=True)
+            return
+
+        import_folder = getattr(self.app, "_import_folder", None)
+
+        def on_picked(path: str | None) -> None:
+            if not path:
+                return
+            try:
+                source = sysex.read_library(path)
+            except Exception as exc:
+                self._set_status(
+                    f"could not read {_literal(path)}: {_literal(exc)}", refused=True
+                )
+                return
+            self._choose_policy(lambda policy: self._start_import(path, source, policy))
+
+        from x5ded.transferui import FilePickerScreen
+
+        if import_folder is not None:
+            self.app.push_screen(FilePickerScreen(path=str(import_folder)), on_picked)
+        else:
+            self.app.push_screen(FilePickerScreen(), on_picked)
+
+    action_import_file = action_import
+
+    def _choose_policy(self, chosen: Any) -> None:
+        def answered(index: int | None) -> None:
+            if index is not None:
+                chosen(self._POLICIES[index])
+
+        self.app.push_screen(
+            ChoiceScreen("Duplicate policy", list(self._POLICY_CHOICES), current=3),
+            answered,
+        )
+
+    def _start_import(self, path: Any, source: Any, policy: str) -> None:
+        source_kind = "sqs" if str(path).lower().endswith(".sqs") else "syx"
+        items: list[tuple[int, str, bytes, str, Any]] = []
+        for bank in getattr(source, "banks", ()):
+            records = list(getattr(bank, "records", ()))
+            try:
+                records = sorted(
+                    records,
+                    key=lambda r: (
+                        r.slot is None,
+                        0 if r.slot is None else r.slot,
+                    ),
+                )
+            except Exception:
+                pass
+            for lr in records:
+                slot = 0 if getattr(lr, "slot", None) is None else lr.slot
+                name = m.decode_name(lr.record[: m.NAME_LEN])
+                kind = lr.kind
+
+                def make_insert(lr=lr, bank=bank, kind=kind) -> Any:
+                    def insert() -> int:
+                        return self.library.insert_record(
+                            lr.record,
+                            kind=kind,
+                            source_kind=source_kind,
+                            source_path=str(path),
+                            source_slot=getattr(lr, "slot", None),
+                            source_label=getattr(bank, "label", ""),
+                        )
+
+                    return insert
+
+                items.append((slot, name, lr.record, kind, make_insert()))
+
+        token = object()
+        self._import_token = token
+        self._chain_token = token
+        self._chain_live = True
+        self._run_inserts(items, policy, token)
+
+    def _run_inserts(  # noqa: C901, PLR0915
+        self, items: list[Any], policy: str, token: object
+    ) -> None:
+        inserted = 0
+        skipped_full = 0
+        skipped_fx = 0
+        warnings = 0
+        inserted_ids: list[int] = []
+
+        def remember(insert: Any) -> None:
+            nonlocal inserted
+            row_id = insert()
+            if row_id is not None:
+                inserted_ids.append(int(row_id))
+            inserted += 1
+
+        def finish_normal() -> None:
+            nonlocal inserted
+            self._refill_keeping_place()
+            self._set_status(
+                f"inserted {inserted}, skipped {skipped_full + skipped_fx}, "
+                f"warnings {warnings}"
+            )
+            self._import_token = None
+            self._chain_token = None
+            self._chain_live = False
+
+        def finish_stopped(reverted: bool) -> None:
+            nonlocal inserted
+            count = len(inserted_ids)
+            if reverted:
+                for row_id in inserted_ids:
+                    with contextlib.suppress(Exception):
+                        self.library.discard(row_id)
+                inserted = 0
+            self._refill_keeping_place()
+            if reverted:
+                self._set_status(f"stopped: reverted {count} inserted row(s)")
+            else:
+                self._set_status(f"stopped: kept {inserted} inserted row(s)")
+            self._import_token = None
+            self._chain_token = None
+            self._chain_live = False
+
+        def ask_stop(resume: Any) -> None:
+            if token is not self._import_token:
+                return
+            if not inserted_ids:
+                finish_stopped(False)
+                return
+            choices = [
+                f"keep the {len(inserted_ids)} row(s) already inserted",
+                f"revert the {len(inserted_ids)} row(s) this run inserted",
+            ]
+
+            def answered(index: int | None) -> None:
+                if token is not self._import_token:
+                    return
+                if index is None:
+                    resume()
+                elif index == 0:
+                    finish_stopped(False)
+                else:
+                    finish_stopped(True)
+
+            self.app.push_screen(
+                ChoiceScreen("Stop this import?", choices, current=0), answered
+            )
+
+        def _skip_match(matches: list[Any], pol: str) -> Any:
+            if pol == "discard-sound":
+                for match in matches:
+                    if match.tier in ("full", "fx-only"):
+                        return match
+                return None
+            if pol == "discard-full":
+                return next((match for match in matches if match.tier == "full"), None)
+            return None
+
+        def advance(i: int) -> None:  # noqa: C901
+            nonlocal inserted, skipped_full, skipped_fx, warnings
+            if token is not self._import_token:
+                return
+            if i >= len(items):
+                finish_normal()
+                return
+
+            slot, name, record, kind, insert = items[i]
+            matches = (
+                [] if policy == "bypass" else self.library.find_matches(record, kind)
+            )
+
+            if policy in ("discard-full", "discard-sound"):
+                skipped = _skip_match(matches, policy)
+                if skipped is not None:
+                    if skipped.tier == "full":
+                        skipped_full += 1
+                    else:
+                        skipped_fx += 1
+                    advance(i + 1)
+                    return
+                remember(insert)
+                advance(i + 1)
+                return
+
+            if not matches:
+                remember(insert)
+                advance(i + 1)
+                return
+
+            def ask_match(mi: int) -> None:
+                nonlocal inserted, skipped_full, skipped_fx, warnings
+                if token is not self._import_token:
+                    return
+                if mi >= len(matches):
+                    remember(insert)
+                    advance(i + 1)
+                    return
+                match = matches[mi]
+
+                def on_answer(answer: bool | None) -> None:
+                    nonlocal inserted, skipped_full, skipped_fx, warnings
+                    if getattr(screen, "stopped", False):
+                        ask_stop(lambda: ask_match(mi))
+                        return
+                    if answer:
+                        ask_match(mi + 1)
+                        return
+                    if match.tier == "full":
+                        skipped_full += 1
+                    else:
+                        skipped_fx += 1
+                    advance(i + 1)
+
+                screen = ConfirmScreen(
+                    f"{self._dup_prompt(slot, name, match)} · q/esc stops the import",
+                    confirm="Insert",
+                    cancel="Discard",
+                )
+                self.app.push_screen(screen, on_answer)
+
+            ask_match(0)
+
+        advance(0)
+
+    def _dup_prompt(self, slot: int, name: str, match: Any) -> str:
+        tier_text = self._DUPE_TEXT.get(match.tier, match.tier)
+        if match.tier == "full" and getattr(match, "names_differ", False):
+            tier_text += "; names differ"
+        return (
+            f"slot {slot:03d} "
+            f'"{_literal(name)}" matches row '
+            f'{match.row.id} "{_literal(match.row.name)}": '
+            f"{tier_text}"
+        )
+
+    def _skip_match(self, matches: list[Any], policy: str) -> Any:
+        if policy == "discard-sound":
+            for match in matches:
+                if match.tier in ("full", "fx-only"):
+                    return match
+            return None
+        if policy == "discard-full":
+            return next((match for match in matches if match.tier == "full"), None)
+        return None
+
     def action_toggle_write_gate(self) -> None:
         gate = self._write_gate
         if not isinstance(gate, EditGate):
@@ -510,6 +816,9 @@ class LibraryScreen(ModalScreen[None]):
         self._say(gate.describe())
 
     def action_erase(self) -> None:
+        if self._chain_is_live():
+            self._say("busy — a chain is live", refused=True)
+            return
         row = self._cursor_record()
         if row is None:
             self._say("no record selected", refused=True)
@@ -535,6 +844,9 @@ class LibraryScreen(ModalScreen[None]):
         )
 
     def action_close(self) -> None:
+        if self._chain_is_live():
+            self._say("busy — a chain is live", refused=True)
+            return
         if self._search is not None:
             self._search = None
             self._refill_keeping_place()
@@ -552,6 +864,11 @@ class LibraryScreen(ModalScreen[None]):
             self._say("view: all records")
             return
         self.dismiss(None)
+
+    def on_unmount(self) -> None:
+        self._import_token = None
+        self._chain_token = None
+        self._chain_live = False
 
     # --- aliases ----------------------------------------------------------
 

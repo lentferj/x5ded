@@ -1,0 +1,277 @@
+<!--
+SPDX-License-Identifier: GPL-2.0-or-later
+SPDX-FileCopyrightText: Copyright (C) 2026  x5ded contributors
+-->
+
+# Sysex library — orchestration prompt
+
+**Read `docs/SYXDB_PLAN.md` first. This file is the orchestration prompt;
+the plan is the specification.**
+
+## Kickoff
+
+You are implementing the sysex-library feature specified in
+`docs/SYXDB_PLAN.md` for the repository at
+`/home/lentferj/git-repos/x5ded`, as a fully autonomous unattended run.
+Ask nothing; decide per the plan's locked decisions and record any
+deviation in the run log at the bottom of this file.
+
+- Branch: `sysex-db`, created from the current `combo-import-warning`
+  tip (`git switch -c sysex-db` while that branch is checked out) —
+  **not** from `master`; see the plan header for why. Never switch or
+  push afterwards.
+- Python: `.venv/bin/python` in the repository root (Windows venvs use
+  `.venv/Scripts`; the Makefile already resolves this — follow it).
+- Baseline: record the `pytest -q` passed/skipped counts from the
+  branch point (`combo-import-warning`) into the run log before
+  starting. Measured 2026-11-27: **621 passed, 18 skipped**
+  (~5 min). Re-record at kickoff; the suite must never go below it.
+- Execute the task cards (`docs/SYXDB_PLAN.md` §Task cards) one at a
+  time, in table order. Each task is one subagent session with fresh
+  context; pass the per-task prompt template below, filled from the
+  card. Do not batch two tasks into one subagent, and do not let a
+  subagent touch files outside its card's allowlist.
+- The orchestrator commits; subagents never commit. One commit per task
+  with the message from the table; the body carries one or two
+  sentences about the why. **No `Co-Authored-By: Claude`, no AI
+  attribution** (project convention — see CLAUDE.md and `git log`).
+- After each task you (the orchestrator) re-run the task's verify
+  commands yourself, read the diff, and commit only if green. Keep the
+  tree clean between tasks.
+- Hardware is off-limits to *subagents* and to `make check` — the unit
+  and TUI tests stay synthetic. The orchestrator itself runs the
+  hardware integration/regression verification per the protocol in the
+  plan's safety section (full backup under `~/temp/x5ded-exports/`
+  first, path recorded below, reads first, gated writes after, restore
+  verified).
+- Stop conditions (then abort with a clear report in the run log): a
+  task would need a file outside its allowlist; a safety invariant in
+  the plan would be weakened; the suite drops below baseline twice in
+  a row for the same task; or a free model is needed but every
+  fallback has been exhausted and refused.
+- **Resumability:** after every task append a line to the run log
+  (bottom of this file): date, task, model used, commit hash, test
+  counts, one-line status. A resumed run starts at the first
+  un-completed task. Commit the run log together with each task (a
+  sibling once lost run-log edits to a stash/restore cycle).
+
+## Task order, model, and commit message
+
+| # | Task (plan card) | Suggested model | Commit after review |
+|---|---|---|---|
+| 1 | **T1** library store | `opencode/deepseek-v4.1-flash-free` | `syxdb: the sysex library store` |
+| 2 | **T2** fingerprints | `opencode/deepseek-v4.1-flash-free` | `syxdb: sound fingerprints that ignore name and fx` |
+| 3 | **T3** duplicate API | `opencode/deepseek-v4.1-flash-free` | `syxdb: duplicate classification and discard` |
+| 4 | **T4** CLI db-import/list/annotate | `opencode/deepseek-v4.1-flash-free` | `cli: db-import, db-list and the annotation commands` |
+| 5 | T5 CLI db-dedupe | `opencode/beam-free` | `cli: db-dedupe` |
+| 6 | T6 CLI db-capture | `opencode/hy4-flash-free` | `cli: db-capture` |
+| 7 | T7 CLI db-send | `opencode/deepseek-v4.1-flash-free` | `cli: db-send` |
+| 8 | **T8** TUI library browser | `opencode/beam-free` | `ui: the sysex library browser` |
+| 9 | T9 TUI file import | `opencode/beam-free` | `ui: import files into the library` |
+| 10 | T10 TUI capture | `opencode/hy4-flash-free` | `ui: capture the unit into the library` |
+| 11 | T11 TUI dedupe | `opencode/beam-free` | `ui: dedupe the library` |
+| 12 | **T12** TUI library → unit | `opencode/deepseek-v4.1-flash-free` | `ui: send library records to the unit` |
+| 13 | **T13** preview + audition | `opencode/deepseek-v4.1-flash-free` | `ui: preview library records in the edit buffer` |
+| 14 | T14 docs | `opencode/hy4-flash-free` | `docs: describe the sysex library` |
+| 15 | **T15** QA | `opencode/beam-free` | `test: sysex library QA` |
+
+Bold tasks are serialisation points: commit before starting the next.
+`T9`–`T11` all edit `x5ded/library.py` and must not overlap; run them
+strictly in order. `T13` also touches `x5/bridge.py` and `x5ded/demo.py`
+— after `T12`.
+
+Commit messages follow this repo's convention: a lowercase scope prefix
+(`syxdb:`, `cli:`, `ui:`, `docs:`, `fix:`, `test:`) and a plain
+imperative sentence, no conventional-commit types, no AI attribution —
+match `git log`.
+
+### Model fallback ladder
+
+Each row names the most suitable free model for the task's shape. If it
+is unavailable, its quota is exhausted, or it fails a task twice, fall
+back in this order and note the actual model in the run log:
+
+1. the model named in the row;
+2. `opencode/beam-free` and `opencode/deepseek-v4.1-flash-free`
+   (the user's preferred pair);
+3. `opencode-go/beam-free`, `opencode-go/hy4-flash-free`,
+   `opencode-go/hungerg-free`;
+4. `opencode/flint-40b-free`, `opencode/mimo-v2.6-flash-free`,
+   `opencode/nemotron-3.5-super-vl-free`,
+   `opencode/tidepool-alpha-free`,
+   `opencode/nemotron-3.5-lightning-free`;
+5. openrouter free tier: `openrouter/inclusionai/ling-3.2-flash:free`,
+   `openrouter/baidu/ernie-5.5-flash-preview:free`,
+   `openrouter/liquid/lfm-3-1.7b:free`;
+6. last resort (paid, user-approved):
+   `opencode-go/muse-spark-1.3-contributor`, then
+   `opencode-go/deepseek-v4.1-flash`.
+
+Rules: check availability with the models listing before first use of a
+new provider; do not use any `iceman` model unless the user explicitly
+asks (the user prefers `beam-free` and DeepSeek V4.1 Flash); never
+weaken a test to accommodate a model.
+
+## Per-task subagent prompt template
+
+Fill the braces from the task card and send exactly this. Do not
+paraphrase the allowlist or the safety rules.
+
+```
+GOAL
+Implement task {TASK} from /home/lentferj/git-repos/x5ded/docs/SYXDB_PLAN.md
+(the card titled "{TITLE}"). The plan section it belongs to is the
+specification.
+
+CONTEXT
+- Repository: /home/lentferj/git-repos/x5ded
+- Branch: sysex-db (already checked out; do NOT switch, commit, or push)
+- Python: .venv/bin/python (tests: PYTHONPATH=. .venv/bin/python -m pytest)
+- Read first: docs/SYXDB_PLAN.md in full (it is the spec), then
+  CLAUDE.md (project conventions) and README.md, then the existing
+  files named in the card. The plan section "Lessons from the sibling
+  runs" records pitfalls already fixed on the two sibling projects —
+  apply them, do not re-derive them.
+- Reference implementations you may read (never edit, never copy
+  wholesale): /home/lentferj/git-repos/nanosyned (nano/syxdb.py,
+  nanosyned/syxdbui.py, tests/test_syxdb*.py) and
+  /home/lentferj/git-repos/ensqsqed (sq/syxdb.py, ensqsqed/library.py).
+  Their shapes are the family's; every name, string and vocabulary
+  must be this repository's.
+- Baseline suite recorded in docs/SYXDB_PROMPT.md's run log. Do not
+  weaken any existing test to pass.
+- Family patterns to follow exactly: the SQLite store pattern of
+  vinsynlib.favorites (_LockedConnection-style RLock, WAL,
+  user_version); the import pipeline sysex.read_library →
+  x5.importing plans → x5.writeflow / device.write_*_record with the
+  gate and read-back verify; ModalScreen + push_screen callback UI;
+  @work(thread=True) + exchange lock + call_from_thread workers
+  ("workers do MIDI and nothing else"); GPL header blocks on new .py
+  files, HTML-comment SPDX on new .md files; the vocabulary of
+  x5/terms.TERMS ("program", "combination", "bank").
+
+ALLOWED FILES (edit only these)
+{FILES}
+
+WHAT TO DO
+{STEPS}
+
+CONSTRAINTS
+- Standard library only; no new dependency.
+- Keep line length 88; match the surrounding tone, naming and
+  docstring style; narrative test docstrings.
+- No hardware, no MIDI port, no `make hardware-test` /
+  `make hardware-write-test`; DemoDevice and the test fakes only.
+- No commit, no push, no branch change, no worktree.
+- Do not edit a file outside ALLOWED FILES; if you believe one is
+  needed, stop and say why instead.
+- Every unit-derived string passes through textual.markup.escape at
+  the message build site before a markup-parsing widget; DataTable
+  cells stay plain text.
+- Never commit or create Korg program/combination/drum names; invent
+  fixture names. Never touch x5/data/ or live-names.json.
+- Windows-portable: no POSIX-only calls, no zero-delay timers.
+- Keep the task small: it must fit one session. If you are running out
+  of steps, finish what you have, report precisely what remains.
+
+VERIFY (run all; paste the exact output)
+{VERIFY}
+
+ACCEPTANCE
+{ACCEPT}
+
+OUTPUT
+- What changed and why, one paragraph per file.
+- The exact verification commands and their final lines.
+- Anything you deliberately did not do, and any plan deviation.
+- Do not commit.
+```
+
+## Wave gates
+
+After every task the orchestrator runs:
+
+```sh
+.venv/bin/python -m ruff check <touched files>
+.venv/bin/python -m ruff format --check <touched files>
+.venv/bin/python -m mypy
+```
+
+After every **wave** (bold rows in the table), additionally:
+
+```sh
+PYTHONPATH=. .venv/bin/python -m pytest -q
+make check
+```
+
+Waves: **W0** T1–T3 (store, fingerprints, duplicates) · **W1** T4–T7
+(CLI) · **W2** T8–T11 (library browser + its flows) · **W3** T12–T13
+(device send, preview) · **W4** T14–T15 (docs, QA). Do not start the
+next wave until both gates are green and the diff has been read.
+
+## Commit protocol
+
+- The orchestrator commits, never the subagent.
+- One commit per task, message from the table; a short *why* in the
+  body; no AI attribution.
+- Re-run the task's tests after any orchestrator-made fix.
+- Synthetic fixtures only; never commit anything derived from real
+  dumps or the real unit's memory.
+- Keep the working tree clean between tasks so a bad task can be
+  dropped without archaeology.
+
+## Hardware verification (orchestrator only, after T13 and before review)
+
+Per the plan's safety section. The unit is an X5D/X5DR on the bench;
+the write gate (`--allow-write --yes`) applies to every write.
+
+1. **Full backup first** (`B` or `x5cli backup-full --file FILE`) under
+   `~/temp/x5ded-exports/` — never `/tmp`. A new file each time, never
+   an overwrite; record the path and sha256 in the run log.
+2. **Reads, no gate:** `x5cli db-capture --db <throwaway path>` (Banks
+   A and C), then `db-list` on the result. If a bulk dump draws its
+   known intermittent `data format error`, record it and retry once by
+   hand.
+3. **Gated writes:** one `db-send --program ID=DST` into a named spare
+   Bank A slot and one `--combination ID=DST` into a named spare Bank C
+   slot, read-back verified by the existing fence; preview
+   edit-buffer loads for both kinds, with the read-back comparison
+   recorded; one `audition_notes` phrase. **Record in
+   `docs/RESOLUTION_NOTES.md` what the edit-mode program read-back
+   (`0x10`) returns and whether the unit rewrites any bytes on
+   edit-buffer load** — the plan's decision 4 needs that measurement.
+4. **Restore** anything written that should not persist, from the
+   backup, verified by read-back; note the restore in the run log.
+
+A final regression pass repeats this before the review phase.
+
+## Review phase (after T15)
+
+1. Ensure the run log is complete and `make check` is green.
+2. Run the branch review: `/review branch` if that command exists in
+   this environment; otherwise spawn a fresh-context review subagent
+   (model per the ladder) with the prompt: review the full diff
+   `combo-import-warning..sysex-db` against `docs/SYXDB_PLAN.md`'s
+   safety invariants, definition of done, and this repository's
+   conventions (vocabulary, legend cap, markup escaping, worker
+   rules, Bank G); report findings as a numbered list with file:line
+   and severity.
+3. Fix every finding autonomously: a fresh subagent per finding, or
+   one per coherent group of findings in one file, same model ladder,
+   same constraints, same per-task prompt template shape. Then re-run
+   `make check` and commit each fix (`fix: <one-line finding>`);
+   never weaken a test to close a finding — a finding that looks like
+   it needs that is escalated to the run log instead.
+4. Iterate step 2–3 until a confirmation review pass reports no
+   findings at minor severity or above (cosmetic notes may be accepted
+   without change, as both siblings' final passes did); then finish
+   with a final run-log entry — counts, commits, accepted notes — and
+   a summary of the whole run.
+
+## Run log (append-only)
+
+- 2026-11-27 — run planned, not started. Plan committed to
+  `docs/SYXDB_PLAN.md` + this prompt. Baseline from the branch point
+  (`combo-import-warning` tip, measured 2026-11-27): **621 passed,
+  18 skipped** (`pytest -q`, ~5 min). The kickoff re-records it on
+  `sysex-db` before T1.

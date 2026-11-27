@@ -31,8 +31,10 @@ import contextlib
 import os
 import time
 from collections.abc import Callable
+from functools import partial
 from typing import Any, ClassVar
 
+from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
@@ -46,6 +48,7 @@ from vinsynlib.ui.modals import ChoiceScreen, RatingFilter, RatingFilterScreen
 from x5 import messages as m
 from x5 import sysex, syxdb
 from x5ded.gate import EditGate
+from x5ded.loading import LoadingScreen
 
 __all__ = [
     "LibraryBrowser",
@@ -179,6 +182,7 @@ class LibraryScreen(ModalScreen[None]):
         Binding("s", "sort_cycle", "Sort"),
         Binding("w", "toggle_write_gate", "Write gate"),
         Binding("I", "import_file", "Import file"),
+        Binding("c", "capture", "Capture from unit"),
         Binding("E", "erase", "Erase"),
         Binding("escape", "close", "Close"),
         Binding("q", "close", "Close"),
@@ -235,6 +239,8 @@ class LibraryScreen(ModalScreen[None]):
 
         # Chain state for long interactive runs.
         self._import_token: object | None = None
+        self._capture_token: object | None = None
+        self._capture_policy: str = "per-hit"
         self._chain_token: object | None = None
         self._chain_live: bool = False
 
@@ -587,10 +593,12 @@ class LibraryScreen(ModalScreen[None]):
 
     action_import_file = action_import
 
-    def _choose_policy(self, chosen: Any) -> None:
+    def _choose_policy(self, chosen: Any, on_cancel: Any = None) -> None:
         def answered(index: int | None) -> None:
             if index is not None:
                 chosen(self._POLICIES[index])
+            elif callable(on_cancel):
+                on_cancel()
 
         self.app.push_screen(
             ChoiceScreen("Duplicate policy", list(self._POLICY_CHOICES), current=3),
@@ -639,7 +647,7 @@ class LibraryScreen(ModalScreen[None]):
         self._run_inserts(items, policy, token)
 
     def _run_inserts(  # noqa: C901, PLR0915
-        self, items: list[Any], policy: str, token: object
+        self, items: list[Any], policy: str, token: object, suffix: str = ""
     ) -> None:
         inserted = 0
         skipped_full = 0
@@ -659,7 +667,7 @@ class LibraryScreen(ModalScreen[None]):
             self._refill_keeping_place()
             self._set_status(
                 f"inserted {inserted}, skipped {skipped_full + skipped_fx}, "
-                f"warnings {warnings}"
+                f"warnings {warnings}{suffix}"
             )
             self._import_token = None
             self._chain_token = None
@@ -675,9 +683,9 @@ class LibraryScreen(ModalScreen[None]):
                 inserted = 0
             self._refill_keeping_place()
             if reverted:
-                self._set_status(f"stopped: reverted {count} inserted row(s)")
+                self._set_status(f"stopped: reverted {count} inserted row(s){suffix}")
             else:
-                self._set_status(f"stopped: kept {inserted} inserted row(s)")
+                self._set_status(f"stopped: kept {inserted} inserted row(s){suffix}")
             self._import_token = None
             self._chain_token = None
             self._chain_live = False
@@ -804,6 +812,161 @@ class LibraryScreen(ModalScreen[None]):
             return next((match for match in matches if match.tier == "full"), None)
         return None
 
+    # --- device capture ----------------------------------------------------
+
+    def action_capture(self) -> None:
+        """Capture Banks A and C into the library (``c``).
+
+        The policy screen comes first. The busy check is repeated when it
+        closes, because a device action may have started while the user was
+        choosing. Bank G has no dump request and is never asked for.
+        """
+        if self._chain_is_live():
+            self._say("busy — a chain is live", refused=True)
+            return
+        if self._device is None or self._exchange is None:
+            self._say("capture needs a device", refused=True)
+            return
+        if self._capture_busy():
+            self._say("busy — capture refused: the device is busy", refused=True)
+            return
+        self._say("choose a duplicate policy for device capture")
+        self._choose_policy(self._start_capture, lambda: self._say("capture cancelled"))
+
+    def _start_capture(self, policy: str) -> None:
+        """Claim the exchange on the main thread, then spawn the reader.
+
+        Both banks are read in one sweep, A then C; a refused dump is named
+        and the other bank is still inserted. The token is shared with the
+        insert chain, so a stale callback and a second ``c`` are both refused.
+        """
+        if self._chain_is_live() or self._capture_busy():
+            self._say(
+                "busy — capture refused: a device action started while "
+                "you were choosing",
+                refused=True,
+            )
+            return
+        exchange = self._exchange
+        if exchange is None or not exchange.acquire(blocking=False):
+            self._say("busy — capture refused: the exchange is held", refused=True)
+            return
+        token = object()
+        self._capture_token = token
+        self._capture_policy = policy
+        self._import_token = token
+        self._chain_token = token
+        self._chain_live = True
+        self.app.push_screen(LoadingScreen("Reading Banks A and C..."))
+        self._capture_worker(token)
+
+    @work(thread=True)
+    def _capture_worker(self, token: object) -> None:
+        """**MIDI only.** Read the two whole banks; the main thread stores them.
+
+        The exchange was claimed before this worker existed; this is where it
+        is freed. Nothing here looks at the library, the favourites or the
+        busy state: readings and failures go back through ``call_from_thread``.
+        """
+        readings: list[tuple[str, list[bytes]]] = []
+        failures: list[str] = []
+        gate = self._busy_gate
+        context = gate if gate is not None else contextlib.nullcontext()
+        try:
+            with context:
+                for bank_id in ("A", "C"):
+                    try:
+                        dump = self._device.read_bank_dump(bank_id)
+                        records = [bytes(record) for record in dump.records]
+                    except Exception as exc:
+                        # A refused dump leaves no invented bytes behind.
+                        # The banks are independent, so keep reading.
+                        failures.append(f"device {bank_id}: {exc}")
+                        continue
+                    readings.append((bank_id, records))
+        finally:
+            self._exchange.release()
+        self.app.call_from_thread(self._capture_done, token, readings, failures)
+
+    def _capture_annotations(
+        self, readings: list[tuple[str, list[bytes]]]
+    ) -> dict[tuple[str, int], Any]:
+        """The injected favourites for these slots, read on this thread.
+
+        Bank A and C slots are numbered from zero, which is the key the
+        favourites store uses too. A screen with no injected store reads
+        nothing, so a demo capture never opens the user's real favourites.
+        """
+        store = self._favorites
+        if store is None:
+            return {}
+        found: dict[tuple[str, int], Any] = {}
+        for bank_id, records in readings:
+            try:
+                slots = list(store.keys_for_bank(bank_id))
+            except Exception:  # a broken injected store is not a device error
+                continue
+            for slot in slots:
+                if not 0 <= slot < len(records):
+                    continue
+                try:
+                    entry = store.get(bank_id, slot)
+                except Exception:
+                    entry = None
+                if entry is not None:
+                    found[(bank_id, slot)] = entry
+        return found
+
+    def _insert_captured(
+        self, record: bytes, kind: str, bank_id: str, slot: int, entry: Any
+    ) -> int:
+        """Store one captured slot, copying its favourite annotations once.
+
+        The copy is a snapshot: a later change in either store does not
+        follow the other, and a duplicate skipped by the policy leaves its
+        surviving row untouched.
+        """
+        return self.library.insert_record(
+            record,
+            kind=kind,
+            source_kind="device",
+            source_path="",
+            source_slot=slot,
+            source_label=f"device {bank_id}",
+            favourite=entry is not None,
+            rating=0 if entry is None else entry.rating,
+            tags="" if entry is None else entry.tags,
+            note="" if entry is None else entry.note,
+        )
+
+    def _capture_done(
+        self,
+        token: object,
+        readings: list[tuple[str, list[bytes]]],
+        failures: list[str],
+    ) -> None:
+        """On the main thread: copy the annotations, then run the inserts."""
+        if isinstance(self.app.screen, LoadingScreen):
+            self.app.pop_screen()
+        if token is not self._capture_token:
+            return
+        annotations = self._capture_annotations(readings)
+        items: list[Any] = []
+        for bank_id, records in readings:
+            kind = "program" if bank_id == "A" else "combination"
+            for slot, record in enumerate(records):
+                name = m.decode_name(record[: m.NAME_LEN])
+                entry = annotations.get((bank_id, slot))
+                insert = partial(
+                    self._insert_captured, record, kind, bank_id, slot, entry
+                )
+                items.append((slot, name, record, kind, insert))
+        suffix = ""
+        if failures:
+            named = "; ".join(_literal(failure) for failure in failures)
+            suffix = f"; failed: {named}"
+        self._run_inserts(items, self._capture_policy, token, suffix)
+
     def action_toggle_write_gate(self) -> None:
         gate = self._write_gate
         if not isinstance(gate, EditGate):
@@ -867,6 +1030,7 @@ class LibraryScreen(ModalScreen[None]):
 
     def on_unmount(self) -> None:
         self._import_token = None
+        self._capture_token = None
         self._chain_token = None
         self._chain_live = False
 
@@ -875,7 +1039,8 @@ class LibraryScreen(ModalScreen[None]):
     def _refresh(self) -> None:
         self._refill_keeping_place()
 
-    # _capture_busy not needed for T8 but kept as a seam for later tasks.
+    # The device-busy seam: checked when ``c`` is pressed and again when the
+    # policy screen closes, with the app's own _busy callback first.
     def _capture_busy(self) -> bool:
         check = self._is_busy
         if callable(check):

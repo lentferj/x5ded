@@ -1667,6 +1667,15 @@ def _cmd_db_send(device, args) -> int:  # noqa: C901, PLR0912, PLR0915
 
         if append:
             # duplicate targets are not applicable; plan_append handles slots
+            # The landing slots cannot be planned without reading the unit,
+            # so an unarmed append is refused before any device is built --
+            # the same guard _cmd_import puts in front of its append branch.
+            if not dry_run and not (
+                getattr(args, "allow_write", False) and getattr(args, "yes", False)
+            ):
+                print(f"library: {len(candidate_rows)} record(s) selected")
+                print("append needs the destination bank; pass --allow-write and --yes")
+                return 0
             if dry_run and device is None:
                 print(f"library: {len(candidate_rows)} record(s) selected")
                 print("dry run: no device access")

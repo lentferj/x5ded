@@ -246,6 +246,22 @@ def test_refused_without_write_gate(tmp_path, capsys):
     assert "pass --allow-write and --yes to write" in out
 
 
+def test_unarmed_append_never_touches_a_device(tmp_path, capsys):
+    """--append cannot plan its landing slots without the unit, so the
+    unarmed form is refused before any device is built or read."""
+    db = str(tmp_path / "library.db")
+    _seed(db, [_record("AppendPd", 0, dumps.PROGRAM_RECORD)])
+    device = FakeDevice()
+    args = _parser("db-send", "--db", db, "--append")
+    code = cli._cmd_db_send(device, args)
+    out = capsys.readouterr().out
+    assert code == 0
+    assert device.reads == []
+    assert device.writes == []
+    assert device.combo_writes == []
+    assert "append needs the destination bank" in out
+
+
 def test_append_fills_trailing_free_slots(tmp_path, capsys, monkeypatch):
     """--append packs the selected rows into the destination's trailing free slots."""
     _backup(monkeypatch, tmp_path)

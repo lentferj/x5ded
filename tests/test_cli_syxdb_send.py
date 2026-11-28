@@ -376,11 +376,6 @@ def test_backup_taken_before_first_write(tmp_path, capsys, monkeypatch):
     ids = _seed(db, records)
     device = FakeDevice()
     calls = {"n": 0}
-    original_save = backup.save
-
-    def counting_save(**kwargs):
-        calls["n"] += 1
-        return original_save(**kwargs) if False else str(tmp_path / "backup.json")
 
     # simpler: wrap via monkeypatch on backup.save already; instead track writes
     write_calls = {"n": 0}

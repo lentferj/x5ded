@@ -291,9 +291,7 @@ class TestDbDedupeCounts:
                 )
             for _ in range(2):
                 library.insert_record(
-                    _record("Same B", dumps.PROGRAM_RECORD, sound=8, fx=True)
-                    if False
-                    else _record("Same B", dumps.PROGRAM_RECORD, sound=8),
+                    _record("Same B", dumps.PROGRAM_RECORD, sound=8),
                     kind="program",
                     source_kind="syx",
                     source_path="b.syx",

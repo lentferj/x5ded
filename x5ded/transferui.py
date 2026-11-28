@@ -30,6 +30,15 @@ IMPORT_KINDS = (".syx", ".sqs")
 
 
 class FilePickerScreen(ModalScreen[str | None]):
+    """The keyboard file picker the import flows share.
+
+    ``enter`` descends a directory and chooses a file; ``backspace`` goes
+    up a level (or the last character off a filter); ``~`` goes home;
+    ``/`` narrows the listing; ``esc`` and ``q`` close with nothing chosen.
+    The first row is ``..`` whenever the folder has a parent, and choosing
+    it goes up, so the way back is visible and not only a key binding.
+    """
+
     DEFAULT_CSS = """
     FilePickerScreen { align: center middle; }
     FilePickerScreen > Vertical {
@@ -132,10 +141,15 @@ class FilePickerScreen(ModalScreen[str | None]):
         table.clear()
         self._rows = self._listing()
         for is_dir, name in self._rows:
-            table.add_row(f"{name}/" if is_dir else name, key=name)
-        self._cursor = 0
+            # ``..`` is a navigation row, not a folder name: no slash.
+            shown = name if name == ".." else (f"{name}/" if is_dir else name)
+            table.add_row(shown, key=name)
+        # ``..`` is first so it reads as the way up, but the cursor starts on
+        # the first real entry: opening a one-file folder and pressing enter
+        # still chooses that file. A folder with nothing but ``..`` focuses it.
+        self._cursor = 1 if len(self._rows) > 1 and self._rows[0][1] == ".." else 0
         if self._rows:
-            table.move_cursor(row=0)
+            table.move_cursor(row=self._cursor)
         self._refresh()
 
     def _listing(self) -> list[tuple[bool, str]]:
@@ -145,6 +159,12 @@ class FilePickerScreen(ModalScreen[str | None]):
             return []
         needle = self._filter.casefold()
         rows: list[tuple[bool, str]] = []
+        parent = os.path.dirname(self._path)
+        if not needle and parent and parent != self._path:
+            # A visible way up for a keyboard browser; backspace does the
+            # same thing, but the row is what a file picker is expected to
+            # show. Filtering hides it: it is not a name to search for.
+            rows.append((True, ".."))
         for name in sorted(names):
             if needle and needle not in name.casefold():
                 continue
@@ -161,7 +181,7 @@ class FilePickerScreen(ModalScreen[str | None]):
     def _status(self) -> str:
         if self._notice:
             return self._notice
-        if not self._rows:
+        if not self._rows or (len(self._rows) == 1 and self._rows[0][1] == ".."):
             return "[dim]no import files in this folder[/dim]"
         return (
             "[dim]up/down move . enter choose . backspace up . "
@@ -179,6 +199,9 @@ class FilePickerScreen(ModalScreen[str | None]):
             return
         is_dir, name = self._rows[self._cursor]
         if is_dir:
+            if name == "..":
+                self.action_parent()
+                return
             self._path = os.path.join(self._path, name)
             self._filtering = False
             self._filter = ""
@@ -197,7 +220,7 @@ class FilePickerScreen(ModalScreen[str | None]):
             self._populate()
             return
         parent = os.path.dirname(self._path)
-        if parent == self._path:
+        if not parent or parent == self._path:
             self._notice = "already at the top of the folder tree"
             self._refresh()
             return

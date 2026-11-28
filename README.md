@@ -393,7 +393,10 @@ What is shipped:
   source bank, selected records, or append to the trailing free slots.
   Selected import opens a mapping window: source records on the left, target
   slots on the right. The file browser remembers its last folder across
-  repeated `I` calls and across restarts. `a` assigns the current source to the current target,
+  repeated `I` calls and across restarts, and lists `..` as the first row
+  whenever the folder has a parent: `enter` on it goes up, like `backspace`,
+  with the cursor still starting on the first real entry, and a filter hides
+  it. `a` assigns the current source to the current target,
   `u` removes it, `tab` switches panes, and `i` imports all assignments in one
   plan. The write gate and a confirmation are required. A destination bank is
   backed up once before the first record is written, and every record is read

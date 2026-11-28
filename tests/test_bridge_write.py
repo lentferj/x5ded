@@ -398,3 +398,101 @@ class TestSelect:
         with pytest.raises(TimeoutError):
             bridge.select(banks.slot("A", 7))
         assert out.sent == []
+
+
+class TestAuditionNotes:
+    """The one Channel Voice emitter this feature added, kept honest."""
+
+    def _bridge(self) -> b.X5Bridge:
+        bridge = b.X5Bridge.__new__(b.X5Bridge)
+        bridge.channel = 3
+        bridge._out = FakeOut()
+        return bridge
+
+    def test_the_phrase_is_note_ons_then_note_offs_and_all_notes_off(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(b.time, "sleep", lambda _seconds: None)
+        bridge = self._bridge()
+        bridge.audition_notes(notes=(48, 60), hold=0.01, gap=0.01)
+        assert bridge._out.sent == [
+            [0x93, 48, 100],
+            [0x83, 48, 0],
+            [0x93, 60, 100],
+            [0x83, 60, 0],
+            [0x83, 48, 0],
+            [0x83, 60, 0],
+            [0xB3, 123, 0],
+        ]
+
+    def test_an_interrupted_phrase_still_ends_silent(self, monkeypatch) -> None:
+        def raise_on_phrase_rests(seconds: float) -> None:
+            # The phrase's own rests (hold, gap) raise; _send's SEND_GAP
+            # gap does not, so the finally's clean-up still goes out.
+            if seconds >= 0.02:
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(b.time, "sleep", raise_on_phrase_rests)
+        bridge = self._bridge()
+        with pytest.raises(KeyboardInterrupt):
+            bridge.audition_notes(notes=(48, 60, 67), hold=0.02, gap=0.02)
+        # The loop died in the first note's hold, so every note-off comes
+        # from the finally -- which is the point of it.
+        assert bridge._out.sent == [
+            [0x93, 48, 100],
+            [0x83, 48, 0],
+            [0x83, 60, 0],
+            [0x83, 67, 0],
+            [0xB3, 123, 0],
+        ]
+
+    def test_the_only_channel_voice_sender_is_named(self) -> None:
+        """Structural, the plan's safety section by name.
+
+        Everything the bridge says goes through ``request()`` or a
+        ``messages`` builder handed to it. ``audition_notes`` is the one
+        deliberate exception: a raw ``_send(bytes([...]))`` anywhere else
+        would be a second note-on emitter nobody approved.
+        """
+        import ast
+        from pathlib import Path
+
+        source = (Path(__file__).resolve().parents[1] / "x5" / "bridge.py").read_text(
+            encoding="utf-8"
+        )
+        tree = ast.parse(source)
+        offenders: set[str] = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef) or node.name == "request":
+                continue
+            for inner in ast.walk(node):
+                if not (
+                    isinstance(inner, ast.Call)
+                    and isinstance(inner.func, ast.Attribute)
+                    and inner.func.attr == "_send"
+                ):
+                    continue
+                argument = inner.args[0] if inner.args else None
+                if isinstance(argument, ast.Call) and isinstance(
+                    argument.func, ast.Attribute
+                ):
+                    continue  # a SysEx builder from x5.messages, not a raw voice
+                offenders.add(node.name)
+        assert sorted(offenders) == ["audition_notes"], (
+            f"raw _send outside the funnel: {sorted(offenders)}; only "
+            f"request() and audition_notes may send without a messages builder"
+        )
+        audition = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "audition_notes"
+        )
+        assert any(
+            isinstance(inner, ast.Call)
+            and isinstance(inner.func, ast.Attribute)
+            and inner.func.attr == "_send"
+            and inner.args
+            and isinstance(inner.args[0], ast.Call)
+            and getattr(inner.args[0].func, "id", "") == "bytes"
+            for inner in ast.walk(audition)
+        ), "audition_notes no longer sends Channel Voice bytes itself"

@@ -632,3 +632,49 @@ Still open, and now a reading job rather than a guessing job: TABLE 1
 (program parameters, 164 bytes) and TABLE 2 (combination parameters, 136
 bytes) are on the same page and would name every field of the two bulk dumps
 x5ded already decodes by name only.
+
+## §13 — The sysex library's hardware verification — 2026-11-28
+
+The orchestrator-only pass the sysex-db plan requires. One session drove
+the unit; the full backup was taken first and the unit was verified back
+into its pre-test state at the end.
+
+**The backup, and the reads.** `x5cli backup-full` wrote
+`~/temp/x5ded-exports/syxdb-pretest-full-20261128-030026.syx`
+(34,624 bytes; 100 programs, 100 combinations, the Multi 0x68 body, the
+Multi 0x55 setup and the 0x51 global record; sha256 `07b58107…c0a69`).
+`x5cli db-capture` then read both banks into a throwaway library:
+200 records, exit 0, 4,950 duplicate warnings — mostly the combination
+bank's many `Init Combi` slots, which the fingerprint correctly groups
+as one sound. `db-list`'s search, filters and orders work on the real
+data, and `db-dedupe --report` independently agrees with the import-time
+warnings.
+
+**The gated writes.** One combination (row 101, the unit's own C000)
+into C99 — a free `Init Combi` slot — and one program (row 100,
+`SlowVoices`, the unit's A099) into A99, both with `--allow-write --yes`.
+Each send took its own destination backup
+(`~/temp/x5ded-backups/<timestamp>/`) and was verified by the fence's
+whole-bank read-back.
+
+**The edit-buffer load is byte-exact — both kinds.** The plan's
+decision 4 asked what the edit-mode read-back returns and whether the
+unit rewrites any bytes on load. Measured: after
+`load_program_edit_buffer` the `0x10` request (current program dump)
+returns **the edit buffer, 164/164 bytes identical** to the loaded
+record, its own name included — so the program preview's read-back is
+trustworthy after all, not merely a comparison of uncertain provenance.
+The combination path was already settled (`0x19` reads the combination
+edit buffer) and confirmed **136/136 identical**. **The unit rewrites
+nothing on edit-buffer load**, for either kind; the preview's exact
+comparison is measured, not assumed.
+
+**The audition.** One `audition_notes` phrase (C3/C4/G4/C5) played and
+released, note-offs and CC 123 in the `finally`.
+
+**The restore.** A99 and C99 were sent back from the backup
+(as one-record `.syx` files through the library's own db-import +
+db-send path, so the restore exercised the feature it verified) and
+read back by the fence. A final whole-bank re-read of both banks was
+**byte-identical to the pre-test backup** — the unit is in its pre-test
+state.

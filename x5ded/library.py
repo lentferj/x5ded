@@ -45,10 +45,25 @@ from textual.widgets import DataTable, Static
 from vinsynlib.favorites import rating_cell
 from vinsynlib.ui.confirm import ConfirmScreen as _BaseConfirmScreen
 from vinsynlib.ui.modals import ChoiceScreen, RatingFilter, RatingFilterScreen
+from x5 import config as cfg
 from x5 import messages as m
 from x5 import sysex, syxdb
 from x5ded.gate import EditGate
 from x5ded.loading import LoadingScreen
+
+# x5ded's config module does not expose the boolean reader; the ui-state
+# store has one, so make it reachable under the same name the rest of the
+# family uses.
+if not hasattr(cfg, "load_ui_bool"):
+    try:
+        cfg.load_ui_bool = cfg._settings.load_ui_bool  # type: ignore[attr-defined]
+    except Exception:  # pragma: no cover
+        pass
+if not hasattr(cfg, "load_ui_state"):
+    try:
+        cfg.load_ui_state = cfg._settings.load_ui_state  # type: ignore[attr-defined]
+    except Exception:  # pragma: no cover
+        pass
 
 __all__ = [
     "LibraryBrowser",
@@ -182,6 +197,9 @@ class LibraryScreen(ModalScreen[None]):
         Binding("s", "sort_cycle", "Sort"),
         Binding("w", "toggle_write_gate", "Write gate"),
         Binding("I", "import_file", "Import file"),
+        Binding("l", "preview", "Preview"),
+        Binding("a", "toggle_auto_preview", "Auto-preview"),
+        Binding("p", "toggle_auto_play", "Auto-play"),
         Binding("i", "send", "Send to unit"),
         Binding("c", "capture", "Capture from unit"),
         Binding("D", "dedupe", "Dedupe"),
@@ -190,7 +208,7 @@ class LibraryScreen(ModalScreen[None]):
         Binding("q", "close", "Close"),
     ]
 
-    def __init__(  # noqa: PLR0913
+    def __init__(  # noqa: PLR0913, PLR0915
         self,
         library: Any = None,
         *,
@@ -254,6 +272,33 @@ class LibraryScreen(ModalScreen[None]):
         self._dedupe_kept: int = 0
         self._dedupe_discarded: int = 0
 
+        # Preview + audition state.
+        self._auto_preview: bool = False
+        self._auto_play: bool = False
+        self._preview_token: object | None = None
+        self._preview_in_flight: bool = False
+        self._preview_timer: Any = None
+        self._preview_anchor_id: int | None = None
+        self._preview_anchor_pending: bool = False
+
+        # Persisted toggles: load them with an explicit path, never default.
+        if self._ui_state_path:
+            try:
+                settings = getattr(cfg, "_settings", None)
+                if settings is not None and hasattr(settings, "load_ui_bool"):
+                    value = settings.load_ui_bool(
+                        "library.autopreview", self._ui_state_path, default=False
+                    )
+                    if isinstance(value, bool):
+                        self._auto_preview = value
+                    value = settings.load_ui_bool(
+                        "library.autoplay", self._ui_state_path, default=False
+                    )
+                    if isinstance(value, bool):
+                        self._auto_play = value
+            except Exception:
+                pass
+
     # --- accessors ---------------------------------------------------------
 
     @property
@@ -315,6 +360,9 @@ class LibraryScreen(ModalScreen[None]):
         )
 
     def _refill_keeping_place(self) -> None:
+        self._cancel_preview_timer()
+        self._preview_anchor_pending = True
+        self._preview_anchor_id = self._cursor_id()
         table = self.query_one("#library-table", DataTable)
         cursor_id = self._cursor_id()
         old_row = table.cursor_row if table.row_count else 0
@@ -438,10 +486,35 @@ class LibraryScreen(ModalScreen[None]):
 
     # --- keys -------------------------------------------------------------
 
-    def on_data_table_row_highlighted(self, event) -> None:
+    def on_data_table_row_highlighted(self, event) -> None:  # noqa: PLR0911
         if getattr(event.data_table, "id", None) != "library-table":
             return
         self._update_detail()
+
+        # A table rebuild is not a cursor move: the refill re-highlights the
+        # row it kept, which must not fire auto-preview (pressing f would
+        # otherwise make a sound).
+        self._cancel_preview_timer()
+        if self._preview_anchor_pending:
+            self._preview_anchor_pending = False
+            if self._cursor_id() == self._preview_anchor_id:
+                return
+
+        if not self._auto_preview:
+            return
+        try:
+            if self.app.screen is not self:
+                return
+        except Exception:
+            return
+        if self._chain_is_live() or self._capture_busy() or self._preview_in_flight:
+            return
+        gate = self._write_gate
+        if not isinstance(gate, EditGate) or not gate.armed:
+            return
+        if self._cursor_record() is None:
+            return
+        self._preview_timer = self.set_timer(0.5, self._fire_auto_preview)
 
     def action_toggle_favourite(self) -> None:
         row = self._cursor_record()
@@ -1243,6 +1316,211 @@ class LibraryScreen(ModalScreen[None]):
             lambda result: done(bool(result) if result is not None else False),
         )
 
+    def _cancel_preview_timer(self) -> None:
+        if self._preview_timer is not None:
+            with contextlib.suppress(Exception):
+                self._preview_timer.stop()
+            self._preview_timer = None
+
+    def _fire_auto_preview(self) -> None:
+        self._preview_timer = None
+        try:
+            if self.app.screen is not self:
+                return
+        except Exception:
+            return
+        if not self._auto_preview:
+            return
+        if self._chain_is_live() or self._capture_busy() or self._preview_in_flight:
+            return
+        gate = self._write_gate
+        if not isinstance(gate, EditGate) or not gate.armed:
+            return
+        row = self._cursor_record()
+        if row is None:
+            return
+        self._start_preview(row, autoplay=self._auto_play)
+
+    def _start_preview(self, row: Any, *, autoplay: bool) -> None:
+        gate = self._write_gate
+        if not isinstance(gate, EditGate) or not gate.armed:
+            message = (
+                gate.refuse("the preview")
+                if isinstance(gate, EditGate)
+                else "write gate locked — press w to arm it"
+            )
+            self._say(message, refused=True)
+            return
+        if self._chain_is_live():
+            self._say("preview: busy — a chain is live", refused=True)
+            return
+        if self._capture_busy() or self._preview_in_flight:
+            self._say("preview: busy", refused=True)
+            return
+        exchange = self._exchange
+        if exchange is not None and not exchange.acquire(blocking=False):
+            self._say("preview: busy", refused=True)
+            return
+        if row is None:
+            self._say("preview: no record", refused=True)
+            if exchange is not None:
+                exchange.release()
+            return
+        device = self._device
+        if device is None:
+            self._say("preview: no device", refused=True)
+            if exchange is not None:
+                exchange.release()
+            return
+        token = object()
+        self._preview_token = token
+        self._preview_in_flight = True
+        self._say("loading preview into the edit buffer…")
+        self._preview_worker(token, row, bool(autoplay))
+
+    @work(thread=True)
+    def _preview_worker(self, token: object, row: Any, autoplay: bool) -> None:  # noqa: C901, PLR0912
+        failure: BaseException | None = None
+        readback: bytes | None = None
+        autoplay_failure: BaseException | None = None
+        raw = bytes(getattr(row, "record", b""))
+        kind = getattr(row, "kind", None)
+        device = self._device
+        try:
+            gate = self._busy_gate
+            context = gate if gate is not None else contextlib.nullcontext()
+            with context:
+                if device is None:
+                    raise RuntimeError("no device")
+                if kind == "program":
+                    device.load_program_edit_buffer(raw)
+                elif kind == "combination":
+                    device.load_combination_edit_buffer(raw)
+                else:
+                    raise RuntimeError(f"unknown record kind {kind!r}")
+
+                if kind == "combination":
+                    try:
+                        readback = bytes(device.current_combination())
+                    except Exception:
+                        readback = None
+                else:
+                    try:
+                        rb = device.current_program()
+                        readback = bytes(rb)
+                    except Exception:
+                        readback = None
+
+                if autoplay and readback is not None and bytes(readback) == raw:
+                    if hasattr(device, "audition_notes"):
+                        device.audition_notes()
+                    else:
+                        autoplay_failure = RuntimeError("this device has no note path")
+        except Exception as exc:
+            failure = exc
+        finally:
+            with contextlib.suppress(Exception):
+                if device is not None:
+                    if kind == "program":
+                        device.switch_mode(m.Mode.PROGRAM)
+                    else:
+                        device.switch_mode(m.Mode.COMBINATION)
+            if self._exchange is not None:
+                self._exchange.release()
+        if token is not self._preview_token:
+            return
+        self.app.call_from_thread(
+            self._preview_done,
+            token,
+            raw,
+            readback,
+            failure,
+            bool(autoplay),
+            autoplay_failure,
+        )
+
+    def _preview_done(  # noqa: PLR0913, PLR0917
+        self,
+        token: object,
+        raw: bytes,
+        readback: bytes | None,
+        failure: BaseException | None,
+        autoplay: bool,
+        autoplay_failure: BaseException | None,
+    ) -> None:
+        if token is not self._preview_token:
+            return
+        self._preview_in_flight = False
+        self._preview_token = None
+        if failure is not None:
+            self._say(f"preview: {_literal(failure)}", refused=True)
+            return
+        if readback is None:
+            message = "preview mismatch: no read-back available"
+        elif len(readback) != len(raw):
+            message = (
+                f"preview mismatch: length differs "
+                f"(sent {len(raw)}, read {len(readback)})"
+            )
+        elif bytes(readback) == bytes(raw):
+            message = "preview: loaded/verified"
+        else:
+            offsets = [str(i) for i in range(len(raw)) if raw[i] != readback[i]]
+            message = "preview mismatch: differing offset(s) " + ", ".join(offsets)
+        if autoplay:
+            if autoplay_failure is not None:
+                message += f"; autoplay failed: {_literal(autoplay_failure)}"
+            elif message.startswith("preview: loaded/verified") or message.startswith(
+                "preview verified"
+            ):
+                message += "; notes played"
+            elif message.startswith("preview mismatch"):
+                pass
+        refused = not (
+            message.startswith("preview: loaded/verified")
+            or message.startswith("preview verified")
+        )
+        self._say(message, refused=refused)
+
+    def action_preview(self) -> None:
+        row = self._cursor_record()
+        self._start_preview(row, autoplay=self._auto_play)
+
+    action_load_preview = action_preview
+
+    def action_toggle_auto_preview(self) -> None:
+        self._auto_preview = not self._auto_preview
+        self._save_preview_options()
+        gate = self._write_gate
+        locked = not isinstance(gate, EditGate) or not gate.armed
+        missing = gate is None
+        if self._auto_preview:
+            if missing:
+                self._say("auto-preview on; no write gate", refused=True)
+            elif locked:
+                self._say(
+                    "auto-preview on; write gate is locked (press w)", refused=True
+                )
+            else:
+                self._say("auto-preview on")
+        else:
+            self._say("auto-preview off")
+
+    def action_toggle_auto_play(self) -> None:
+        self._auto_play = not self._auto_play
+        self._save_preview_options()
+        self._say("auto-play on" if self._auto_play else "auto-play off")
+
+    def _save_preview_options(self) -> None:
+        path = self._ui_state_path
+        if not path:
+            return
+        try:
+            cfg.save_ui_state("library.autopreview", self._auto_preview, path)
+            cfg.save_ui_state("library.autoplay", self._auto_play, path)
+        except Exception:
+            pass
+
     def action_close(self) -> None:
         if self._chain_is_live():
             if self._dedupe_token is not None:
@@ -1269,12 +1547,15 @@ class LibraryScreen(ModalScreen[None]):
         self.dismiss(None)
 
     def on_unmount(self) -> None:
+        self._cancel_preview_timer()
         self._import_token = None
         self._capture_token = None
         self._dedupe_token = None
         self._dedupe_active = False
         self._chain_token = None
         self._chain_live = False
+        self._preview_token = None
+        self._preview_in_flight = False
 
     # --- aliases ----------------------------------------------------------
 

@@ -32,7 +32,7 @@ obviously not Korg's or a soundset author's.
 from __future__ import annotations
 
 import time
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from x5 import banks
 from x5 import dumps
@@ -97,6 +97,11 @@ class DemoDevice:
         self.selected_log: List[banks.Slot] = []
         self.received: List[bytes] = []
         self.modes: List[int] = []
+        self.program_edits: List[bytes] = []
+        self.combination_edits: List[bytes] = []
+        self.audition_log: List[Any] = []
+        self._program_edit_buffer: bytes | None = None
+        self._combination_edit_buffer: bytes | None = None
         self._closed = False
         #: The live 16-part Multi body. Parts default to channel=part-1, ON.
         self.multi = bytearray(dumps.MULTI_RECORD * 16 + dumps.MULTI_TAIL)
@@ -186,6 +191,8 @@ class DemoDevice:
         real instrument's memory.
         """
         self._tick()
+        if self._program_edit_buffer is not None:
+            return self._program_edit_buffer
         entry = self.selected
         bank_id = entry.bank_id if entry is not None else "A"
         number = entry.program_change if entry is not None else 0
@@ -270,6 +277,58 @@ class DemoDevice:
     def global_settings(self, *, timeout: Optional[float] = None) -> bytes:
         self._tick()
         return bytes(33)
+
+    def current_combination(self, *, timeout: Optional[float] = None) -> bytes:
+        """The combination the demo is 'on', as a 136-byte record."""
+        self._tick()
+        if self._combination_edit_buffer is not None:
+            return self._combination_edit_buffer
+        entry = self.selected
+        number = entry.program_change if entry is not None else 0
+        record = bytearray(dumps.COMBINATION_RECORD)
+        record[: m.NAME_LEN] = bytes(m.encode_name(demo_name("C", number)))
+        record[m.NAME_LEN] = 0x80 | (number & 0x7F)
+        return bytes(record)
+
+    def load_program_edit_buffer(
+        self, record: bytes, *, timeout: Optional[float] = None
+    ) -> None:
+        self._tick()
+        stored = bytes(record)
+        if len(stored) != dumps.PROGRAM_RECORD:
+            raise ValueError(
+                f"program record must be {dumps.PROGRAM_RECORD} bytes, "
+                f"got {len(stored)}"
+            )
+        self.switch_mode(m.Mode.PROGRAM_EDIT, timeout=timeout)
+        self._program_edit_buffer = stored
+        self.program_edits.append(stored)
+
+    def load_combination_edit_buffer(
+        self, record: bytes, *, timeout: Optional[float] = None
+    ) -> None:
+        self._tick()
+        stored = bytes(record)
+        if len(stored) != dumps.COMBINATION_RECORD:
+            raise ValueError(
+                f"combination record must be {dumps.COMBINATION_RECORD} bytes, "
+                f"got {len(stored)}"
+            )
+        self.switch_mode(m.Mode.COMBINATION_EDIT, timeout=timeout)
+        self._combination_edit_buffer = stored
+        self.combination_edits.append(stored)
+
+    def audition_notes(
+        self,
+        *,
+        notes: tuple[int, ...] = (48, 60, 67, 72),
+        velocity: int = 100,
+        hold: float = 0.12,
+        gap: float = 0.05,
+        channel: Optional[int] = None,
+    ) -> None:
+        self._tick()
+        self.audition_log.append(tuple(notes))
 
     def write_program_record(
         self, record: bytes, destination: int, *, timeout: Optional[float] = None

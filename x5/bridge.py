@@ -880,6 +880,83 @@ class X5Bridge:
                 f"combination record[{destination}] length mismatch"
             )
 
+    def load_program_edit_buffer(
+        self, record: bytes, *, timeout: Optional[float] = None
+    ) -> None:
+        """Load a program record into the edit buffer (message 1 only).
+
+        Mode Change into ``Mode.PROGRAM_EDIT``, then
+        ``write.program_parameter_dump`` (0x40), expecting
+        ``Function.DATA_LOAD_COMPLETED``.  ``DeviceRefused`` propagates:
+        the unit answered, which is information.  Nothing is stored (no
+        ``0x11`` write request) and the play mode is **not** restored --
+        the caller owns the fence.  Whether ``current_program()`` reads
+        back what was loaded is not established (decision 4); callers
+        compare and name offsets, never claiming success over an
+        untrusted read-back.
+        """
+        if len(record) != dumps.PROGRAM_RECORD:
+            raise ValueError(
+                f"program record must be {dumps.PROGRAM_RECORD} bytes, "
+                f"got {len(record)}"
+            )
+        self._set_mode(m.Mode.PROGRAM_EDIT, timeout=timeout)
+        dump_frame = write.program_parameter_dump(record, self.channel)
+        self.request(dump_frame, m.Function.DATA_LOAD_COMPLETED, timeout=timeout)
+
+    def load_combination_edit_buffer(
+        self, record: bytes, *, timeout: Optional[float] = None
+    ) -> None:
+        """Load a combination record into the edit buffer (message 1 only).
+
+        Mode Change into ``Mode.COMBINATION_EDIT``, then
+        ``write.combination_parameter_dump`` (0x49), expecting
+        ``Function.DATA_LOAD_COMPLETED``.  ``DeviceRefused`` propagates.
+        Nothing is stored (no ``0x1A`` write request) and the play mode
+        is **not** restored -- the caller owns the fence.  The read-back
+        is settled here: ``current_combination`` reads the combination
+        edit buffer.
+        """
+        if len(record) != dumps.COMBINATION_RECORD:
+            raise ValueError(
+                f"combination record must be {dumps.COMBINATION_RECORD} bytes, "
+                f"got {len(record)}"
+            )
+        self._set_mode(m.Mode.COMBINATION_EDIT, timeout=timeout)
+        dump_frame = write.combination_parameter_dump(record, self.channel)
+        self.request(dump_frame, m.Function.DATA_LOAD_COMPLETED, timeout=timeout)
+
+    def audition_notes(
+        self,
+        *,
+        notes: Tuple[int, ...] = (48, 60, 67, 72),
+        velocity: int = 100,
+        hold: float = 0.12,
+        gap: float = 0.05,
+    ) -> None:
+        """Play the audition phrase C3/C4/G4/C5.
+
+        Channel Voice note-ons/offs on :attr:`channel`, velocity 100,
+        short holds, then -- in a ``finally`` -- every note-off plus
+        CC 123 (all notes off).  ``SEND_GAP`` is used between messages.
+        """
+        use = self.channel
+        if not 0 <= use <= 15:
+            raise ValueError(f"channel {use} is outside 0-15")
+        on_status = 0x90 | use
+        off_status = 0x80 | use
+        cc_status = 0xB0 | use
+        try:
+            for note in notes:
+                self._send(bytes([on_status, note & 0x7F, velocity & 0x7F]))
+                time.sleep(hold)
+                self._send(bytes([off_status, note & 0x7F, 0]))
+                time.sleep(gap)
+        finally:
+            for note in notes:
+                self._send(bytes([off_status, note & 0x7F, 0]))
+            self._send(bytes([cc_status, 123, 0]))
+
     def write_multi_setup(
         self, payload: bytes, *, timeout: Optional[float] = None
     ) -> None:

@@ -152,6 +152,44 @@ async def test_mismatch_named_when_read_differs(tmp_path) -> None:
         assert "10" in _status(app.screen)
 
 
+async def test_audition_plays_with_p_on_even_when_the_readback_differs(
+    tmp_path,
+) -> None:
+    """Auto-play is the audition's only condition, per the plan.
+
+    A read-back that differs is a report of its own; the edit buffer was
+    still loaded and acknowledged, so the phrase plays while the unit is
+    in the edit mode either way.
+    """
+    path = str(tmp_path / "lib.db")
+    _seed(path, ["AlphaPatch"])
+    device = _demo_device()
+
+    original = device.current_program
+
+    def read_altered(*, timeout=None):
+        data = bytearray(original(timeout=timeout))
+        data[10] ^= 0xFF
+        return bytes(data)
+
+    device.current_program = read_altered
+    app = X5dedApp(device, catalog=cat.empty(), library=path, allow_write=True)
+    async with app.run_test() as pilot:
+        await _open_library(pilot, app)
+        await pilot.pause()
+        before_notes = len(device.audition_log)
+        await pilot.press("p")
+        await pilot.pause()
+        await pilot.press("l")
+        for _ in range(200):
+            await pilot.pause()
+            status = _status(app.screen)
+            if "mismatch" in status or "loaded/verified" in status:
+                break
+        assert "mismatch" in status
+        assert len(device.audition_log) == before_notes + 1
+
+
 async def test_toggles_persist(tmp_path) -> None:
     path = str(tmp_path / "lib.db")
     cfg_path = str(tmp_path / "config.toml")

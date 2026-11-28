@@ -1411,7 +1411,10 @@ class LibraryScreen(ModalScreen[None]):
                     except Exception:
                         readback = None
 
-                if autoplay and readback is not None and bytes(readback) == raw:
+                if autoplay:
+                    # The load itself is already acknowledged or raised; the
+                    # read-back is a separate report. The audition plays the
+                    # edit buffer, which is what the unit is still in.
                     if hasattr(device, "audition_notes"):
                         device.audition_notes()
                     else:

@@ -51,12 +51,13 @@ Program Change in Combination Play mode.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import datetime
 import os
 import sys
 import threading
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from textual import work
 from textual.app import App, ComposeResult
@@ -1275,8 +1276,53 @@ class X5dedApp(App):
                 exchange=self._exchange,
                 busy_gate=self._busy_gate,
                 is_busy=lambda: self._busy,
+                send_handler=self.library_send,
             )
         )
+
+    def library_send(self, source_bank: Any, screen: Any = None) -> None:
+        """Hand a prepared library SourceBank to the existing import plan.
+
+        Builds an :class:`x5.importing.ImportPlan` via
+        ``importing.plan_selected`` (one pair per row: ordinal → slot) and
+        hands it to :meth:`_prepare_import_plan`, so the destination backup,
+        ``WriteConfirmScreen`` confirmation, ``_import_worker`` write with
+        read-back verify, undo entries and the names update are exactly the
+        import path's.  No second writer is introduced.
+        """
+        if source_bank is None:
+            message = "send is not wired"
+            if screen is not None:
+                with contextlib.suppress(AttributeError):
+                    screen._say(message, refused=True)
+            self.notify_status(message, refused=True)
+            return
+        if not self._write_gate.armed:
+            message = self._write_gate.refuse("the send")
+            if screen is not None:
+                with contextlib.suppress(AttributeError):
+                    screen._say(message, refused=True)
+            self.notify_status(message, refused=True)
+            return
+        from x5 import importing
+
+        rows = list(getattr(source_bank, "records", ()))
+        pairs: list[tuple[int, int]] = []
+        for ordinal, record in enumerate(rows):
+            slot = getattr(record, "slot", None)
+            if (
+                isinstance(slot, bool)
+                or not isinstance(slot, int)
+                or not (0 <= slot <= 99)
+            ):
+                slot = ordinal
+            pairs.append((ordinal, slot))
+        try:
+            plan = importing.plan_selected(source_bank, pairs)
+        except Exception as exc:
+            self.notify_status(f"send: {exc}", refused=True)
+            return
+        self._prepare_import_plan(plan)
 
     def action_toggle_write_gate(self) -> None:
         self._write_gate.toggle()

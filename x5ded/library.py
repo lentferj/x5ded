@@ -182,6 +182,7 @@ class LibraryScreen(ModalScreen[None]):
         Binding("s", "sort_cycle", "Sort"),
         Binding("w", "toggle_write_gate", "Write gate"),
         Binding("I", "import_file", "Import file"),
+        Binding("i", "send", "Send to unit"),
         Binding("c", "capture", "Capture from unit"),
         Binding("D", "dedupe", "Dedupe"),
         Binding("E", "erase", "Erase"),
@@ -200,9 +201,9 @@ class LibraryScreen(ModalScreen[None]):
         exchange: Any = None,
         busy_gate: Any = None,
         is_busy: Callable[[], bool] | None = None,
-        **kwargs: Any,
+        send_handler: Any = None,
     ) -> None:
-        super().__init__(**kwargs)
+        super().__init__()
         self._library = _coerce_library(library)
         self._favorites = favorites
         self._write_gate = write_gate
@@ -211,6 +212,7 @@ class LibraryScreen(ModalScreen[None]):
         self._exchange = exchange
         self._busy_gate = busy_gate
         self._is_busy = is_busy
+        self._send_handler = send_handler
         self._rows: list[Any] = []
         self._display: dict[int, str] = {}
         self._search: str | None = None
@@ -261,6 +263,10 @@ class LibraryScreen(ModalScreen[None]):
     @property
     def write_gate(self) -> Any:
         return self._write_gate
+
+    @property
+    def send_handler(self) -> Any:
+        return self._send_handler
 
     # --- layout -----------------------------------------------------------
 
@@ -1098,6 +1104,102 @@ class LibraryScreen(ModalScreen[None]):
             f"rows discarded {discarded}, rows kept {kept}){suffix}"
         )
         self._say(message)
+
+    def action_send(self) -> None:
+        """Send the filtered/selected rows to the unit (``i``).
+
+        The rows on screen become a :class:`x5.sysex.SourceBank` and flow
+        through the app's existing ``_prepare_import_plan`` →
+        ``WriteConfirmScreen`` → ``_import_worker`` path: gate, destination
+        backup, read-back verify, undo entries and the names update are all
+        the import path's.  No second writer is introduced and the store is
+        not touched.
+        """
+        if self._chain_is_live():
+            self._say("busy — a chain is live", refused=True)
+            return
+        if self._capture_busy():
+            self._say("busy", refused=True)
+            return
+        if not self._rows:
+            self._say("nothing to send", refused=True)
+            return
+        gate = self._write_gate
+        if not isinstance(gate, EditGate) or not gate.armed:
+            message = (
+                gate.refuse("the send")
+                if isinstance(gate, EditGate)
+                else "write gate locked — press w to arm it"
+            )
+            self._say(message, refused=True)
+            return
+        bank = self._build_send_source_bank()
+        if bank is None:
+            return
+        handler = self._resolve_send_handler()
+        if handler is None:
+            self._say("send is not wired", refused=True)
+            return
+        self.dismiss(None)
+        try:
+            handler(bank)
+        except TypeError:
+            try:
+                handler(self, bank)
+            except Exception as exc:
+                with contextlib.suppress(Exception):
+                    self.app.notify_status(f"send: {exc}", refused=True)  # type: ignore[attr-defined]
+        except Exception as exc:
+            with contextlib.suppress(Exception):
+                self.app.notify_status(f"send: {exc}", refused=True)  # type: ignore[attr-defined]
+
+    action_send_selection = action_send
+
+    def _build_send_source_bank(self) -> Any:
+        rows = sorted(self._rows, key=lambda row: getattr(row, "id", 0))
+        if not rows:
+            self._say("nothing to send", refused=True)
+            return None
+        kinds = {getattr(row, "kind", None) for row in rows}
+        if len(kinds) != 1:
+            self._say("send needs a single record kind", refused=True)
+            return None
+        kind = next(iter(kinds))
+        if kind not in ("program", "combination"):
+            self._say("nothing to send", refused=True)
+            return None
+        function = (
+            m.Function.PROGRAM_DUMP
+            if kind == "program"
+            else m.Function.COMBINATION_PARAMETER_DUMP
+        )
+        records: list[Any] = []
+        for ordinal, row in enumerate(rows):
+            slot = getattr(row, "source_slot", None)
+            if (
+                isinstance(slot, bool)
+                or not isinstance(slot, int)
+                or not (0 <= slot <= 99)
+            ):
+                slot = ordinal
+            records.append(
+                sysex.LibraryRecord(
+                    function=function,
+                    kind=kind,
+                    slot=slot,
+                    record=bytes(row.record),
+                    source=(
+                        getattr(row, "source_label", "") or getattr(row, "name", "")
+                    ),
+                )
+            )
+        return sysex.SourceBank(
+            index=0, kind=kind, label="library selection", records=tuple(records)
+        )
+
+    def _resolve_send_handler(self) -> Any:
+        """The injected hand-off, or ``None`` when the screen was built bare."""
+        return self._send_handler
 
     def action_toggle_write_gate(self) -> None:
         gate = self._write_gate

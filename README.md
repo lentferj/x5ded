@@ -301,8 +301,9 @@ General MIDI and the X5D offers no dump for it, so it is skipped and the
 status line says so.
 
 Then press `enter` on a program to send a program change. **That will sound.**
-It is the only thing in x5ded that does, and it is bound to one key on
-purpose.
+It is the only thing in the main browser that does, and it is bound to one key
+on purpose. The [sysex library](#sysex-library) can also sound, but only when
+you opt in to its audition toggle.
 
 If the result is always a General MIDI drum kit no matter which program you
 pick, check the bank: a freshly powered X5D sits in Bank G whatever a
@@ -458,6 +459,118 @@ read-only.
 The protocol reference, including the two-message write sequence and the
 mode change, is in [docs/WRITE_PROTOCOL.md](docs/WRITE_PROTOCOL.md).
 
+## Sysex library
+
+x5ded can keep a **local library** of records, separate from what is on the
+instrument and from transfer files. It holds the two stored, writable kinds —
+programs (164 bytes) and combinations (136 bytes) — each with your own
+favourite mark, rating, tags and note. Import records from a `.syx`/`.sqs`
+file, read them off the unit, send a library row back to a slot, and find
+duplicates by sound. Nothing goes to the instrument unless you ask, and
+annotations never travel in a `.syx`.
+
+The store is one SQLite file, `sysex-library.db`, in the same per-platform data
+directory as `favorites.db` (`~/.local/share/x5ded/` on Linux,
+`~/Library/Application Support/x5ded/` on macOS, `%LOCALAPPDATA%\x5ded\` on
+Windows). Every `db-*` command accepts `--db PATH` to use another file;
+`:memory:` works too. Deleting the file loses the library and all its
+annotations — it is your own work, so back it up like `favorites.db`.
+
+Press `L` in the main browser to open the library. Its keys are in
+[Keys](#keys); the commands below are in [Command line](#command-line).
+
+### Duplicates: the name and the FX block are masked
+
+Two records are compared by a **sound fingerprint**: a hash of the whole
+record with the **name** cleared (the first 10 bytes, using the same length the
+decoder uses) and the **29-byte common effect block** cleared. The block's
+position comes from the verified effect layout — 135 in a program, 11 in a
+combination — and neither the offsets nor the size is written into the checker
+by hand, so a corrected layout moves the fingerprint with it. A rename is
+therefore the same sound, and so is a change that only touches FX. A second,
+raw fingerprint keeps the name, so a rename changes that one; the sound one is
+what duplicates are grouped by. A program and a combination never compare as
+duplicates of each other.
+
+That gives two tiers on a same-sound hit:
+
+| tier | the report says | meaning |
+|---|---|---|
+| full | `100% duplicate (sound and FX identical)` | sound and FX both match — the name may differ, and the report then says so |
+| fx-only | `same sound, FX settings differ` | the sound matches but the effect block does not |
+
+Rows are grouped by (kind, sound fingerprint). A dedupe scan keeps the **best**
+row of each group — highest rating, then favourited, then earliest added, then
+lowest id — and a discard carries the others' annotations into the survivor:
+the higher rating, favourited if either was, the earliest added date, and
+tags/notes only where the survivor has none. Tags are never concatenated.
+Identical names are told apart by row id: a `#n` suffix is added only when the
+browser renders two visible rows with the same name, and never reaches a
+record or the instrument. Stored names keep their leading spaces — only
+trailing padding is stripped, as everywhere else in x5ded.
+
+Four duplicate policies, shared by import, capture and the browser:
+
+| policy | flag | what happens |
+|---|---|---|
+| bypass | `--no-dupe-check` | no check and no warnings; insert everything |
+| auto-discard full | `--discard-full` | silently skip full hits, keep everything else |
+| auto-discard full + FX | `--discard-sound` | also skip fx-only hits |
+| decide per hit (default) | none | CLI keeps the record and prints a warning naming the matched row id, name and tier; the browser asks per hit |
+
+### Preview, and hearing it
+
+`l` loads the focused library row into the unit's **edit buffer** without
+storing it. It sends message 1 of the two-message write sequence — a parameter
+dump in the matching edit mode — and leaves the write request off. The unit
+answers `DATA LOAD COMPLETED` (or refuses the load), so "it took the bytes" is
+known from the reply, not guessed. A read-back then compares the buffer with
+the record and names any differing offsets. For both record kinds the
+comparison is **byte-exact and measured** on hardware — the unit rewrites no
+bytes on load; the findings are in `docs/RESOLUTION_NOTES.md`, §13. The play
+mode is restored afterwards.
+
+Preview is an armed action: it is behind the `w` write gate, checked before any
+work starts, and is refused while an import, capture or dedupe run is active.
+It stores nothing, so no destination backup is needed, but the unit's mode and
+edit buffer do change, so the same fence applies. Cursor movement stays silent
+unless you opt in: `a` turns on auto-preview on cursor move (0.5 s debounce,
+off by default) and `p` turns on audition notes (also off by default); both
+choices are remembered, and auto-preview skips quietly when the gate is locked
+or a dialog is open while the explicit `l` refuses loudly. With `p` on, the
+preview plays the short phrase C3 / C4 / G4 / C5 at velocity 100 while still in
+edit mode, with every note-off and an all-notes-off message at the end. It is
+the only way x5ded makes a sound besides `enter`.
+
+### Commands
+
+`db-import FILE [FILE...]` reads programs and combinations out of every source
+bank in the file(s) and inserts them. `--bank-index N` (also `--bank`) picks a
+source bank; the duplicate-policy flags above apply; `--dry-run` lists the
+inserts and hits without creating a store. `db-list` searches and filters with
+`--search RE` (case-insensitive regex), `--kind program|combination`,
+`--favs`, `--non-favs`, `--rating-at-least N`, `--rating-exactly N`,
+`--order id|name|rating|added` and `--inactive` (show discarded rows), and
+names the row id, kind, name, rating, favourite, source and a fingerprint
+prefix.
+`db-fav ID`, `db-rate ID STARS` (0–5), `db-tag ID TAGS` and `db-note ID TEXT`
+annotate one row and validate the id first. `db-capture [--bank A|C]` reads the
+named bank off the unit (both when the flag is omitted) into the library as a
+device read — no write gate; it copies each slot's favourite/rating/tags/note
+once from the favourites store, and `--favorites PATH` points that store (a
+demo run without it never opens the real one). A failed bank read is named and
+the other bank still lands; the command exits non-zero if any bank failed. Bank
+G is never captured. `db-dedupe` is a report by default; `--report` is explicit,
+and `--discard-full` / `--discard-sound` discard the non-best rows of every
+group, merging annotations as above. `db-send` writes to the unit through the
+same planner, backup, read-back and undo path as file import — there is no
+second writer. `--program ID=DST` and `--combination ID=DST` are repeatable;
+`--append` fills trailing free slots with the selection filters
+(`--search`, `--kind`, `--favs`, `--non-favs`, `--rating-at-least`,
+`--rating-exactly`), and `--cut` drops what does not fit. An id excluded by the
+filters is a usage error. `--dry-run` prints the plan without a device; a real
+write needs `--allow-write --yes`.
+
 ## What x5ded writes on your disk
 
 | file | what it is | if you delete it |
@@ -466,13 +579,14 @@ mode change, is in [docs/WRITE_PROTOCOL.md](docs/WRITE_PROTOCOL.md).
 | `live-names.json` beside `favorites.db` — `~/.local/share/x5ded/live-names.json` on Linux, `~/Library/Application Support/x5ded/live-names.json` on macOS, `%LOCALAPPDATA%\x5ded\live-names.json` on Windows | the names last read off the unit, per bank | read them again; until then the browser shows numbers |
 | `x5/data/catalog.json` in this checkout | names built from your own `.syx` dumps | rebuild it, or read the names from the unit |
 | `favorites.db` in the platform data directory | your favourites, tags, notes and ratings | **your own work. Back this one up** |
+| `sysex-library.db` in the platform data directory, beside `favorites.db` | the imported/captured library — programs and combinations — with their local favourites, ratings, tags and notes | **your own work. Back this one up** |
 | `~/temp/x5ded-backups/<timestamp>/*.json` | backups you make with `b` or `x5cli backup` | **your own data. Keep it** |
 | `~/temp/x5ded-exports/*.syx` | selected/favourite exports, full backups and restored sources | **your own data. Keep it** |
 
 The config, live-names and catalog are disposable caches; none of them is
-Korg's to redistribute. The favourites database and the backups are your own
-work. The port in `config.toml` is a **cache**, not a setting: if it is ever
-wrong, delete it or run with `--scan`.
+Korg's to redistribute. The favourites database, the sysex library and the
+backups are your own work. The port in `config.toml` is a **cache**, not a
+setting: if it is ever wrong, delete it or run with `--scan`.
 
 An older x5ded kept the names in `x5/data/live.json`. If that file exists, the
 new sidecar is filled from it once and the old file is left alone.
@@ -528,15 +642,38 @@ new sidecar is filled from it once and the old file is left alone.
 | `e` | export the selected slot, favourites or current bank — **reads only** |
 | `B` | full backup to one `.syx` — **reads only** |
 | `I` | import a `.syx`/`.sqs` — **writes; gate + confirm + backup** |
+| `L` | open the sysex library browser |
 | `R` | restore a full backup — **writes; gate + confirm + backup** |
 | `N` | initialise all Bank A programs from `Init Voice` — **writes; gate + confirm + backup** |
 | `z` / `Z` | undo the last write / undo all — **writes** |
 | `w` | arm or lock the write gate |
 | `?` / `q` | help / quit |
 
-**Moving the cursor never sends anything**, enforced by a test. Favourites,
-ratings, tags and notes live in a local database and are never sent to the
-instrument. `E`, `z` and `Z` are refused while the write gate is locked.
+In the sysex library (`L`), these keys act on the focused library row:
+
+| | |
+|---|---|
+| `f` / `*` / `t` / `n` | favourite, rating, tags, note on that row — local only |
+| `/` | search the library by name (regex) |
+| `V` | rating filter |
+| `v` | cycle views: all → favourites only → non-favourites only |
+| `s` | cycle sort: id → name → rating → added |
+| `I` | import `.syx`/`.sqs` records into the library — offline |
+| `c` | capture Banks A and C off the unit into the library — **reads only** |
+| `D` | dedupe scan — discard keeps the best row and merges annotations |
+| `i` | send the selection to the unit — **writes; gate + confirm + backup** |
+| `l` | preview the focused row in the edit buffer — **gated; stores nothing** |
+| `a` | toggle auto-preview on cursor move — off by default |
+| `p` | toggle audition notes with preview — off by default |
+| `w` | arm or lock the write gate (the same one the browser uses) |
+| `E` | erase the focused row — danger confirmation |
+| `esc` / `q` | back out one layer at a time — search → rating filter → view — then close |
+
+**Moving the cursor never sends anything**, enforced by a test — in the main
+browser and, by default, in the [sysex library](#sysex-library), where preview
+on cursor move is opt-in. Favourites, ratings, tags and notes live in a local
+database and are never sent to the instrument. `E`, `z` and `Z` are refused
+while the write gate is locked.
 
 ## Command line
 
@@ -570,6 +707,26 @@ x5cli restore-full full.syx --allow-write --yes   # WRITE A/C + Multi edit buffe
 x5cli init-bank --bank A --allow-write --yes      # WRITE 100 Init Voice programs
 x5cli init-bank --bank C --allow-write --yes      # WRITE 100 Init Combi combinations
 x5cli init-bank --bank A --template-file JayB_X5D.syx --allow-write --yes
+
+# sysex library (see "Sysex library" above; --db PATH overrides the store)
+x5cli db-import a.syx b.syx --bank-index 0 --no-dupe-check --dry-run --db lib.db
+x5cli db-import file.syx --discard-full --db lib.db
+x5cli db-import file.syx --discard-sound --db lib.db
+x5cli db-list --search "bell" --kind program --rating-at-least 3 --order rating --db lib.db
+x5cli db-list --favs --rating-exactly 5 --inactive --db lib.db
+x5cli db-list --non-favs --db lib.db
+x5cli db-fav 12 --db lib.db                     # toggle a row's favourite
+x5cli db-rate 12 5 --db lib.db                  # rate 0-5
+x5cli db-tag 12 "tag1,tag2" --db lib.db
+x5cli db-note 12 "a note" --db lib.db
+x5cli db-capture --bank A --discard-full --db lib.db      # device read; no gate
+x5cli db-capture --bank C --no-dupe-check --favorites favs.db --db lib.db
+x5cli db-dedupe --report --db lib.db            # the default: list only
+x5cli db-dedupe --discard-full --db lib.db
+x5cli db-dedupe --discard-sound --db lib.db
+x5cli db-send --program 12=5 --combination 30=99 --allow-write --yes --db lib.db
+x5cli db-send --append --favs --rating-at-least 4 --cut --allow-write --yes --db lib.db
+x5cli db-send --search "bell" --kind program --non-favs --rating-exactly 5 --dry-run --db lib.db
 ```
 
 `--scan` and `--config` work here as they do in `x5ded`: `x5cli status`
@@ -591,6 +748,7 @@ reader handles both extensions.
 | selected/favourite export | one 0x40 program or 0x49 combination parameter dump per record, in source order; no slot number |
 | full bank export | one 0x4C All Program or 0x4D All Combination dump |
 | full backup | 0x4C (Bank A), 0x4D (Bank C), 0x68 (Multi 0x68 body), 0x55 (Multi setup), 0x51 (global) |
+| library import | the same 0x4C/0x4D banks and individual 0x40/0x49 records, read into `sysex-library.db` — the file is not written back and annotations stay local |
 
 Import reads 0x4C/0x4D full or partial banks, individual 0x40/0x49 records,
 and the 0x51/0x55/0x68 payloads. A whole-bank import keeps the source slot
@@ -599,6 +757,10 @@ slot; a slot is free when its name is blank/whitespace, or exactly `Init Voice`
 for a program / `Init Combi` for a combination (case-insensitive). `--cut`
 drops the records that do not fit. Bank G is ROM and is never
 exported, imported or written.
+
+The sysex library uses these same shapes, not a new one: `db-import` reads them
+into the local store, `db-capture` reads whole 0x4C/0x4D banks off the unit, and
+`db-send` writes the selected rows as individual 0x40/0x49 dumps in id order.
 
 The 0x51 global record has no verified write path, so a full restore leaves
 it untouched and says so. Multi is an edit buffer: 0x68 can be loaded into

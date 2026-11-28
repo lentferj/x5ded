@@ -678,3 +678,164 @@ db-send path, so the restore exercised the feature it verified) and
 read back by the fence. A final whole-bank re-read of both banks was
 **byte-identical to the pre-test backup** — the unit is in its pre-test
 state.
+
+## §14 — The sysex library: how the store and its rules were worked out — 2026-11-28
+
+Everything below is the design record, kept separate from §13's measurement.
+Where a number appears it is one the code derives from the module that owns
+it; the hardware results are in §13 and are not repeated here.
+
+### 14.1 One store, both record kinds
+
+The question was whether to add a second database beside `favorites.db` and
+what shape it should have. The answer followed the family's existing store:
+one SQLite file, `sysex-library.db`, in the same per-platform data directory
+as `favorites.db`, with a `--db PATH` override at every call site and `:memory:`
+for tests. One connection per store, `check_same_thread=False`, guarded by the
+same `RLock`/`_LockedConnection` pattern the favourites store uses; WAL mode;
+a schema version in `PRAGMA user_version` that refuses a *newer* database
+rather than guessing at its columns. A `transaction()` context manager keeps
+multi-row operations (discard with annotation merge) atomic.
+
+The `records` table carries the raw `BLOB`, the derived name and its folded
+key, both fingerprints, source metadata (`syx`/`sqs`/`device`, path, slot,
+label), imported timestamp, the four annotation columns, and an `active` flag
+for soft hiding. The decision that mattered was the `kind` column: the two
+sibling adoptions each shipped one kind and reserved the column for later, but
+the instrument has **two** stored, writable record kinds, so both went in from
+day one and are validated by their exact sizes (164 and 136 bytes; anything
+else is a `ValueError`). A program and a combination never share a duplicate
+group. Later kinds — the non-sound ones, if a verified write path ever exists
+for them — are a new `kind` value plus at most nullable columns, so no schema
+migration is needed; they simply leave the name and digest columns empty.
+
+The library was kept strictly local: it is a store of records and of the
+user's own annotations, nothing about a bank's mode or channel, and annotations
+never travel in a transfer file.
+
+### 14.2 The fingerprint mask, derived rather than written down
+
+The duplicate checker needed a notion of "same sound" that survives a rename
+and survives an FX-only edit, because the instrument carries its effects
+*inside* each record. That is the sibling Alesis project's second tier: here
+it exists from the start.
+
+The mask is taken from the modules that own each region, not from literals
+in the store:
+
+- the **name** is the first `m.NAME_LEN` (10) bytes of either record — the same
+  span `dumps.program_name` reads and the layout puts the name first for both
+  kinds. Clearing it makes a rename the same sound.
+- the **effect block** is the common 29-byte block in `docs/EFFECTS.md` (the
+  manual's printed page 181, "11 EFFECT PARAMETER"), placed by
+  `effects.block_offset(kind)` — 135 in a program, 11 in a combination — with
+  width `effects.EFFECT_BLOCK_SIZE`. Clearing it makes an FX-only edit the same
+  sound.
+
+`sound_digest` is SHA-256 over the record with those two half-open ranges
+zeroed; `full_digest` hashes the raw record, so a rename changes only the
+latter; `fx_bytes` returns just the effect block for the tier comparison. The
+offsets live in `x5.effects`, the name length in `x5.messages`, and the block
+width beside the effect layout — the store repeats none of them, so a
+corrected layout moves the mask with it. The mask is pinned by round-trip
+tests that flip the name, flip only an FX byte, flip a sound byte, and walk
+every byte of the masked regions; a program and a combination are asserted
+never to match.
+
+Two wrong turns were worth avoiding here. Writing `135`, `11`, `10` and `29`
+into the checker would make a layout correction silently wrong. And deriving
+the stored name with `.strip()` instead of the decoder's trailing-only
+`.rstrip()` would silently rewrite the instrument's leading centring — the
+name in the store is taken once from `m.decode_name(record[:m.NAME_LEN])` and
+never mutated afterwards. Only the display adds a `#n` suffix, and only when
+two visible rows share a name (ranked by id); the real name is what reaches
+the unit.
+
+### 14.3 Two tiers, and why two kinds
+
+With the sound digest equal, the effect block decides the tier: equal FX is
+`full` ("100% duplicate (sound and FX identical)"), different FX is
+`fx-only` ("same sound, FX settings differ"), and the report adds "names
+differ" when the two names disagree but everything else matched. A
+combination's timbre program references are part of the sound and are *not*
+masked: a combination pointing elsewhere is a different combination.
+
+The grouping key is `(kind, sound_digest)`, which is why the two kinds were
+both admitted up front — a program and a combination of the same digest are
+not duplicates, and the kind is the first component of the key. Within a group
+the best row is chosen by a deterministic total order: highest rating, then
+favourited, then earliest `imported_at`, then lowest id. Discarding the others
+merges their annotations into the survivor — `rating = max`, favourite if
+either is set, tags and note filled from the discarded row only where the
+survivor has none (lists are **never** concatenated), earliest `imported_at`
+kept. Erasing a row that is itself the survivor of a merge is unchanged
+beyond the delete; the survivor's identity, not its annotation values, is what
+moves.
+
+Four policies were adopted as one mutually exclusive CLI group and a four-way
+browser choice: bypass, auto-discard full, auto-discard full+FX, and decide
+per hit (the default) — with a per-hit warning in the CLI naming the matched
+row id, name and tier, and a confirm popup in the browser. A stopped browser
+chain offers keep-or-revert of exactly the ids that chain inserted.
+
+### 14.4 Preview: message 1 inside the existing fence
+
+The write sequence is two messages: a parameter dump loads the edit buffer and
+a write request stores it, each preceded by a Mode Change into the matching
+edit mode. Preview is message 1 only — the `0x40`/`0x49` dump in Program Edit /
+Combination Edit mode, with the write request left off — so it stores nothing.
+It is acknowledged: the unit answers `DATA LOAD COMPLETED` or refuses with
+`DATA LOAD ERROR`, so "the unit took the bytes" is a reply, not an assumption.
+
+The fence was reused rather than rebuilt. The gate is checked on the main
+thread before a worker exists; the exchange lock and busy discipline are the
+import path's; the play mode is restored in the `finally` the way the write
+path restores it; the read-back uses the same bridge reads the write verifier
+uses. `i` (send) goes through the existing planner, `WriteConfirmScreen` and
+worker, so there is no second writer and no second undo log. Preview and
+auto-preview refuse while an import, capture or dedupe chain is live; the
+browser modal binds the app's single `EditGate` **object**, not a copy of its
+state, so arming with `w` inside it persists after it closes. Auto-preview
+fires on highlight through a non-zero 0.5 s debounce, re-checks the gate, the
+chain and that `self.app.screen is self` when the timer fires, and skips
+quietly when locked while the explicit `l` refuses loudly. Only the named
+audition method emits note-ons; the demo logs the edits and the audition
+phrase instead of storing or sounding, and the cursor stays silent by default.
+
+### 14.5 The read-back: unestablished, then measured
+
+The one genuine unknown was the **program** edit-buffer read. The combination
+side was settled — `0x19` reads the combination edit buffer, which
+`bridge.current_combination` already did — but `0x10` reads "the program the
+unit is on", and what it returns while Program Edit mode is in force had never
+been measured. The honest implementation therefore compared the program
+preview against `current_program()` only when the reply was a 164-byte record,
+reported any differing offsets by name, and never claimed success over a
+read-back it could not yet trust. That was a deliberate hedge, not a finding:
+it left the question open for hardware.
+
+The wrong turn to refuse here is the one the sibling runs documented —
+treating a firmware rewrite of the loaded bytes as a comparison mismatch to
+be excused, or trimming the instrument's leading name centring to make the
+comparison look clean. A rewrite must be modelled; the comparison must stay
+exact. The orchestrator's hardware pass then answered the question outright:
+for both kinds the read-back is byte-exact and the unit rewrites nothing on
+load. The numbers, the backup path and the restore are recorded in **§13**;
+the hedge in the code is now backed by measurement rather than replacing it.
+
+### 14.6 Wrong turns inherited from the siblings, not re-learned
+
+The sibling `sysex-db` branches paid for several of these, and the plan adopted
+the fixes before this run could rediscover them: duck-type an injected store
+by its `list_records` surface rather than `isinstance` or `str()`; escape
+unit-derived strings with the markup helper at the message build site; assert
+screen identity by `type(...).__name__` and patch through the importing
+module's binding; carry a fresh token through each chained popup and record
+exactly the rows that run inserted; copy the slot's favourite annotations once
+on capture, never link them; show `..` in the file picker; keep search
+case-insensitive and let `esc` back out search → rating filter → view before
+closing; keep an annotation refresh from moving the viewport or firing
+auto-preview; start the audition phrase an octave lower; treat an id excluded
+by the send filters as a usage error; avoid zero-delay timers; and never touch
+the read-only ROM bank in any store verb. Each is a small visibility or safety
+rule, and each is cheaper inherited than relearned.

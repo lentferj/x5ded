@@ -527,3 +527,31 @@ Still open:
   `x5/effects.py` and `docs/EFFECTS.md`; type changes and unreadable rows
   remain read-only.
 - `.sqs` import: still a shared family gap.
+
+## Sysex library — open after the `sysex-db` branch, 2026-11-28
+
+The library itself is shipped (file import, device capture, dedupe,
+favourites/rating/search/filter, edit-buffer preview and audition, and sends
+through the existing writer — CLI and TUI, both record kinds). What remains is
+deliberately out of v1:
+
+- **Combination ↔ program reference links.** A combination row stores the
+  timbre program references inside its record and nothing joins it to the
+  program rows it points at, even when both banks were captured in one sweep.
+  A references view, or a "send this combination with its programs" flow,
+  would extend the schema — not migrate it. The fingerprint grouping by
+  `(kind, sound_digest)` already keeps the two kinds apart in the meantime.
+- **Multi and global records do not fit the store.** Multi is an edit buffer
+  the unit does not store, and global settings have no verified write path;
+  neither is a stored, writable 164/136-byte record, so the library captures
+  and sends only Banks A and C. Drum kits are likewise not admitted without a
+  verified write path.
+- **The fingerprint is the record, not a whole performance.** Nothing here
+  hashes the unit's mode, channel or Multi state, and there is no
+  name-insensitive-but-not-masked "same patch" notion beyond the two tiers
+  (a rename changes only the raw digest, by design).
+- **Annotations are local.** They are not serialized into `.syx` files, so
+  they do not travel with a library row that is sent to the unit or exported
+  elsewhere.
+- **SEND_GAP is still a guess** (item 6 above); the preview's audition phrase
+  uses it between notes just as the rest of the bridge does.

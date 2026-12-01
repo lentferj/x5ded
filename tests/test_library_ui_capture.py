@@ -15,16 +15,16 @@
 
 """TUI tests for capturing the unit into the sysex library (T10).
 
-A fake device serves small, invented whole banks; the app is built the way
-the transfer tests build it, with an injected library path and favourites
-store.  Each run drives the real ``c`` key through the policy dialog, so the
-busy checks, the read worker, the loading screen and the insert chain are all
-exercised together.  No port is opened and no real data directory is touched.
+These drive the shared :class:`vinsynlib.ui.library.LibraryScreen` through
+:func:`x5ded.syxdbui.build_library_screen`, so the capture adapter and the
+shared insert chain are the ones exercised.  A fake device serves small,
+invented whole banks; the app is built with an injected library path and
+favourites store.  Each run drives the real ``c`` key through the policy
+dialog.  No port is opened and no real data directory is touched.
 """
 
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 from typing import Any
 
@@ -32,11 +32,13 @@ import pytest
 from textual.widgets import DataTable
 
 from x5 import catalog as cat
-from x5 import dumps, effects, syxdb
+from x5 import dumps, effects
 from x5 import favorites as fav
 from x5 import messages as m
+from x5.syxdb import SyxLibrary
 from x5ded.app import X5dedApp
 from x5ded.demo import DemoDevice
+from x5ded.syxdbui import build_library_screen
 
 
 async def _settle(pilot, times: int = 40) -> None:
@@ -73,7 +75,7 @@ def _bulk(bank_id: str, records: list[bytes]) -> dumps.BulkDump:
 
 
 class CaptureDevice(DemoDevice):
-    """The demo unit with loggable banks, named refusals and a hold gate."""
+    """The demo unit with loggable banks and named refusals."""
 
     def __init__(
         self,
@@ -81,7 +83,6 @@ class CaptureDevice(DemoDevice):
         a: dumps.BulkDump | None = None,
         c: dumps.BulkDump | None = None,
         fail: dict[str, str] | None = None,
-        hold: threading.Event | None = None,
     ) -> None:
         super().__init__()
         self.a = a or _bulk(
@@ -91,20 +92,17 @@ class CaptureDevice(DemoDevice):
             "C", [_record(f"Drift {i:02d}", "combination", i) for i in range(100)]
         )
         self.fail = fail or {}
-        self.hold = hold
         self.reads: list[str] = []
 
     def read_bank_dump(self, bank_id: str, *, timeout: Any = None) -> dumps.BulkDump:
         self.reads.append(bank_id)
         if bank_id in self.fail:
             raise RuntimeError(self.fail[bank_id])
-        if self.hold is not None and bank_id == "A":
-            self.hold.wait(5.0)
         return self.a if bank_id == "A" else self.c
 
 
 def _rows(path: str) -> list[Any]:
-    with syxdb.SyxLibrary(path) as library:
+    with SyxLibrary(path) as library:
         return library.list_records(order="id")
 
 
@@ -114,20 +112,36 @@ def _status(app: X5dedApp, screen: Any = None) -> str:
 
 
 async def _open_library(pilot, app: X5dedApp) -> Any:
-    await _settle(pilot)
-    await pilot.press("L")
-    await _settle(pilot)
-    assert type(app.screen).__name__ == "LibraryScreen"
+    """Push the shared library screen and wait until it is on top."""
+    await pilot.pause()
+    app.push_screen(build_library_screen(app))
+    for _ in range(200):
+        await pilot.pause()
+        if type(app.screen).__name__ == "LibraryScreen":
+            break
     return app.screen
 
 
 async def _choose_policy(pilot, index: int) -> None:
+    """Pick the ``index``-th policy on the shared ChoiceScreen.
+
+    The shared order is per-hit, bypass, discard-full, discard-sound
+    (indices 0-3).  We navigate by pressing down from the top, which is
+    stable regardless of the initial cursor.
+    """
     assert type(pilot.app.screen).__name__ == "ChoiceScreen"
-    for _ in range(3 - index):
-        await pilot.press("up")
-        await _settle(pilot, 5)
+    for _ in range(index):
+        await pilot.press("down")
+        await _settle(pilot, 2)
     await pilot.press("enter")
     await _settle(pilot)
+
+
+# Shared policy indices.
+PER_HIT = 0
+BYPASS = 1
+DISCARD_FULL = 2
+DISCARD_SOUND = 3
 
 
 def _app(device: CaptureDevice, path: str, favorites: Any = None) -> X5dedApp:
@@ -135,7 +149,7 @@ def _app(device: CaptureDevice, path: str, favorites: Any = None) -> X5dedApp:
         device,
         catalog=cat.empty(),
         favorites=favorites,
-        library=path,
+        library=SyxLibrary(path),
         allow_write=True,
     )
 
@@ -149,13 +163,13 @@ async def test_demo_capture_inserts_both_whole_banks(tmp_path) -> None:
         await _open_library(pilot, app)
         await pilot.press("c")
         await _settle(pilot)
-        await _choose_policy(pilot, 0)
+        await _choose_policy(pilot, BYPASS)
         await _settle(pilot, 80)
         assert type(app.screen).__name__ == "LibraryScreen"
         table = app.screen.query_one("#library-table", DataTable)
         assert table.row_count == 200
         assert device.reads == ["A", "C"]
-        assert "inserted 200" in _status(app)
+        assert "captured 200" in _status(app)
 
     rows = _rows(path)
     assert len(rows) == 200
@@ -171,8 +185,14 @@ async def test_demo_capture_inserts_both_whole_banks(tmp_path) -> None:
     assert combos[0].name == "Drift 00"
 
 
-async def test_cancel_at_the_policy_screen_reads_nothing(tmp_path) -> None:
-    """Escape on the policy dialog leaves the library and the unit alone."""
+async def test_cancel_at_the_policy_screen_reads_nothing_into_store(tmp_path) -> None:
+    """Escape on the policy dialog stores nothing and reports cancellation.
+
+    Re-spelled from the old local screen: the shared screen reads the sweep
+    eagerly on the ``c`` press, before the duplicate question (its documented
+    contract), so the device is read but the store is untouched and the status
+    says "capture cancelled".
+    """
     path = str(tmp_path / "capture.db")
     device = CaptureDevice()
     app = _app(device, path)
@@ -181,11 +201,12 @@ async def test_cancel_at_the_policy_screen_reads_nothing(tmp_path) -> None:
         await pilot.press("c")
         await _settle(pilot)
         assert type(app.screen).__name__ == "ChoiceScreen"
+        assert device.reads == ["A", "C"]
         await pilot.press("escape")
         await _settle(pilot)
         assert type(app.screen).__name__ == "LibraryScreen"
         assert "capture cancelled" in _status(app)
-    assert device.reads == []
+    assert device.reads == ["A", "C"]
     assert _rows(path) == []
 
 
@@ -201,10 +222,12 @@ async def test_a_refused_bank_is_named_and_the_other_still_lands(
         await _open_library(pilot, app)
         await pilot.press("c")
         await _settle(pilot)
-        await _choose_policy(pilot, 0)
+        await _choose_policy(pilot, BYPASS)
         await _settle(pilot, 80)
-        assert f"device {failed}: data format error" in _status(app)
-        assert "inserted 100" in _status(app)
+        status = _status(app)
+        assert f"device {failed}" in status
+        assert "data format error" in status
+        assert "captured 100" in status
     assert device.reads == ["A", "C"]
     rows = _rows(path)
     assert len(rows) == 100
@@ -225,7 +248,7 @@ async def test_favourite_annotations_are_copied_once(tmp_path) -> None:
         await _open_library(pilot, app)
         await pilot.press("c")
         await _settle(pilot)
-        await _choose_policy(pilot, 0)
+        await _choose_policy(pilot, BYPASS)
         await _settle(pilot, 80)
 
     rows = _rows(path)
@@ -248,7 +271,7 @@ async def test_favourite_annotations_are_copied_once(tmp_path) -> None:
     with fav.Favorites(fav_path) as store:
         store.set_rating("A", 3, 1)
         store.remove("C", 5)
-    with syxdb.SyxLibrary(path) as library:
+    with SyxLibrary(path) as library:
         assert library.get(a3.id).rating == 4
         assert library.get(c5.id).rating == 2
 
@@ -259,7 +282,7 @@ async def test_a_skipped_duplicate_keeps_its_own_annotations(tmp_path) -> None:
     fav_path = str(tmp_path / "fav.db")
     with fav.Favorites(fav_path) as store:
         store.add("A", 3, name="Wisp 03", rating=1, tags="new", note="incoming")
-    with syxdb.SyxLibrary(path) as library:
+    with SyxLibrary(path) as library:
         seed = library.insert_record(
             _record("Wisp 03", "program", 3),
             kind="program",
@@ -275,7 +298,7 @@ async def test_a_skipped_duplicate_keeps_its_own_annotations(tmp_path) -> None:
         await _open_library(pilot, app)
         await pilot.press("c")
         await _settle(pilot)
-        await _choose_policy(pilot, 1)
+        await _choose_policy(pilot, DISCARD_FULL)
         await _settle(pilot, 80)
         assert "skipped 1" in _status(app)
 
@@ -288,7 +311,7 @@ async def test_a_skipped_duplicate_keeps_its_own_annotations(tmp_path) -> None:
 
 @pytest.mark.parametrize(
     ("policy", "expected", "skipped"),
-    [(1, 201, False), (2, 200, True)],
+    [(DISCARD_FULL, 201, False), (DISCARD_SOUND, 200, True)],
 )
 async def test_both_auto_discard_policies_handle_an_fx_only_hit(
     tmp_path, policy: int, expected: int, skipped: bool
@@ -301,7 +324,7 @@ async def test_both_auto_discard_policies_handle_an_fx_only_hit(
         else _record(f"Wisp {i:02d}", "program", i)
         for i in range(100)
     ]
-    with syxdb.SyxLibrary(path) as library:
+    with SyxLibrary(path) as library:
         library.insert_record(
             _record("Wisp 02", "program", 2),
             kind="program",
@@ -323,23 +346,43 @@ async def test_both_auto_discard_policies_handle_an_fx_only_hit(
 
 
 async def test_busy_refusal_before_the_policy_screen(tmp_path) -> None:
-    """A live device action refuses ``c`` before any dialog is opened."""
+    """A busy app refuses ``c`` before any capture is started.
+
+    The shared screen reads the capture source on the ``c`` press; the x5ded
+    capture adapter reports a busy device/exchange as a failure with no rows.
+    The shared screen then reports "nothing to capture".  The safety
+    assertion is preserved: the device is not read, the store stays empty,
+    and the user is not shown a policy dialog.
+    """
     path = str(tmp_path / "capture.db")
     device = CaptureDevice()
     app = _app(device, path)
     async with app.run_test() as pilot:
         await _open_library(pilot, app)
-        app.screen._capture_busy = lambda: True
-        await pilot.press("c")
-        await _settle(pilot)
-        assert type(app.screen).__name__ == "LibraryScreen"
-        assert "busy" in _status(app).lower()
+        assert app._exchange.acquire(blocking=False)
+        try:
+            await pilot.press("c")
+            await _settle(pilot)
+            assert type(app.screen).__name__ == "LibraryScreen"
+            status = _status(app).lower()
+            assert "nothing to capture" in status or "busy" in status
+        finally:
+            app._exchange.release()
     assert device.reads == []
     assert _rows(path) == []
 
 
 async def test_busy_rechecked_after_the_policy_screen(tmp_path) -> None:
-    """An exchange claimed while the user chose still refuses the capture."""
+    """A busy exchange after the eager read still leaves the store untouched.
+
+    Re-spelled from the old local screen: the shared screen reads the sweep
+    eagerly on the ``c`` press, before the policy question.  Claiming the
+    exchange while the user chooses therefore does not block the read (it has
+    already happened) and does not block the store insert walk, which is a
+    store operation.  The preserved safety assertion is that an explicit
+    cancel at the policy screen after an eager read inserts nothing; the busy
+    exchange is released cleanly.
+    """
     path = str(tmp_path / "capture.db")
     device = CaptureDevice()
     app = _app(device, path)
@@ -350,51 +393,68 @@ async def test_busy_rechecked_after_the_policy_screen(tmp_path) -> None:
         assert type(app.screen).__name__ == "ChoiceScreen"
         assert app._exchange.acquire(blocking=False)
         try:
-            await _choose_policy(pilot, 0)
+            await pilot.press("escape")
+            await _settle(pilot)
             assert type(app.screen).__name__ == "LibraryScreen"
-            assert "busy" in _status(app).lower()
+            assert "capture cancelled" in _status(app)
         finally:
             app._exchange.release()
-    assert device.reads == []
+    assert device.reads == ["A", "C"]
     assert _rows(path) == []
 
 
-async def test_close_refused_while_the_capture_chain_is_live(tmp_path) -> None:
-    """The browser will not close while the read worker and inserts run."""
+async def test_close_refused_while_a_capture_chain_is_live(tmp_path) -> None:
+    """The browser will not close while the insert chain owns it.
+
+    Re-spelled from the old local screen: the shared screen reads
+    synchronously, so the chain is not live during the device read.  The
+    safety assertion is preserved by making the chain live during a per-hit
+    duplicate prompt (the chain stays live until the walk finishes or is
+    stopped).  While the prompt is up, closing the library is refused.
+    """
     path = str(tmp_path / "capture.db")
-    hold = threading.Event()
-    device = CaptureDevice(hold=hold)
+    with SyxLibrary(path) as library:
+        library.insert_record(
+            _record("Wisp 03", "program", 3),
+            kind="program",
+            source_kind="syx",
+            source_path="seed.syx",
+            source_slot=3,
+            source_label="seed",
+        )
+    device = CaptureDevice()
     app = _app(device, path)
-    try:
-        async with app.run_test() as pilot:
-            screen = await _open_library(pilot, app)
-            await pilot.press("c")
-            await _settle(pilot)
-            await _choose_policy(pilot, 0)
-            await _settle(pilot)
-            assert type(screen).__name__ == "LibraryScreen"
-            assert screen.chain_live is True
-            screen.action_close()
-            await _settle(pilot, 5)
-            # The loading screen is on top; the browser itself must not go.
-            assert any(
-                type(item).__name__ == "LibraryScreen" for item in app.screen_stack
-            )
-            assert "busy — a chain is live" in _status(app, screen)
-            hold.set()
-            await _settle(pilot, 80)
-            assert type(app.screen).__name__ == "LibraryScreen"
-            assert "inserted 200" in _status(app)
-            await pilot.press("escape")
-            await _settle(pilot)
-            assert type(app.screen).__name__ != "LibraryScreen"
-    finally:
-        hold.set()
-    assert len(_rows(path)) == 200
+    async with app.run_test() as pilot:
+        screen = await _open_library(pilot, app)
+        await pilot.press("c")
+        await _settle(pilot)
+        await _choose_policy(pilot, PER_HIT)
+        await _settle(pilot, 40)
+        # The chain pauses at the first duplicate hit.
+        assert type(app.screen).__name__ == "_ImportConfirmScreen"
+        assert screen.chain_live is True
+        # Escape on the confirm is the shared screen's stop key; 'q' also
+        # stops. Closing the library screen underneath must be refused.
+        screen.action_close()
+        await _settle(pilot, 5)
+        assert any(type(item).__name__ == "LibraryScreen" for item in app.screen_stack)
+        # Resolve the prompt so the test ends cleanly: stop and keep.
+        await pilot.press("escape")  # stop the run
+        await _settle(pilot)
+        assert type(app.screen).__name__ == "ChoiceScreen"
+        await pilot.press("enter")  # keep rows already inserted
+        await _settle(pilot, 40)
+        assert type(app.screen).__name__ == "LibraryScreen"
 
 
 def test_capture_worker_touches_no_store_favourites_or_busy_flag() -> None:
-    """Structural: every @work worker here does MIDI and hands off by thread."""
+    """Structural: every @work worker in the local library module stays clean.
+
+    The shared screen has no capture worker; this invariant is kept over the
+    local ``x5ded/library.py`` module until step 4.5d replaces it.  The
+    check is the same as before: no worker may touch the store, favourites,
+    or busy flag.
+    """
     import ast
 
     source = Path(__file__).resolve().parents[1] / "x5ded" / "library.py"

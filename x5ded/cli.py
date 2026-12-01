@@ -31,6 +31,16 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 from vinsynlib import cli, midi, render
 from vinsynlib import favorites as vfav
+from vinsynlib.syxdb import (
+    TIER_TEXT,
+    Ask,
+    DuplicatePolicy,
+    Skip,
+    add_cli,
+    apply_policy,
+    policy_of,
+    selection_of,
+)
 from x5 import (
     backup,
     banks,
@@ -1101,12 +1111,6 @@ def _cmd_restore_full(device, args) -> None:  # noqa: C901
 # --- sysex library (offline) -----------------------------------------------
 
 
-_DUPE_TEXT = {
-    "full": "100% duplicate (sound and FX identical)",
-    "fx-only": "same sound, FX settings differ",
-}
-
-
 @contextlib.contextmanager
 def _library_store(args, *, create: bool = True):
     path = getattr(args, "db", None) or syxdb.default_path()
@@ -1157,19 +1161,8 @@ def _db_banks(source, index):
     raise SystemExit(2)
 
 
-def _db_skip(matches, policy):
-    if policy == "discard-sound":
-        for match in matches:
-            if match.tier in ("full", "fx-only"):
-                return match
-        return None
-    if policy == "discard-full":
-        return next((match for match in matches if match.tier == "full"), None)
-    return None
-
-
 def _db_warning(slot, name, match):
-    text = _DUPE_TEXT[match.tier]
+    text = TIER_TEXT.get(match.tier, match.tier)
     if match.tier == "full" and match.names_differ:
         text += "; names differ"
     print(
@@ -1193,22 +1186,25 @@ def _db_import_source(library, args, source, policy, source_path):
             slot = 0 if lr.slot is None else lr.slot
             name = m.decode_name(lr.record[: m.NAME_LEN])
             matches = (
-                [] if policy == "bypass" else library.find_matches(lr.record, lr.kind)
+                []
+                if policy is DuplicatePolicy.BYPASS
+                else library.find_matches(lr.record, lr.kind)
             )
-            skipped = _db_skip(matches, policy)
-            if skipped is not None:
-                if skipped.tier == "full":
+            decision = apply_policy(matches, policy)
+            if isinstance(decision, Skip):
+                if decision.match.tier == "full":
                     skipped_full += 1
                 else:
                     skipped_fx += 1
                 print(
                     f"  slot {slot:03d}  {name}  -> skip: "
-                    f"{_DUPE_TEXT[skipped.tier]} of row {skipped.row.id} "
-                    f'"{skipped.row.name}"'
+                    f"{TIER_TEXT.get(decision.match.tier, decision.match.tier)} "
+                    f"of row {decision.match.row.id} "
+                    f'"{decision.match.row.name}"'
                 )
                 continue
-            if policy == "warn":
-                for match in matches:
+            if isinstance(decision, Ask):
+                for match in decision.matches:
                     _db_warning(slot, name, match)
                     warned += 1
             if getattr(args, "dry_run", False):
@@ -1235,9 +1231,7 @@ def _db_import_source(library, args, source, policy, source_path):
 
 def _cmd_db_import(_device, args) -> int:
     sources_paths = list(getattr(args, "files", []))
-    policy = getattr(args, "dupe_policy", None) or "warn"
-    if getattr(args, "discard_full", False) and getattr(args, "discard_sound", False):
-        raise SystemExit("error: --discard-full not allowed with --discard-sound")
+    policy = policy_of(args)
     sources = []
     for path in sources_paths:
         try:
@@ -1253,26 +1247,23 @@ def _cmd_db_import(_device, args) -> int:
 
 
 def _cmd_db_list(_device, args) -> None:
+    selection = selection_of(args)
     at_least = (
         None
-        if getattr(args, "rating_at_least", None) is None
-        else _rating_stars(args.rating_at_least, "--rating-at-least")
+        if selection.rating_at_least is None
+        else _rating_stars(selection.rating_at_least, "--rating-at-least")
     )
     exactly = (
         None
-        if getattr(args, "rating_exactly", None) is None
-        else _rating_stars(args.rating_exactly, "--rating-exactly")
+        if selection.rating_equal is None
+        else _rating_stars(selection.rating_equal, "--rating-exactly")
     )
     kind = getattr(args, "kind", None)
-    try:
-        fav_choice = _favourite_choice(args)
-    except ValueError as exc:
-        raise SystemExit(f"error: {exc}") from None
     with _library_store(args) as library:
         rows = library.list_records(
             kind=kind,
             search=getattr(args, "search", None),
-            favourites=fav_choice,
+            favourites=selection.favs,
             rating_equal=exactly,
             rating_at_least=at_least,
             order=getattr(args, "order", "id") or "id",
@@ -1387,7 +1378,7 @@ def _cmd_db_dedupe(_device, args) -> int:
             print(f"group: sound digest {group.digest[:12]}")
             print(f"  best  {group.best.id}  {best_name}  {stars}  {fav}".rstrip())
             for row, tier in group.with_tiers()[1:]:
-                text = _DUPE_TEXT[tier]
+                text = TIER_TEXT.get(tier, tier)
                 if tier == "full" and row.name != group.best.name:
                     text += "; names differ"
                 print(f"  {row.id}  {row.name}  {text}")
@@ -1469,7 +1460,7 @@ def _cmd_db_capture(device, args) -> int:
     skipped keeps its original row and annotations untouched.
     """
     bank_ids = _db_capture_banks(args)
-    policy = getattr(args, "dupe_policy", None) or "warn"
+    policy = policy_of(args)
     annotations = _db_capture_annotations(args, bank_ids)
     failed: list[str] = []
     inserted = skipped_full = skipped_fx = warned = 0
@@ -1491,22 +1482,25 @@ def _cmd_db_capture(device, args) -> int:
             for slot, record in enumerate(records):
                 name = m.decode_name(record[: m.NAME_LEN])
                 matches = (
-                    [] if policy == "bypass" else library.find_matches(record, kind)
+                    []
+                    if policy is DuplicatePolicy.BYPASS
+                    else library.find_matches(record, kind)
                 )
-                skipped = _db_skip(matches, policy)
-                if skipped is not None:
-                    if skipped.tier == "full":
+                decision = apply_policy(matches, policy)
+                if isinstance(decision, Skip):
+                    if decision.match.tier == "full":
                         skipped_full += 1
                     else:
                         skipped_fx += 1
                     print(
                         f"  {label} {slot:03d}  {name}  -> skip: "
-                        f"{_DUPE_TEXT[skipped.tier]} of row {skipped.row.id} "
-                        f'"{skipped.row.name}"'
+                        f"{TIER_TEXT.get(decision.match.tier, decision.match.tier)} "
+                        f"of row {decision.match.row.id} "
+                        f'"{decision.match.row.name}"'
                     )
                     continue
-                if policy == "warn":
-                    for match in matches:
+                if isinstance(decision, Ask):
+                    for match in decision.matches:
                         _db_warning(slot, name, match)
                         warned += 1
                 entry = annotations.get((bank_id, slot))
@@ -1607,20 +1601,18 @@ def _cmd_db_send(device, args) -> int:  # noqa: C901, PLR0912, PLR0915
     if not append and not parsed_programs and not parsed_combinations:
         raise ValueError("nothing selected; nothing sent")
 
+    selection = selection_of(args)
     at_least = (
         None
-        if getattr(args, "rating_at_least", None) is None
-        else _rating_stars(args.rating_at_least, "--rating-at-least")
+        if selection.rating_at_least is None
+        else _rating_stars(selection.rating_at_least, "--rating-at-least")
     )
     exactly = (
         None
-        if getattr(args, "rating_exactly", None) is None
-        else _rating_stars(args.rating_exactly, "--rating-exactly")
+        if selection.rating_equal is None
+        else _rating_stars(selection.rating_equal, "--rating-exactly")
     )
-    try:
-        fav_choice = _favourite_choice(args)
-    except ValueError as exc:
-        raise SystemExit(f"error: {exc}") from None
+    fav_choice = selection.favs
 
     kind_filter = getattr(args, "kind", None)
     search = getattr(args, "search", None)
@@ -2073,82 +2065,40 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sp_dbimp.add_argument(
         "--bank-index", "--bank", type=int, default=None, help="source bank index"
     )
-    policy = sp_dbimp.add_mutually_exclusive_group()
-    policy.add_argument(
-        "--no-dupe-check",
-        dest="dupe_policy",
-        action="store_const",
-        const="bypass",
-        help="insert every record, with no duplicate check or warning",
-    )
-    policy.add_argument(
-        "--discard-full",
-        dest="dupe_policy",
-        action="store_const",
-        const="discard-full",
-        help="silently skip 100%% duplicates (sound and FX identical)",
-    )
-    policy.add_argument(
-        "--discard-sound",
-        dest="dupe_policy",
-        action="store_const",
-        const="discard-sound",
-        help="silently skip every same-sound hit, FX differences included",
-    )
-    sp_dbimp.add_argument("--dry-run", action="store_true", default=False)
-    sp_dbimp.add_argument(
-        "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
-    )
+    add_cli(sp_dbimp, selection=False, dry_run=True, policy=True)
 
     # db-list
     sp_dblist = sub.add_parser(
         "db-list", help="list or search the sysex library (offline)"
     )
-    sp_dblist.add_argument("--search", default=None, metavar="RE")
+    add_cli(sp_dblist, selection=True, dry_run=False, policy=False)
     sp_dblist.add_argument("--kind", choices=["program", "combination"], default=None)
-    sp_dblist.add_argument("--favs", action="store_true", default=False)
-    sp_dblist.add_argument(
-        "--non-favs", dest="non_favs", action="store_true", default=False
-    )
-    sp_dblist.add_argument("--rating-at-least", type=int, default=None, metavar="0-5")
-    sp_dblist.add_argument("--rating-exactly", type=int, default=None, metavar="0-5")
     sp_dblist.add_argument(
         "--order", default="id", choices=["id", "name", "rating", "added"]
     )
     sp_dblist.add_argument("--inactive", action="store_true", default=False)
-    sp_dblist.add_argument(
-        "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
-    )
 
     # annotations
     sp = sub.add_parser(
         "db-fav", help="toggle a library row's favourite flag (offline)"
     )
     sp.add_argument("id", type=int, metavar="ID")
-    sp.add_argument(
-        "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
-    )
+    add_cli(sp, selection=False, dry_run=False, policy=False)
 
     sp = sub.add_parser("db-rate", help="rate a library row 0-5 (offline)")
     sp.add_argument("id", type=int, metavar="ID")
     sp.add_argument("stars", type=int, metavar="STARS")
-    sp.add_argument(
-        "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
-    )
+    add_cli(sp, selection=False, dry_run=False, policy=False)
 
     sp = sub.add_parser("db-tag", help="replace a library row's tags (offline)")
     sp.add_argument("id", type=int, metavar="ID")
     sp.add_argument("tags", metavar="TAGS")
-    sp.add_argument(
-        "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
-    )
+    add_cli(sp, selection=False, dry_run=False, policy=False)
 
     sp = sub.add_parser("db-note", help="replace a library row's note (offline)")
     sp.add_argument("id", type=int, metavar="ID")
     sp.add_argument("note", metavar="TEXT")
-    sp.add_argument(
-        "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
-    )
+    add_cli(sp, selection=False, dry_run=False, policy=False)
 
     # db-dedupe
     sp_dd = sub.add_parser(
@@ -2175,9 +2125,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         dest="discard_sound",
         help="discard every duplicate, FX differences included",
     )
-    sp_dd.add_argument(
-        "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
-    )
+    add_cli(sp_dd, selection=False, dry_run=False, policy=False)
 
     # db-capture — a device read: no write gate, and not in _OFFLINE.
     sp_cap = sub.add_parser(
@@ -2190,31 +2138,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         default=None,
         help="bank to capture (default: both A and C)",
     )
-    policy = sp_cap.add_mutually_exclusive_group()
-    policy.add_argument(
-        "--no-dupe-check",
-        dest="dupe_policy",
-        action="store_const",
-        const="bypass",
-        help="insert every record, with no duplicate check or warning",
-    )
-    policy.add_argument(
-        "--discard-full",
-        dest="dupe_policy",
-        action="store_const",
-        const="discard-full",
-        help="silently skip 100%% duplicates (sound and FX identical)",
-    )
-    policy.add_argument(
-        "--discard-sound",
-        dest="dupe_policy",
-        action="store_const",
-        const="discard-sound",
-        help="silently skip every same-sound hit, FX differences included",
-    )
-    sp_cap.add_argument(
-        "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
-    )
+    add_cli(sp_cap, selection=False, dry_run=False, policy=True)
     sp_cap.add_argument(
         "--favorites",
         default=None,
@@ -2249,23 +2173,13 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         default=False,
         help="send the selected rows to trailing free slots",
     )
-    sp_send.add_argument("--search", default=None, metavar="RE")
+    add_cli(sp_send, selection=True, dry_run=True, policy=False)
     sp_send.add_argument("--kind", choices=["program", "combination"], default=None)
-    sp_send.add_argument("--favs", action="store_true", default=False)
-    sp_send.add_argument(
-        "--non-favs", dest="non_favs", action="store_true", default=False
-    )
-    sp_send.add_argument("--rating-at-least", type=int, default=None, metavar="0-5")
-    sp_send.add_argument("--rating-exactly", type=int, default=None, metavar="0-5")
     sp_send.add_argument(
         "--cut", action="store_true", default=False, help="drop what does not fit"
     )
-    sp_send.add_argument("--dry-run", action="store_true", default=False)
     sp_send.add_argument("--allow-write", action="store_true", default=False)
     sp_send.add_argument("--yes", action="store_true", default=False)
-    sp_send.add_argument(
-        "--db", default=None, help=f"library database (default: {syxdb.default_path()})"
-    )
 
     _add_fx_parsers(sub)
     return parser

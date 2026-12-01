@@ -518,7 +518,7 @@ class TestDbList:
             capsys, config_path, db, "db-list", "--favs", "--non-favs"
         )
         assert code != 0
-        assert "mutually exclusive" in err
+        assert "mutually exclusive" in err or "not allowed with" in err
 
     def test_an_invalid_regex_is_refused(self, config_path, tmp_path, capsys):
         db, _ids = self._seeded(tmp_path)

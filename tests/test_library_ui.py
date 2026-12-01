@@ -8,10 +8,12 @@
 # Foundation, either version 2 of the License, or (at your option) any later
 # version.
 
-"""TUI tests for the sysex library browser (T8).
+"""TUI tests for the sysex library browser.
 
 These drive the real app with ``app.run_test()`` and a demo device, with an
-injected store path so no test touches the user's data directory.
+injected store path so no test touches the user's data directory. The browser
+is the shared :class:`vinsynlib.ui.library.LibraryScreen`, constructed by
+:func:`x5ded.syxdbui.build_library_screen`.
 """
 
 from __future__ import annotations
@@ -19,17 +21,29 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
+import pytest
 from textual.widgets import DataTable
 
+from vinsynlib.ui.library import LibraryScreen as SharedLibraryScreen
 from x5 import catalog as cat
 from x5 import dumps
 from x5ded.app import X5dedApp
-from x5ded.library import LibraryScreen
+from x5ded.syxdbui import build_library_screen
 
 
 async def _settle(pilot, times: int = 30) -> None:
     for _ in range(times):
         await pilot.pause()
+
+
+async def _open_library(pilot, app: X5dedApp) -> None:
+    """Push the shared library screen and wait until it is on top."""
+    await pilot.pause()
+    app.push_screen(build_library_screen(app))
+    for _ in range(200):
+        await pilot.pause()
+        if type(app.screen).__name__ == "LibraryScreen":
+            break
 
 
 def _store_path(tmp: Path) -> str:
@@ -54,18 +68,23 @@ def _seed(path: str, names: list[str]) -> None:
 
 
 async def test_open_and_close(tmp_path) -> None:
-    """L opens the browser and escape closes it again."""
+    """The shared browser opens when pushed and escape closes it."""
     path = _store_path(tmp_path)
     device = _demo_device()
     app = X5dedApp(device, catalog=cat.empty(), library=path, allow_write=True)
     async with app.run_test() as pilot:
-        await _settle(pilot)
-        await pilot.press("L")
-        await _settle(pilot)
+        await _open_library(pilot, app)
         assert type(app.screen).__name__ == "LibraryScreen"
         await pilot.press("escape")
         await _settle(pilot)
         assert type(app.screen).__name__ != "LibraryScreen"
+
+
+class _FakeFavorites:
+    """Minimal favourites double: enough for the app and shared screen."""
+
+    def keys_for_bank(self, bank_id: str) -> set[int]:
+        return set()
 
 
 def _demo_device():
@@ -80,10 +99,11 @@ async def test_annotations_round_trip(tmp_path) -> None:
     _seed(path, ["AlphaPatch"])
     device = _demo_device()
     app = X5dedApp(device, catalog=cat.empty(), library=path, allow_write=True)
+    # The shared screen gates favourite/rating keys on a wired favourites
+    # store; the annotation itself still lands in the library store.
+    app.favorites = _FakeFavorites()
     async with app.run_test() as pilot:
-        await _settle(pilot)
-        await pilot.press("L")
-        await _settle(pilot)
+        await _open_library(pilot, app)
         # favourite toggle
         await pilot.press("f")
         await _settle(pilot)
@@ -101,11 +121,11 @@ async def test_w_gate_identity_and_persistence(tmp_path) -> None:
     device = _demo_device()
     app = X5dedApp(device, catalog=cat.empty(), library=path, allow_write=False)
     async with app.run_test() as pilot:
-        await _settle(pilot)
-        await pilot.press("L")
-        await _settle(pilot)
+        await _open_library(pilot, app)
         screen = app.screen
-        assert screen.write_gate is app._write_gate
+        # The shared screen stores the seam as a private attribute; the
+        # identity matters because the toggle must arm the app's gate.
+        assert screen._write_gate is app._write_gate
         await pilot.press("w")
         await _settle(pilot)
         assert app._write_gate.armed is True
@@ -121,9 +141,7 @@ async def test_erase_confirmation_cancel_keeps_row(tmp_path) -> None:
     device = _demo_device()
     app = X5dedApp(device, catalog=cat.empty(), library=path, allow_write=True)
     async with app.run_test() as pilot:
-        await _settle(pilot)
-        await pilot.press("L")
-        await _settle(pilot)
+        await _open_library(pilot, app)
         table = app.screen.query_one("#library-table", DataTable)
         before = table.row_count
         await pilot.press("E")
@@ -140,9 +158,7 @@ async def test_erase_confirmed_removes_row(tmp_path) -> None:
     device = _demo_device()
     app = X5dedApp(device, catalog=cat.empty(), library=path, allow_write=True)
     async with app.run_test() as pilot:
-        await _settle(pilot)
-        await pilot.press("L")
-        await _settle(pilot)
+        await _open_library(pilot, app)
         table = app.screen.query_one("#library-table", DataTable)
         before = table.row_count
         await pilot.press("E")
@@ -154,23 +170,28 @@ async def test_erase_confirmed_removes_row(tmp_path) -> None:
 
 
 async def test_duck_typed_coercion(tmp_path) -> None:
-    """A real store, a path and None all coerce without isinstance."""
+    """A store and a path coerce; None is refused by the shared screen.
+
+    The "None opens the default store" behaviour moved to
+    :func:`build_library_screen` and is covered by
+    ``tests/test_syxdbui_wiring.py``. The shared screen itself has no app name
+    to pick a default, so it refuses ``None`` with its own message.
+    """
+    from vinsynlib.syxdb import SyxLibrary as VinsynLibrary
     from x5.syxdb import SyxLibrary
 
     path = _store_path(tmp_path)
     lib = SyxLibrary(path)
-    lib.close()
-    # real store
-    s1 = LibraryScreen(lib)
-    assert isinstance(s1.library, SyxLibrary)
-    # path
-    s2 = LibraryScreen(path)
-    assert isinstance(s2.library, SyxLibrary)
+    try:
+        s1 = SharedLibraryScreen(lib)
+        assert s1.library is lib
+    finally:
+        lib.close()
+    s2 = SharedLibraryScreen(path)
+    assert isinstance(s2.library, VinsynLibrary)
     s2.library.close()
-    # None -> default_path (do not touch real default; just coerce)
-    s3 = LibraryScreen(None)
-    assert isinstance(s3.library, SyxLibrary)
-    s3.library.close()
+    with pytest.raises(ValueError, match="library is required"):
+        SharedLibraryScreen(None)
 
 
 async def test_esc_back_out_layers(tmp_path) -> None:
@@ -180,9 +201,7 @@ async def test_esc_back_out_layers(tmp_path) -> None:
     device = _demo_device()
     app = X5dedApp(device, catalog=cat.empty(), library=path, allow_write=True)
     async with app.run_test() as pilot:
-        await _settle(pilot)
-        await pilot.press("L")
-        await _settle(pilot)
+        await _open_library(pilot, app)
         screen = app.screen
         # set a search
         await pilot.press("slash")
@@ -193,15 +212,15 @@ async def test_esc_back_out_layers(tmp_path) -> None:
         # first escape clears search
         await pilot.press("escape")
         await _settle(pilot)
-        assert screen._search is None
+        assert screen._search == ""
         # cycle view away from all
         await pilot.press("v")
         await _settle(pilot)
-        assert screen._view_index != 0
+        assert screen._view != "all"
         # escape restores view to all
         await pilot.press("escape")
         await _settle(pilot)
-        assert screen._view_index == 0
+        assert screen._view == "all"
         # now closes
         await pilot.press("escape")
         await _settle(pilot)
@@ -216,9 +235,7 @@ async def test_silent_browsing(tmp_path) -> None:
 
     app = X5dedApp(device, catalog=cat.empty(), library=path, allow_write=True)
     async with app.run_test() as pilot:
-        await _settle(pilot)
-        await pilot.press("L")
-        await _settle(pilot)
+        await _open_library(pilot, app)
         table = app.screen.query_one("#library-table", DataTable)
         table.focus()
         table.move_cursor(row=1)

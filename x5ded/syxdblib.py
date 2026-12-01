@@ -35,6 +35,11 @@ A failed bank is named in :attr:`X5CaptureSource.failures` as a
 ``(slot, sentence)`` pair. A whole-bank dump has no per-slot locator, so a
 bank-level failure uses slot ``0`` as its locator; the sentence names the
 bank. The other bank is still returned.
+
+Sending is a hand-off, not a second writer. :class:`X5Sender` converts the
+library's frozen bank into the app's existing ``x5.sysex.SourceBank`` shape
+and calls the injected send hand-off once; the gate, destination backup,
+confirmation, import worker, read-back verify and undo entry remain the app's.
 """
 
 from __future__ import annotations
@@ -44,8 +49,9 @@ from typing import Any
 
 from vinsynlib.ui.library import CaptureItem
 from x5 import messages as m
+from x5 import sysex
 
-__all__ = ["X5CaptureSource"]
+__all__ = ["X5CaptureSource", "X5Sender"]
 
 #: The two dumpable banks, in device order. Bank G has no dump request and is
 #: never read; its absence here is the fence.
@@ -177,3 +183,75 @@ class X5CaptureSource:
         finally:
             exchange.release()
         return collected
+
+
+class X5Sender:
+    """The library's ``Sender`` as a hand-off into the app's import path.
+
+    The adapter converts the library's frozen :class:`~vinsynlib.ui.library.SourceBank`
+    into the project's :class:`x5.sysex.SourceBank` shape and calls the injected
+    hand-off exactly once. It writes nothing itself: the gate, destination backup,
+    confirmation, import worker, read-back verify and undo entry remain the
+    receiver's, and this object only refuses early when it can name the reason
+    honestly before the hand-off is reached.
+    """
+
+    def __init__(self, send: Callable[[Any], None], *, write_gate: Any = None) -> None:
+        self._send = send
+        self._write_gate = write_gate
+
+    def send(self, bank: Any) -> None:
+        """Convert ``bank`` and hand it to the existing import flow.
+
+        The gate is checked before anything is built, so a locked write path
+        refuses without touching the hand-off. A bank that cannot be expressed as
+        a single x5 kind, or an empty one, is refused the same way. Exceptions
+        raised by the hand-off propagate unchanged: the receiver owns the write
+        verdict.
+        """
+        gate = self._write_gate
+        if gate is None:
+            raise ValueError("write gate locked — press w to arm it")
+        if not gate.armed:
+            raise ValueError(gate.refuse("the send"))
+
+        rows = tuple(getattr(bank, "rows", ()))
+        if not rows:
+            raise ValueError("nothing to send")
+
+        kinds = {row.kind for row in rows}
+        if kinds not in ({"program"}, {"combination"}):
+            raise ValueError("send needs a single record kind")
+        kind = next(iter(kinds))
+        function = (
+            m.Function.PROGRAM_DUMP
+            if kind == "program"
+            else m.Function.COMBINATION_PARAMETER_DUMP
+        )
+
+        records: list[sysex.LibraryRecord] = []
+        for ordinal, row in enumerate(rows):
+            slot = row.slot
+            if (
+                isinstance(slot, bool)
+                or not isinstance(slot, int)
+                or not (0 <= slot <= 99)
+            ):
+                slot = ordinal
+            records.append(
+                sysex.LibraryRecord(
+                    function=function,
+                    kind=kind,
+                    slot=slot,
+                    record=bytes(row.record),
+                    source=row.source_label or row.name,
+                )
+            )
+
+        handoff = sysex.SourceBank(
+            index=0,
+            kind=kind,
+            label="library selection",
+            records=tuple(records),
+        )
+        self._send(handoff)

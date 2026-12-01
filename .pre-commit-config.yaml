@@ -43,15 +43,15 @@ repos:
         # runtime dependencies have to be named here or every third-party
         # import becomes import-not-found. python-rtmidi ships no stubs,
         # which is why pyproject.toml carries an override for it; textual
-        # ships py.typed and needs no such thing. vinsynlib used to be the
-        # odd one out -- a sibling checkout the isolated env could not
-        # install, so commits touching the files that bind the settings cache
-        # needed `--no-verify`. It is on PyPI now, so it is named here like
-        # the rest.
+        # ships py.typed and needs no such thing. vinsynlib is pinned to the
+        # same unreleased adoption branch as pyproject.toml, because the
+        # sysex-db modules (`vinsynlib.syxdb`, `vinsynlib.ui.library`,
+        # `vinsynlib.sysex`) are not in the 0.4.4 PyPI release; the pin
+        # reverts to a version constraint together with pyproject.toml.
         additional_dependencies:
           - textual==8.2.8
           - python-rtmidi==1.5.8
-          - vinsynlib==0.4.4
+          - "vinsynlib @ git+ssh://git@github.com/lentferj/vinsynlib.git@sysex-db-lib-adopt"
 
   - repo: https://github.com/Yelp/detect-secrets
     rev: v1.5.0

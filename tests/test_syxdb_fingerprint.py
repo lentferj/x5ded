@@ -319,5 +319,5 @@ class TestWrongSizedRecords:
                 helper(record, kind)
 
     def test_an_unknown_kind_is_refused(self):
-        with pytest.raises(ValueError, match="not a record kind"):
+        with pytest.raises(ValueError, match="unknown record kind"):
             syxdb.sound_digest(_record(), "drum")

@@ -39,7 +39,7 @@ from x5 import favorites as favs
 from x5 import messages as m
 from x5.syxdb import SyxLibrary
 
-#: The exact column order the plan's DDL declares.
+#: The exact column order the library's schema declares.
 PLANNED_COLUMNS = [
     "id",
     "kind",
@@ -47,6 +47,7 @@ PLANNED_COLUMNS = [
     "name",
     "name_key",
     "sound_digest",
+    "extra_digest",
     "full_digest",
     "source_kind",
     "source_path",
@@ -62,6 +63,7 @@ PLANNED_COLUMNS = [
 
 PLANNED_INDEXES = {
     "records_kind_sound",
+    "records_kind_extra",
     "records_name_key",
     "records_rating",
     "records_active",
@@ -258,7 +260,7 @@ class TestInsertAndGet:
         assert library.count() == 0
 
     def test_an_unknown_kind_is_refused(self, library):
-        with pytest.raises(ValueError, match="not a record kind"):
+        with pytest.raises(ValueError, match="unknown record kind"):
             _insert(library, _record(), kind="drum")
 
         assert library.count() == 0
@@ -289,14 +291,14 @@ class TestInsertAndGet:
         assert stored is not None
         assert stored.name == "Amber"
 
-    def test_a_supplied_name_is_stored_as_given(self, library):
+    def test_a_supplied_name_is_stripped_at_both_ends(self, library):
         row_id = _insert(library, _record("Glass Pad"), name="  Caller  ")
 
         stored = library.get(row_id)
 
         assert stored is not None
-        assert stored.name == "  Caller  "
-        assert stored.name_key == "  caller  "
+        assert stored.name == "Caller"
+        assert stored.name_key == "caller"
 
     def test_annotations_can_be_stored_with_a_new_row(self, library):
         row_id = _insert(

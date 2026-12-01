@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: Copyright (C) 2026  x5ded contributors
+#
+# This file is part of x5ded.
+#
+# x5ded is free software: you can redistribute it and/or modify it under the
+# terms of the GNU General Public License as published by the Free Software
+# Foundation, either version 2 of the License, or (at your option) any later
+# version.
+#
+# x5ded is distributed in the hope that it will be useful, but WITHOUT ANY
+# WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+# FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+# details.
+
+"""The sysex library browser: the shared screen, constructed for this app.
+
+The browser itself is :class:`vinsynlib.ui.library.LibraryScreen`; what lives
+here is the construction the app's ``L`` key asks for. Every project-specific
+piece arrives at the shared screen as a constructor seam: the store, the
+favourites surface, the write gate, the device adapters of
+:mod:`x5ded.syxdblib`, and the two ui-state toggles' file. The screen is pushed
+by the app and dismissed by itself, so the dependency still runs one way only.
+
+The ui-state toggles live in the app's own config file: the screen is handed the
+app's config path and the app's own :class:`~vinsynlib.config.Settings` object,
+so the toggles it persists carry this app's owner stamp and the screen's
+``library.*`` keys sit beside the app's other remembered keys in one file with
+one owner. The factory never builds a second settings object and never falls
+back to the library's default.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from vinsynlib.ui.library import LibraryScreen as _SharedLibraryScreen
+from vinsynlib.ui.library import SourceRow
+from x5 import config as cfg
+from x5 import messages as m
+from x5 import sysex, syxdb
+from x5ded.syxdblib import X5CaptureSource, X5Previewer, X5Sender
+from x5ded.transferui import FilePickerScreen
+
+__all__ = ["LibraryScreen", "build_library_screen"]
+
+# Re-export the shared screen under its own name so the app can name it
+# without reaching through this construction module's internals.
+LibraryScreen = _SharedLibraryScreen
+
+
+def _autoplay_reader(config_path: str | None) -> Callable[[], bool]:
+    """The previewer's view of the screen's auto-play toggle.
+
+    The screen persists the toggle on every flip, so the config file is the one
+    channel the adapter can read the decision from at call time. Without a path
+    there is no channel to read, so autoplay stays off rather than guessing.
+    """
+
+    def autoplay() -> bool:
+        if config_path is None:
+            return False
+        return cfg.settings().load_ui_bool("library.autoplay", config_path) is True
+
+    return autoplay
+
+
+def _row_note(record: Any, match: Any | None = None) -> str:
+    """The record's digest prefixes, for the detail line and duplicate prompts.
+
+    The shared detail already shows the identity, provenance and annotations; the
+    local screen also named the two digests. A store row carries them as
+    attributes. A duplicate prompt may hand in the incoming record as raw bytes,
+    so the bytes case computes them when the record kind is known and otherwise
+    stays quiet rather than guessing.
+    """
+    sound = getattr(record, "sound_digest", None)
+    full = getattr(record, "full_digest", None)
+    if (sound is None or full is None) and isinstance(record, (bytes, bytearray)):
+        kind = getattr(getattr(match, "row", None), "kind", None)
+        if kind in (syxdb.PROGRAM, syxdb.COMBINATION):
+            raw = bytes(record)
+            sound = syxdb.sound_digest(raw, kind)
+            full = syxdb.full_digest(raw)
+    if sound is None or full is None:
+        return ""
+    return f"sound {str(sound)[:16]} · full {str(full)[:16]}"
+
+
+def _import_source(app: Any) -> Callable[[], None]:
+    """Push-based import source: opens the picker, delivers via ``stage_import``.
+
+    The picker remembers its own folder in the app's config, so the source opens
+    it with no path and no app-side folder state. The callback stages the rows,
+    a read error, or a bare dismissal; a screen that no longer exposes
+    ``stage_import`` (a chain torn down while the picker was up) is a no-op, not
+    a crash.
+    """
+
+    def source() -> None:
+        def picked(path: str | None) -> None:
+            screen = getattr(app, "screen", None)
+            stage = getattr(screen, "stage_import", None)
+            if not callable(stage):
+                return
+            if not path:
+                stage()
+                return
+            try:
+                library = sysex.read_library(path)
+            except (OSError, ValueError) as exc:
+                stage(error=f"{path}: {exc}")
+                return
+            source_kind = "sqs" if str(path).lower().endswith(".sqs") else "syx"
+            rows: list[SourceRow] = []
+            for bank in getattr(library, "banks", ()) or ():
+                for rec in getattr(bank, "records", ()) or ():
+                    record = bytes(rec.record)
+                    rows.append(
+                        SourceRow(
+                            name=m.decode_name(record[: m.NAME_LEN]),
+                            record=record,
+                            kind=rec.kind,
+                            slot=rec.slot,
+                            source_kind=source_kind,
+                            source_path=str(path),
+                            source_label=getattr(bank, "label", "") or "",
+                        )
+                    )
+            stage(rows)
+
+        app.push_screen(FilePickerScreen(), picked)
+
+    return source
+
+
+def build_library_screen(app: Any) -> LibraryScreen:
+    """Construct the shared library screen with this app's seams.
+
+    The store comes from the app when one is injected and is otherwise the
+    bound default store. A path or store object is passed through as-is so the
+    shared screen can coerce it the same way it does for every other consumer.
+    """
+    library = getattr(app, "library", None)
+    if library is None:
+        library = syxdb.SyxLibrary()
+
+    config_path = getattr(app, "_config_path", None)
+    capture_source = X5CaptureSource(
+        getattr(app, "device", None),
+        exchange=getattr(app, "_exchange", None),
+        busy_gate=getattr(app, "_busy_gate", None),
+        is_busy=lambda: bool(getattr(app, "_busy", False)),
+        favorites=getattr(app, "favorites", None),
+    )
+    previewer = X5Previewer(
+        getattr(app, "device", None),
+        exchange=getattr(app, "_exchange", None),
+        busy_gate=getattr(app, "_busy_gate", None),
+        write_gate=getattr(app, "_write_gate", None),
+        is_busy=lambda: bool(getattr(app, "_busy", False)),
+        autoplay=_autoplay_reader(config_path),
+    )
+    send = getattr(app, "library_send", None)
+    if not callable(send):
+
+        def send(bank: Any) -> None:
+            raise RuntimeError("library_send not wired")
+
+    sender = X5Sender(send, write_gate=getattr(app, "_write_gate", None))
+
+    return _SharedLibraryScreen(
+        library,
+        favorites=getattr(app, "favorites", None),
+        write_gate=getattr(app, "_write_gate", None),
+        send_handler=sender.send,
+        previewer=previewer,
+        capture_source=capture_source,
+        import_source=_import_source(app),
+        ui_state_path=config_path,
+        ui_state_settings=cfg.settings(),
+        row_note=_row_note,
+    )

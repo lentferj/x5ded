@@ -43,6 +43,7 @@ from __future__ import annotations
 import argparse
 
 from vinsynlib.config import (
+    Settings,
     bind,
     config_dir,
     config_help,
@@ -69,10 +70,24 @@ __all__ = [
     "save_last_port",
     "save_scan_offer_dismissed",
     "save_ui_state",
+    "settings",
     "update",
 ]
 
 _settings = bind("x5ded", DEFAULT_PATH)
+
+
+def settings() -> Settings:
+    """The one bound settings object this app owns.
+
+    The shared library screen persists its ui-state through a caller-supplied
+    :class:`~vinsynlib.config.Settings`, and that object must be the same one
+    that owns the rest of this app's config file. Returning the module's single
+    binding keeps the owner stamp honest; building a second one would write the
+    same path under a different owner.
+    """
+    return _settings
+
 
 #: Module-level aliases, so every existing call site reads the same as it did
 #: before: ``config.load_channel(path)``. The library takes the path as an

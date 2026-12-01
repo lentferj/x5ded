@@ -452,6 +452,22 @@ is family convention.
   one. `--dry-run` prints the plan without a device; the write gate
   applies. An id excluded by the selection filters is a usage error.
 
+**As adopted (syxdb-library).** The shared `db-*` machinery is
+`vinsynlib.syxdb.add_cli`, `policy_of`, `selection_of` and
+`apply_policy`; every x5ded spelling is preserved on top of it:
+`--bank-index`/`--bank`, `--kind`, `--order`, `--inactive`,
+`--program ID=DST`, `--combination ID=DST`, `--append`, `--cut`,
+`--favorites`, `--allow-write`, `--yes`, and `db-dedupe`'s `--report`,
+`--discard-full` and `--discard-sound`. The per-hit default is the loud
+stderr warning then insert, not an interactive prompt, and
+`--no-dupe-check` / `--discard-full` / `--discard-sound` keep their
+meanings. `--db`, `--dry-run`, the policy trio and the selection flags
+(`--search`, `--favs`/`--non-favs`, `--rating-at-least` /
+`--rating-exactly`) are the library's shared options, so their help
+wording is the family's. `db-capture` deliberately has no `--dry-run`
+(it reads either way), and the id-only annotators deliberately have no
+selection flags.
+
 ## TUI — `x5ded/library.py`, opened from the main app with `L`
 
 A modal library browser (`ModalScreen` over the two-pane app; screens

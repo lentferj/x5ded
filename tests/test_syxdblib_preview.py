@@ -471,15 +471,68 @@ def test_preview_audition_raises_keeps_verified_and_reports_not_played() -> None
     assert not exchange.locked()
 
 
-def test_preview_no_audition_on_mismatch() -> None:
-    device = FakeDevice(program_read_back=b"\xff\xff")
-    previewer = _previewer(device, autoplay=lambda: True)
+def test_preview_audition_on_mismatch_when_autoplay_on() -> None:
+    """A mismatching read-back is still a successful load, so it auditions.
+
+    The mismatch verdict and its named offsets are preserved; audition is an
+    opt-in side effect after the read-back, not gated on verification.
+    """
+    record = b"\x01\x02\x03\x04"
+    read_back = b"\x01\x02\xff\x04"
+    device = FakeDevice(program_read_back=read_back)
+    exchange = threading.Lock()
+    previewer = _previewer(device, exchange=exchange, autoplay=lambda: True)
+
+    result = previewer.preview(record, "program")
+
+    assert result.outcome == PREVIEW_MISMATCH
+    assert result.played is True
+    assert "differing offset" in result.detail.lower()
+    assert "2" in result.detail
+    assert device.calls == [
+        ("load_program", record),
+        ("read_program", None),
+        ("audition", None),
+        ("switch_mode", m.Mode.PROGRAM),
+    ]
+    assert not exchange.locked()
+
+
+def test_preview_no_audition_on_failed_load() -> None:
+    """Nothing was loaded, so a failed load never auditions."""
+    device = FakeDevice(load_error=RuntimeError("wire timeout"))
+    exchange = threading.Lock()
+    previewer = _previewer(device, exchange=exchange, autoplay=lambda: True)
 
     result = previewer.preview(b"\x01\x02", "program")
 
-    assert result.outcome == PREVIEW_MISMATCH
+    assert result.outcome == PREVIEW_FAILED
+    assert "wire timeout" in result.detail
     assert result.played is False
     assert all(name != "audition" for name, _ in device.calls)
+    assert ("switch_mode", m.Mode.PROGRAM) in device.calls
+    assert not exchange.locked()
+
+
+def test_preview_audition_raises_on_mismatch_keeps_verdict_and_offsets() -> None:
+    """A failed audition on a mismatch preserves the mismatch and its offsets."""
+    record = b"\x01\x02\x03\x04"
+    read_back = b"\x01\x02\xff\x04"
+    device = FakeDevice(
+        program_read_back=read_back, audition_error=RuntimeError("speaker fault")
+    )
+    exchange = threading.Lock()
+    previewer = _previewer(device, exchange=exchange, autoplay=lambda: True)
+
+    result = previewer.preview(record, "program")
+
+    assert result.outcome == PREVIEW_MISMATCH
+    assert result.played is False
+    assert "differing offset" in result.detail.lower()
+    assert "2" in result.detail
+    assert "audition failed" in result.detail.lower()
+    assert "speaker fault" in result.detail
+    assert not exchange.locked()
 
 
 def test_preview_mode_restore_exception_suppressed() -> None:

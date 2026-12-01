@@ -279,10 +279,12 @@ class X5Previewer:
 
     The play mode is restored in a ``finally`` on every path, with the restore
     exception suppressed, and the exchange is released there too. Audition is
-    opt-in: it runs only when the verdict is verified and the injected
-    ``autoplay`` returns ``True`` at call time, after the read-back and before
-    the mode restore. A failed audition keeps the verified verdict and reports
-    ``played=False`` with the failure in ``detail``.
+    opt-in: it runs only when the load succeeded (``PREVIEW_VERIFIED`` or
+    ``PREVIEW_MISMATCH``) and the injected ``autoplay`` returns ``True`` at
+    call time, after the read-back and before the mode restore. It never runs
+    on ``PREVIEW_FAILED`` or ``PREVIEW_REFUSED`` because nothing was loaded.
+    A failed audition keeps the verdict, appends the failure to ``detail``,
+    and reports ``played=False``.
     """
 
     def __init__(  # noqa: PLR0913 -- one keyword per injected application seam
@@ -358,7 +360,7 @@ class X5Previewer:
             else:
                 verdict = self._classify(record, read_back)
                 if (
-                    verdict.outcome == PREVIEW_VERIFIED
+                    verdict.outcome in (PREVIEW_VERIFIED, PREVIEW_MISMATCH)
                     and self._autoplay is not None
                     and self._autoplay()
                 ):

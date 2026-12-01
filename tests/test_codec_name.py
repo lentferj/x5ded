@@ -117,10 +117,4 @@ class TestDelegation:
         assert codec.name(record, kind) == expected2
 
 
-class TestSoundMaskUnimplemented:
-    """sound_mask is deliberately unimplemented in this step."""
-
-    @pytest.mark.parametrize("kind", ["program", "combination"])
-    def test_raises_not_implemented(self, codec, kind):
-        with pytest.raises(NotImplementedError, match="the masks are the next step"):
-            codec.sound_mask(kind)
+# The mask is now implemented; see tests/test_codec_sound_mask.py.

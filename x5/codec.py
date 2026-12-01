@@ -28,11 +28,19 @@ widths come from :mod:`x5.dumps`, and the name is decoded by the same
 :func:`x5.messages.decode_name` the device path and the importer share, so
 a correction to the packed layout is automatically the library's truth
 too. That single-truth rule is why this class delegates rather than
-re-deriving. The masks are the instrument's own: the name region and the
-common effect block, derived from :mod:`x5.messages` and
-:mod:`x5.effects` in step 2.2 -- for now they are deliberately left
-unimplemented, because a mask written before its derivation is pinned
-would be a second source of truth.
+re-deriving. The masks are the instrument's own, derived from the modules
+that own the bytes rather than re-typed here. The sound mask covers two
+runs: the name region (:data:`x5.messages.NAME_LEN` bytes at offset 0, exactly
+what :func:`x5.messages.decode_name` reads) and the common effect block
+(:func:`x5.effects.block_offset` times 8, :data:`x5.effects.EFFECT_BLOCK_SIZE`
+times 8 bits), as ``docs/EFFECTS.md`` places it (135 for programs, 11 for
+combinations). Clearing both makes a rename and an FX-only change the same
+sound, so the effect block is the *duplicate* tier -- two records that agree
+on everything except the effect block are an FX-only duplicate, and
+:meth:`fx_bytes` returns that block to tell them apart. There is no looser
+remap tier: the X5D does not rewrite bytes on its own, so
+:meth:`extra_mask` stays inherited as ``None`` and :func:`extra_digest` is
+always the empty string.
 
 Two kinds exist: ``program`` (a stored program) and ``combination`` (a
 stored combination). Effects, mixes and globals are not kinds here; they
@@ -43,7 +51,7 @@ readers exist, never new columns in the shared schema.
 from __future__ import annotations
 
 from vinsynlib.syxdb import KindSpec, Mask, RecordCodec
-from x5 import dumps
+from x5 import dumps, effects
 from x5 import messages as m
 
 __all__ = ["X5Codec"]
@@ -54,6 +62,12 @@ class X5Codec(RecordCodec):
 
     The kind table is the codec's own constant, not per-instance state;
     the library reads it at codec level too.
+
+    The sound mask is the name region plus the common effect block, so a
+    rename and an FX-only change collapse to the same sound: the effect
+    block is the *duplicate* tier, surfaced through :meth:`fx_bytes`, and
+    there is no looser remap tier, so :meth:`extra_mask` stays ``None``
+    and ``extra_digest`` is always empty.
     """
 
     # A class attribute on purpose: the kinds are the codec's own constant,
@@ -92,8 +106,30 @@ class X5Codec(RecordCodec):
     def sound_mask(self, kind: str) -> Mask:
         """Bits two records may differ in and still be the same sound.
 
-        The derivation lands in step 2.2 (name region plus effect block);
-        until then this deliberately refuses rather than guess a mask that
-        would silently change every digest.
+        Two runs, both derived from the modules that own the bytes: the name
+        region (:data:`x5.messages.NAME_LEN` bytes at offset 0, exactly what
+        :func:`x5.messages.decode_name` reads) and the common effect block
+        (:func:`x5.effects.block_offset` at ``* 8`` bits,
+        :data:`x5.effects.EFFECT_BLOCK_SIZE` at ``* 8`` bits), as
+        ``docs/EFFECTS.md`` places it -- 135 for programs, 11 for
+        combinations. The FX block is the *duplicate* tier: two records that
+        agree on everything except it are an FX-only duplicate, and
+        :meth:`fx_bytes` returns that block to tell them apart. No mask
+        offset or size is re-typed here; the only literals are the
+        multipliers (8) and the name's start (0).
         """
-        raise NotImplementedError("the masks are the next step")
+        return Mask(
+            (0, m.NAME_LEN * 8),
+            (effects.block_offset(kind) * 8, effects.EFFECT_BLOCK_SIZE * 8),
+        )
+
+    def fx_bytes(self, record: bytes, kind: str) -> bytes:
+        """The common effect block of one record of ``kind``.
+
+        The same block the sound mask clears: it starts at
+        :func:`x5.effects.block_offset` and is
+        :data:`x5.effects.EFFECT_BLOCK_SIZE` bytes wide. A short record is the
+        caller's error; it is neither padded nor invented.
+        """
+        offset = effects.block_offset(kind)
+        return record[offset : offset + effects.EFFECT_BLOCK_SIZE]

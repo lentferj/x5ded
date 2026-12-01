@@ -80,7 +80,9 @@ class FakeApp:
     def __init__(
         self, *, library: Any = _MISSING, config_path: str | None = None
     ) -> None:
-        self.library = object() if library is _MISSING else library
+        self.library = (
+            SimpleNamespace(list_records=lambda: []) if library is _MISSING else library
+        )
         self.device = SimpleNamespace(name="fake-device")
         self.favorites = SimpleNamespace(name="fake-favorites")
         self._exchange = threading.Lock()
@@ -135,7 +137,7 @@ def test_build_library_screen_uses_injected_store(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured = _capture_screen(monkeypatch)
-    store = object()
+    store = SimpleNamespace(list_records=lambda: [])
     app = FakeApp(library=store)
 
     screen = syxdbui.build_library_screen(app)
@@ -164,15 +166,31 @@ def test_build_library_screen_none_opens_bound_store(
     assert captured["library"] is sentinel
 
 
-def test_build_library_screen_passes_path_through(
-    monkeypatch: pytest.MonkeyPatch,
+def test_build_library_screen_opens_path_through_bound_store(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     captured = _capture_screen(monkeypatch)
-    app = FakeApp(library="/tmp/library.db")  # noqa: S108
+    path = tmp_path / "library.db"
+    app = FakeApp(library=str(path))
 
     syxdbui.build_library_screen(app)
 
-    assert captured["library"] == "/tmp/library.db"  # noqa: S108
+    library = captured["library"]
+    assert isinstance(library, syxdb.SyxLibrary)
+    from x5.codec import X5Codec
+
+    assert isinstance(library.codec, X5Codec)
+    row_id = library.insert_record(bytes(dumps.PROGRAM_RECORD), kind=syxdb.PROGRAM)
+    assert row_id > 0
+    assert library.get(row_id) is not None
+    library.close()
+
+
+def test_build_library_screen_refuses_non_path_non_store() -> None:
+    app = FakeApp(library=object())
+
+    with pytest.raises(ValueError, match="library must be a store or a path"):
+        syxdbui.build_library_screen(app)
 
 
 def test_build_library_screen_wires_adapters_and_seams(

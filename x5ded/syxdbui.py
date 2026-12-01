@@ -32,6 +32,7 @@ back to the library's default.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -135,16 +136,43 @@ def _import_source(app: Any) -> Callable[[], None]:
     return source
 
 
+def _coerce_store(value: Any) -> syxdb.SyxLibrary | Any:
+    """Resolve the app's library seam to a store the screen can use.
+
+    ``None`` means the app's own bound default store. A value that already
+    behaves like a store (it exposes a callable ``list_records``) is passed
+    through unchanged, duck-typed the way the family does. Anything else
+    that is path-like is opened through :class:`x5.syxdb.SyxLibrary`, so the
+    X5 codec travels with it; the shared screen's own coercion would open a
+    codec-less store, and inserts would fail. A value that is neither a
+    store nor a path is refused with the same kind of :class:`ValueError`
+    the shared coercion raises, naming the value's type rather than turning
+    it into a file name.
+    """
+    if value is None:
+        return syxdb.SyxLibrary()
+    if callable(getattr(value, "list_records", None)):
+        return value
+    try:
+        path = os.fspath(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"library must be a store or a path, not "
+            f"{type(value).__name__}; pass a store or an os.PathLike path"
+        ) from exc
+    return syxdb.SyxLibrary(path)
+
+
 def build_library_screen(app: Any) -> LibraryScreen:
     """Construct the shared library screen with this app's seams.
 
     The store comes from the app when one is injected and is otherwise the
-    bound default store. A path or store object is passed through as-is so the
-    shared screen can coerce it the same way it does for every other consumer.
+    bound default store. A path is opened through the bound store so the X5
+    codec travels with it; a store is passed through unchanged. A value that
+    is neither a store nor a path is refused rather than coerced into a file
+    name.
     """
-    library = getattr(app, "library", None)
-    if library is None:
-        library = syxdb.SyxLibrary()
+    library = _coerce_store(getattr(app, "library", None))
 
     config_path = getattr(app, "_config_path", None)
     capture_source = X5CaptureSource(

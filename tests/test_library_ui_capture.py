@@ -349,10 +349,10 @@ async def test_busy_refusal_before_the_policy_screen(tmp_path) -> None:
     """A busy app refuses ``c`` before any capture is started.
 
     The shared screen reads the capture source on the ``c`` press; the x5ded
-    capture adapter reports a busy device/exchange as a failure with no rows.
-    The shared screen then reports "nothing to capture".  The safety
-    assertion is preserved: the device is not read, the store stays empty,
-    and the user is not shown a policy dialog.
+    capture adapter reports a busy exchange as a failure with no rows.  The
+    shared screen names that failure alongside "nothing to capture".  The
+    safety assertion is preserved: the device is not read, the store stays
+    empty, and the user is not shown a policy dialog.
     """
     path = str(tmp_path / "capture.db")
     device = CaptureDevice()
@@ -365,7 +365,8 @@ async def test_busy_refusal_before_the_policy_screen(tmp_path) -> None:
             await _settle(pilot)
             assert type(app.screen).__name__ == "LibraryScreen"
             status = _status(app).lower()
-            assert "nothing to capture" in status or "busy" in status
+            assert "nothing to capture" in status
+            assert "busy — capture refused: the device is busy" in status
         finally:
             app._exchange.release()
     assert device.reads == []

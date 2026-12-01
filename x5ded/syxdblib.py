@@ -24,12 +24,14 @@ only the protocol shapes.
 
 The adapters are synchronous by design. The shared screen reads a capture on
 the main thread and has no worker, so :meth:`X5CaptureSource.items` runs the
-whole A+C sweep in the caller's thread and the caller waits for it. That is a
-mechanism delta from x5ded's old local browser, which read in a
-:class:`textual.work` worker behind a :class:`~x5ded.loading.LoadingScreen`;
-the device exchange and the busy fence are unchanged. The exchange is the
-one-session lock: it is claimed before the first dump request and released
-after the last, on every path.
+whole A+C sweep in the caller's thread and the caller waits for it. The
+previewer is the same shape: :meth:`X5Previewer.preview` loads the edit buffer,
+reads it back and classifies the result in the caller's thread, with no
+:class:`textual.work` worker and no token. That is a mechanism delta from
+x5ded's old local browser, which read and previewed in workers; the device
+exchange, the busy fence and the re-entry/timer guards on the shared screen
+cover the same debounce. The exchange is the one-session lock: it is claimed
+before the first request and released after the last, on every path.
 
 A failed bank is named in :attr:`X5CaptureSource.failures` as a
 ``(slot, sentence)`` pair. A whole-bank dump has no per-slot locator, so a
@@ -47,11 +49,18 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from vinsynlib.ui.library import CaptureItem
+from vinsynlib.ui.library import (
+    PREVIEW_FAILED,
+    PREVIEW_MISMATCH,
+    PREVIEW_REFUSED,
+    PREVIEW_VERIFIED,
+    CaptureItem,
+    PreviewResult,
+)
 from x5 import messages as m
 from x5 import sysex
 
-__all__ = ["X5CaptureSource", "X5Sender"]
+__all__ = ["X5CaptureSource", "X5Previewer", "X5Sender"]
 
 #: The two dumpable banks, in device order. Bank G has no dump request and is
 #: never read; its absence here is the fence.
@@ -255,3 +264,138 @@ class X5Sender:
             records=tuple(records),
         )
         self._send(handoff)
+
+
+class X5Previewer:
+    """The library's ``Previewer`` over the edit buffer and a read-back.
+
+    A preview loads the record into the edit buffer -- never a store -- reads
+    it back and classifies the result: byte-identical is
+    :data:`PREVIEW_VERIFIED`; a read-back that is absent, the wrong size, or
+    differs is :data:`PREVIEW_MISMATCH` with the reason or the differing
+    offsets named; an exchange that fails before a verdict is
+    :data:`PREVIEW_FAILED`. The write gate is checked before anything is sent,
+    and a locked gate is :data:`PREVIEW_REFUSED`.
+
+    The play mode is restored in a ``finally`` on every path, with the restore
+    exception suppressed, and the exchange is released there too. Audition is
+    opt-in: it runs only when the verdict is verified and the injected
+    ``autoplay`` returns ``True`` at call time, after the read-back and before
+    the mode restore. A failed audition keeps the verified verdict and reports
+    ``played=False`` with the failure in ``detail``.
+    """
+
+    def __init__(  # noqa: PLR0913 -- one keyword per injected application seam
+        self,
+        device: Any,
+        *,
+        exchange: Any,
+        busy_gate: Any = None,
+        write_gate: Any = None,
+        is_busy: Callable[[], bool] | None = None,
+        autoplay: Callable[[], bool] | None = None,
+    ) -> None:
+        self._device = device
+        self._exchange = exchange
+        self._busy_gate = busy_gate
+        self._write_gate = write_gate
+        self._is_busy = is_busy
+        self._autoplay = autoplay
+
+    def _device_busy(self) -> bool:
+        """The app's one-session rule, from the seams the app handed in."""
+        gate = self._busy_gate
+        gate_busy = gate is not None and (gate.check() is not None or gate.is_busy())
+        return gate_busy or (self._is_busy is not None and bool(self._is_busy()))
+
+    def _gate_refusal(self) -> str | None:
+        """The gate's refusal sentence, or ``None`` when the gate is armed."""
+        gate = self._write_gate
+        if gate is None:
+            return "write gate locked — press w to arm it"
+        if not gate.armed:
+            return str(gate.refuse("the preview"))
+        return None
+
+    def preview(  # noqa: C901, PLR0912 -- linear gate/load/classify/audition flow
+        self, record: bytes, kind: str
+    ) -> PreviewResult:
+        """Load, read back, classify, and audition when armed."""
+        record = bytes(record)
+        refusal = self._gate_refusal()
+        if refusal is not None:
+            return PreviewResult(PREVIEW_REFUSED, refusal)
+        if kind not in {"program", "combination"}:
+            return PreviewResult(
+                PREVIEW_REFUSED,
+                f"preview loads program or combination, not {kind}",
+            )
+        if self._device is None:
+            return PreviewResult(PREVIEW_REFUSED, "no device")
+        if (
+            self._device_busy()
+            or self._exchange is None
+            or not self._exchange.acquire(blocking=False)
+        ):
+            return PreviewResult(PREVIEW_REFUSED, "busy")
+
+        if kind == "program":
+            load = self._device.load_program_edit_buffer
+            read_back_fn = self._device.current_program
+            restore_mode = m.Mode.PROGRAM
+        else:
+            load = self._device.load_combination_edit_buffer
+            read_back_fn = self._device.current_combination
+            restore_mode = m.Mode.COMBINATION
+
+        verdict = PreviewResult(PREVIEW_FAILED, "preview did not complete")
+        try:
+            try:
+                load(record)
+                read_back = read_back_fn()
+            except Exception as exc:
+                verdict = PreviewResult(PREVIEW_FAILED, str(exc))
+            else:
+                verdict = self._classify(record, read_back)
+                if (
+                    verdict.outcome == PREVIEW_VERIFIED
+                    and self._autoplay is not None
+                    and self._autoplay()
+                ):
+                    try:
+                        self._device.audition_notes()
+                    except Exception as exc:
+                        note = f"audition failed: {exc}"
+                        detail = f"{verdict.detail}; {note}" if verdict.detail else note
+                        verdict = PreviewResult(verdict.outcome, detail, False)
+                    else:
+                        verdict = PreviewResult(verdict.outcome, verdict.detail, True)
+        finally:
+            try:
+                self._device.switch_mode(restore_mode)
+            except Exception:
+                pass
+            self._exchange.release()
+        return verdict
+
+    @staticmethod
+    def _classify(record: bytes, read_back: Any) -> PreviewResult:
+        """Classify a read-back against the record that was loaded."""
+        if read_back is None:
+            return PreviewResult(PREVIEW_MISMATCH, "no read-back was available")
+        read_back = bytes(read_back)
+        if len(read_back) != len(record):
+            return PreviewResult(
+                PREVIEW_MISMATCH,
+                f"length differs (sent {len(record)}, read {len(read_back)})",
+            )
+        if read_back == record:
+            return PreviewResult(PREVIEW_VERIFIED)
+        offsets = [
+            str(i)
+            for i, (sent, got) in enumerate(zip(record, read_back, strict=True))
+            if sent != got
+        ]
+        return PreviewResult(
+            PREVIEW_MISMATCH, f"differing offset(s) {', '.join(offsets)}"
+        )

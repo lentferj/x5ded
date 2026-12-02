@@ -86,10 +86,11 @@ audit: audit-vulns audit-deadcode audit-deps audit-secrets
 # the ambient environment. Auditing the venv would report CVEs in unrelated
 # system packages and drown the project's own dependencies in noise.
 #
-# vinsynlib is an index dependency now (it is on PyPI), so it is audited with
-# the rest. It used to be filtered out, because as a sibling checkout pip
-# could not resolve it and pip-audit would fail resolving rather than
-# auditing anything.
+# vinsynlib is normally an index dependency (it is on PyPI) and is audited with
+# the rest. During the syxdb-library adoption it is temporarily pinned to a git
+# branch in pyproject.toml; the audit still runs over the declared dependencies,
+# but a git URL dependency may not be resolvable by pip-audit the way a PyPI
+# release is. Revert the pin to a version constraint when the library releases.
 audit-vulns:
 	@echo "== pip-audit: runtime dependencies (from pyproject.toml) =="
 	@$(PY) -c "import pathlib, tomllib; \

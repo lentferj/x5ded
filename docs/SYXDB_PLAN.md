@@ -15,6 +15,12 @@ init-bank work after `master` was cut, and the library's send path reuses
 exactly that code. Branching from `master` would plan the reuse of code
 the branch does not have.
 
+**As adopted:** the `syxdb-library` cutover shipped the shared library
+described here. [SYXDB-ADOPTION.md](SYXDB-ADOPTION.md) records what moved,
+what stayed, the git pin, the store migration, the unchanged keys/flags, and
+the accepted UX deltas; this plan's body is left as the original
+specification.
+
 ## Why
 
 x5ded can import `.syx`/`.sqs` records onto the unit (`x5.sysex` →

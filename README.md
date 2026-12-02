@@ -472,6 +472,10 @@ file, read them off the unit, send a library row back to a slot, and find
 duplicates by sound. Nothing goes to the instrument unless you ask, and
 annotations never travel in a `.syx`.
 
+The store, fingerprint/tier rules, browser and `.sqs` container are the shared
+`vinsynlib` library, bound to x5ded's codec and device adapters; the
+adoption record is in [docs/SYXDB-ADOPTION.md](docs/SYXDB-ADOPTION.md).
+
 The store is one SQLite file, `sysex-library.db`, in the same per-platform data
 directory as `favorites.db` (`~/.local/share/x5ded/` on Linux,
 `~/Library/Application Support/x5ded/` on macOS, `%LOCALAPPDATA%\x5ded\` on

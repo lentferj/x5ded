@@ -67,6 +67,49 @@ __all__ = ["X5CaptureSource", "X5Previewer", "X5Sender"]
 _BANKS: tuple[tuple[str, str], ...] = (("A", "program"), ("C", "combination"))
 
 
+def _busy(gate: Any) -> bool:
+    """Whether one busy-gate seam says the device is in use, in either spelling.
+
+    The family spells "busy" two ways -- ``check()`` returning a refusal
+    sentence, and ``is_busy()`` returning a flag -- and a seam may carry
+    either or both. Each present spelling is consulted; a seam with neither
+    says nothing, and the injected ``is_busy`` callable is the caller's own
+    view of the same rule.
+    """
+    if gate is None:
+        return False
+    check = getattr(gate, "check", None)
+    if callable(check) and check() is not None:
+        return True
+    is_busy = getattr(gate, "is_busy", None)
+    return callable(is_busy) and bool(is_busy())
+
+
+def _gate_refusal(gate: Any, what: str) -> str | None:
+    """The write gate's refusal sentence, or ``None`` when it is open.
+
+    The same spellings the shared screen accepts: a ``check()`` that returns
+    a sentence is authoritative, an ``armed`` flag is refused through the
+    gate's own ``refuse(what)`` when it has one, and a gate with neither
+    spelling is treated as open rather than guessed at. A *missing* gate is
+    a wiring mistake, so it refuses -- the same fail-closed answer the
+    library's screen gives.
+    """
+    if gate is None:
+        return "write gate locked — press w to arm it"
+    check = getattr(gate, "check", None)
+    if callable(check):
+        reason = check()
+        return None if not reason else str(reason)
+    armed = getattr(gate, "armed", None)
+    if armed is not None and not armed:
+        refuse = getattr(gate, "refuse", None)
+        if callable(refuse):
+            return str(refuse(what))
+        return "write gate locked — press w to arm it"
+    return None
+
+
 class X5CaptureSource:
     """The library's ``CaptureSource`` over the A+C whole-bank dump sweep.
 
@@ -115,9 +158,9 @@ class X5CaptureSource:
         rule. Either says busy, so a capture does not start over a live
         exchange.
         """
-        gate = self._busy_gate
-        gate_busy = gate is not None and (gate.check() is not None or gate.is_busy())
-        return gate_busy or (self._is_busy is not None and bool(self._is_busy()))
+        return _busy(self._busy_gate) or (
+            self._is_busy is not None and bool(self._is_busy())
+        )
 
     def _favourite_entry(self, bank_id: str, slot: int) -> Any:
         """The slot's current favourites entry, or ``None``.
@@ -218,11 +261,9 @@ class X5Sender:
         raised by the hand-off propagate unchanged: the receiver owns the write
         verdict.
         """
-        gate = self._write_gate
-        if gate is None:
-            raise ValueError("write gate locked — press w to arm it")
-        if not gate.armed:
-            raise ValueError(gate.refuse("the send"))
+        refusal = _gate_refusal(self._write_gate, "the send")
+        if refusal is not None:
+            raise ValueError(refusal)
 
         rows = tuple(getattr(bank, "rows", ()))
         if not rows:
@@ -306,18 +347,13 @@ class X5Previewer:
 
     def _device_busy(self) -> bool:
         """The app's one-session rule, from the seams the app handed in."""
-        gate = self._busy_gate
-        gate_busy = gate is not None and (gate.check() is not None or gate.is_busy())
-        return gate_busy or (self._is_busy is not None and bool(self._is_busy()))
+        return _busy(self._busy_gate) or (
+            self._is_busy is not None and bool(self._is_busy())
+        )
 
     def _gate_refusal(self) -> str | None:
         """The gate's refusal sentence, or ``None`` when the gate is armed."""
-        gate = self._write_gate
-        if gate is None:
-            return "write gate locked — press w to arm it"
-        if not gate.armed:
-            return str(gate.refuse("the preview"))
-        return None
+        return _gate_refusal(self._write_gate, "the preview")
 
     def preview(  # noqa: C901, PLR0912 -- linear gate/load/classify/audition flow
         self, record: bytes, kind: str

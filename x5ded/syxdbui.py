@@ -39,8 +39,8 @@ from typing import Any
 from vinsynlib.ui.library import LibraryScreen as _SharedLibraryScreen
 from vinsynlib.ui.library import SourceRow
 from x5 import config as cfg
+from x5 import dumps, sysex, syxdb
 from x5 import messages as m
-from x5 import sysex, syxdb
 from x5ded.syxdblib import X5CaptureSource, X5Previewer, X5Sender
 from x5ded.transferui import FilePickerScreen
 
@@ -72,14 +72,23 @@ def _row_note(record: Any, match: Any | None = None) -> str:
 
     The shared detail already shows the identity, provenance and annotations; the
     local screen also named the two digests. A store row carries them as
-    attributes. A duplicate prompt may hand in the incoming record as raw bytes,
-    so the bytes case computes them when the record kind is known and otherwise
-    stays quiet rather than guessing.
+    attributes. A duplicate prompt may hand in the incoming record as raw bytes;
+    the kind comes from the match when present, otherwise it is inferred from the
+    record width (164 program, 136 combination). Any other width still returns
+    the empty string rather than guessing.
     """
     sound = getattr(record, "sound_digest", None)
     full = getattr(record, "full_digest", None)
     if (sound is None or full is None) and isinstance(record, (bytes, bytearray)):
         kind = getattr(getattr(match, "row", None), "kind", None)
+        if kind not in (syxdb.PROGRAM, syxdb.COMBINATION):
+            width = len(record)
+            if width == dumps.PROGRAM_RECORD:
+                kind = syxdb.PROGRAM
+            elif width == dumps.COMBINATION_RECORD:
+                kind = syxdb.COMBINATION
+            else:
+                kind = None
         if kind in (syxdb.PROGRAM, syxdb.COMBINATION):
             raw = bytes(record)
             sound = syxdb.sound_digest(raw, kind)

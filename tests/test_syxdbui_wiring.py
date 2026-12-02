@@ -251,6 +251,28 @@ def test_row_note_empty_for_bytes() -> None:
     assert syxdbui._row_note(b"\x00\x01\x02") == ""
 
 
+def test_row_note_infers_program_kind_from_width() -> None:
+    raw = _record("Init", dumps.PROGRAM_RECORD, 7)
+
+    note = syxdbui._row_note(raw)
+
+    assert note == (
+        f"sound {syxdb.sound_digest(raw, 'program')[:16]} · "
+        f"full {syxdb.full_digest(raw)[:16]}"
+    )
+
+
+def test_row_note_infers_combination_kind_from_width() -> None:
+    raw = _record("Init", dumps.COMBINATION_RECORD, 5)
+
+    note = syxdbui._row_note(raw, None)
+
+    assert note == (
+        f"sound {syxdb.sound_digest(raw, 'combination')[:16]} · "
+        f"full {syxdb.full_digest(raw)[:16]}"
+    )
+
+
 def test_row_note_computes_for_bytes_with_match_kind() -> None:
     raw = _record("Init", dumps.PROGRAM_RECORD, 7)
     match = SimpleNamespace(row=SimpleNamespace(kind="program"))

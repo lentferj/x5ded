@@ -108,6 +108,13 @@ re-fitting of a library seam.
 - **Refused empty capture.** A sweep that returns no rows reports the
   adapter's failures in the refusal (the library's sentence, plus the named
   reason) rather than a bare "nothing to capture".
+- **A MidiQuest-native `.sqs` is refused, not silently empty.** The library's
+  container reader raises `SqsUnsupported` (a `ValueError`) for a banked
+  container with no extractable SysEx, where the local `_sqs_slices` walk
+  used to parse it into zero records and report "inserted 0". The CLI prints
+  a clean `error:` line (the shared machinery catches `ValueError`) and the
+  browser shows the refusal; a file the family cannot decode is now named
+  instead of quietly importing nothing.
 - **`a` toggle wording.** The `a` toggle does not name a locked gate at toggle
   time; a locked or missing gate previews nothing (library `c38f9e3`), and the
   explicit `l` refuses loudly while auto-preview stays quiet.

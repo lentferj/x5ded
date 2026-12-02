@@ -16,6 +16,7 @@ import os
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from vinsynlib.sysex import is_sqs, read_sqs_bytes
 from x5 import dumps
 from x5 import messages as m
 
@@ -277,42 +278,25 @@ _HANDLERS = {
 }
 
 
-def _sysex_spans(raw: bytes) -> list[tuple[int, int]]:
-    spans: list[tuple[int, int]] = []
-    cursor = 0
-    while True:
-        start = raw.find(b"\xf0", cursor)
-        if start < 0:
-            break
-        end = raw.find(b"\xf7", start)
-        if end < 0:
-            break
-        spans.append((start, end))
-        cursor = end + 1
-    return spans
+def _sqs_payloads(raw: bytes) -> list[bytes]:
+    """Return the per-bank SysEx payloads carried by a ``.sqs`` container.
 
+    The container walk is ``vinsynlib.sysex``'s: this function only hands
+    the library's :class:`~vinsynlib.sysex.SqsFile` banks to the message
+    parser. X5 messages are a SysEx stream (F0..F7 frames carrying bulk or
+    individual dumps), not a fixed-slot body array, so ``banks`` -- one
+    payload per ``FORM`` in file order -- is the right seam. ``bodies`` (one
+    raw ``BODY`` chunk per entry) is the ensqsqed lesson for fixed-slot
+    layouts and is not needed here.
 
-def _sqs_slices(raw: bytes) -> list[bytes]:
-    if not raw.startswith(b"LIST"):
-        return [raw]
-
-    spans = _sysex_spans(raw)
-
-    def in_span(pos: int) -> bool:
-        return any(start <= pos <= end for start, end in spans)
-
-    boundaries: list[int] = [0]
-    cursor = 0
-    while True:
-        pos = raw.find(b"FORM", cursor)
-        if pos < 0:
-            break
-        if not in_span(pos):
-            boundaries.append(pos)
-        cursor = pos + 1
-    boundaries.append(len(raw))
-    boundaries = sorted(set(boundaries))
-    return [raw[boundaries[i] : boundaries[i + 1]] for i in range(len(boundaries) - 1)]
+    The library's listed-dialect rule is the family's: a message that
+    precedes every ``FORM`` belongs to no bank and stays only in
+    ``stream``. The local container walk used to parse that leading slice;
+    the library's bank model deliberately has no slot for it, so it is not
+    parsed here either. No fixture carries such a message, and re-slicing
+    the container locally would be the second copy this adoption removed.
+    """
+    return list(read_sqs_bytes(raw).banks)
 
 
 def read_library(path: str) -> Library:
@@ -321,7 +305,9 @@ def read_library(path: str) -> Library:
 
     ctx = _Ctx(basename=os.path.basename(path))
 
-    for sl in _sqs_slices(raw):
+    payloads = _sqs_payloads(raw) if is_sqs(raw) else [raw]
+
+    for sl in payloads:
         ctx.individual_programs = []
         ctx.individual_combinations = []
 

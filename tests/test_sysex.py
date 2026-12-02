@@ -272,3 +272,50 @@ class TestBankLabels:
         )
         lib = sysex.read_library(str(path))
         assert [b.label for b in lib.banks] == ["bank 1", "bank 2"]
+
+
+class TestLibraryContainerDelegation:
+    def test_plain_syx_bypasses_sqs_container(self, tmp_path, monkeypatch):
+        path = tmp_path / "plain.syx"
+        sysex.write_frames(
+            str(path), [sysex.record_frame("program", _prog_record("A"))]
+        )
+
+        calls: list[bytes] = []
+        real_is_sqs = sysex.is_sqs
+
+        def sniff(raw: bytes) -> bool:
+            calls.append(raw)
+            return real_is_sqs(raw)
+
+        read_calls: list[bytes] = []
+        monkeypatch.setattr(sysex, "is_sqs", sniff)
+        monkeypatch.setattr(sysex, "read_sqs_bytes", read_calls.append)
+
+        lib = sysex.read_library(str(path))
+        assert calls
+        assert read_calls == []
+        assert len(lib.banks) == 1
+        assert lib.banks[0].records[0].record[:10] == b"A         "
+
+    def test_sqs_container_read_through_library(self, tmp_path, monkeypatch):
+        frame = sysex.bank_frame("program", [_prog_record("SqsBank")])
+        raw = b"LIST....FORM...." + frame
+        path = tmp_path / "wrap.sqs"
+        path.write_bytes(raw)
+
+        real_read = sysex.read_sqs_bytes
+        calls: list[bytes] = []
+
+        def read(raw_bytes: bytes):
+            calls.append(raw_bytes)
+            return real_read(raw_bytes)
+
+        monkeypatch.setattr(sysex, "read_sqs_bytes", read)
+
+        lib = sysex.read_library(str(path))
+        assert len(calls) == 1
+        assert calls[0] == raw
+        assert len(lib.banks) == 1
+        assert lib.banks[0].kind == "program"
+        assert lib.banks[0].records[0].record[:10] == b"SqsBank   "

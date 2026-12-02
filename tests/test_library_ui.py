@@ -80,6 +80,22 @@ async def test_open_and_close(tmp_path) -> None:
         assert type(app.screen).__name__ != "LibraryScreen"
 
 
+async def test_l_key_opens_shared_library_screen(tmp_path) -> None:
+    """The ``L`` binding opens the shared library screen by class identity."""
+    path = _store_path(tmp_path)
+    device = _demo_device()
+    app = X5dedApp(device, catalog=cat.empty(), library=path, allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("L")
+        await _settle(pilot)
+        assert type(app.screen).__name__ == "LibraryScreen"
+        assert isinstance(app.screen, SharedLibraryScreen)
+        await pilot.press("escape")
+        await _settle(pilot)
+        assert type(app.screen).__name__ != "LibraryScreen"
+
+
 class _FakeFavorites:
     """Minimal favourites double: enough for the app and shared screen."""
 

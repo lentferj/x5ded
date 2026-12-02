@@ -448,63 +448,32 @@ async def test_close_refused_while_a_capture_chain_is_live(tmp_path) -> None:
         assert type(app.screen).__name__ == "LibraryScreen"
 
 
-def test_capture_worker_touches_no_store_favourites_or_busy_flag() -> None:
-    """Structural: every @work worker in the local library module stays clean.
+def test_browser_module_has_no_work_worker() -> None:
+    """Structural: the browser and adapter modules have no @work workers.
 
-    The shared screen has no capture worker; this invariant is kept over the
-    local ``x5ded/library.py`` module until step 4.5d replaces it.  The
-    check is the same as before: no worker may touch the store, favourites,
-    or busy flag.
+    The shared screen reads on the main thread and the adapters do device I/O
+    synchronously in the caller's thread, so no worker may touch the store,
+    favourites or busy state. Pinning the stronger fact — there is no worker at
+    all — covers that purpose for both modules.
     """
     import ast
 
-    source = Path(__file__).resolve().parents[1] / "x5ded" / "library.py"
-    tree = ast.parse(source.read_text(encoding="utf-8"))
-    forbidden = {
-        "library",
-        "_library",
-        "insert_record",
-        "find_matches",
-        "favorites",
-        "_favorites",
-        "_busy",
-        "_set_status",
-        "_say",
-    }
-    workers: dict[str, set[str]] = {}
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        if not any(
-            (isinstance(dec, ast.Call) and getattr(dec.func, "id", "") == "work")
-            or getattr(dec, "id", "") == "work"
-            for dec in node.decorator_list
-        ):
-            continue
-        names = {
-            inner.attr if isinstance(inner, ast.Attribute) else inner.id
-            for inner in ast.walk(node)
-            if isinstance(inner, (ast.Attribute, ast.Name))
-        }
-        assert not names & forbidden, (
-            f"worker {node.name} touches {sorted(names & forbidden)}; the "
-            f"main thread owns the store, favourites and busy state"
+    root = Path(__file__).resolve().parents[1]
+    for rel in ("x5ded/library.py", "x5ded/syxdblib.py"):
+        tree = ast.parse((root / rel).read_text(encoding="utf-8"))
+        workers = [
+            node.name
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and any(
+                (isinstance(dec, ast.Call) and getattr(dec.func, "id", "") == "work")
+                or (isinstance(dec, ast.Name) and dec.id == "work")
+                or (isinstance(dec, ast.Attribute) and dec.attr == "work")
+                for dec in node.decorator_list
+            )
+        ]
+        assert workers == [], (
+            f"{rel} must have no @work worker; the shared screen reads on the "
+            f"main thread and adapters do device I/O synchronously (found "
+            f"{workers})"
         )
-        workers[node.name] = names
-    assert "_capture_worker" in workers
-    body = workers["_capture_worker"]
-    assert {"read_bank_dump", "call_from_thread", "release"} <= body
-    capture = next(
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == "_capture_worker"
-    )
-    assert any(
-        isinstance(inner, ast.Try)
-        and any(
-            isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "release"
-            for last in inner.finalbody
-            for call in ast.walk(last)
-        )
-        for inner in ast.walk(capture)
-    ), "the worker must free the exchange even when a bank read fails"

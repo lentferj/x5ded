@@ -1264,21 +1264,9 @@ class X5dedApp(App):
 
     def action_open_library(self) -> None:
         """Open the persistent sysex library browser."""
-        from x5ded.library import LibraryScreen
+        from x5ded.syxdbui import build_library_screen
 
-        self.push_screen(
-            LibraryScreen(
-                library=self.library,
-                favorites=self.favorites,
-                write_gate=self._write_gate,
-                ui_state_path=self._config_path,
-                device=self.device,
-                exchange=self._exchange,
-                busy_gate=self._busy_gate,
-                is_busy=lambda: self._busy,
-                send_handler=self.library_send,
-            )
-        )
+        self.push_screen(build_library_screen(self))
 
     def library_send(self, source_bank: Any, screen: Any = None) -> None:
         """Hand a prepared library SourceBank to the existing import plan.

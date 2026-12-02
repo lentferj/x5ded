@@ -839,3 +839,50 @@ auto-preview; start the audition phrase an octave lower; treat an id excluded
 by the send filters as a usage error; avoid zero-delay timers; and never touch
 the read-only ROM bank in any store verb. Each is a small visibility or safety
 rule, and each is cheaper inherited than relearned.
+
+## §15 — The library-backed adoption on hardware — 2026-12-02
+
+The store, codec, browser and `.sqs` reader moved to the `vinsynlib`
+library on branch `syxdb-library`; this is the same protocol as §13, run
+against the converted code, so the numbers can be compared with the local
+implementation's. Unit: X5D/X5DR on U2MIDI Pro (`56:0 -> 56:0`), global
+channel 3.
+
+**Backup first.** `x5cli backup-full` wrote
+`~/temp/x5ded-exports/x5ded-preadopt-20261202-014706.syx` (34,624 bytes,
+sha256 `07b58107557323572db1df30320674bc5ae7ed86791d024412e89ac75f8c0a69`);
+the file is the full-unit safety net for everything below.
+
+**Reads.** `db-capture` (library-backed store) inserted 200 records — 100
+programs from Bank A and 100 combinations from Bank C — and reported 4,950
+duplicate warnings. The count is the data, not a defect: Bank C holds 100
+copies of one init combination, and many programs share sounds. No bank
+read failed.
+
+**Writes.** With `--allow-write --yes`, `db-send` sent library row 1
+(program) to A99 and row 101 (combination) to C99; the existing writer
+backed up each destination and verified both by read-back. A99 changed
+from `a9798c6b…` before the pass to `a640a031…`, which is exactly the
+library row's own full digest — the bytes on the unit are the bytes in
+the store. C99's digest is unchanged before and after (`92cd2d34…`)
+because row 101 *is* the identical init combination already in C99; the
+write still happened and the read-back still verified. That is the one
+evidence limit of this pass: Bank C has no distinct combination to send.
+
+**Preview.** The library-backed `X5Previewer` loaded each kind into the
+edit buffer, read it back and classified it:
+program `verified`, 164 of 164 bytes byte-identical, audition played with
+auto-play on; combination `verified`, 136 of 136 bytes byte-identical, no
+audition with auto-play off. **The program edit-mode read-back returns the
+loaded program byte for byte** — `current_program()` is trustworthy in
+Program Edit mode — so the hedge in §14.5 is resolved for the library path
+too, and the unit rewrites nothing on load.
+
+**Restore.** The two touched slots were sent back from the pre-test backup
+through the record-scoped path (`write_program_record`/`write_combination_record`
+with the backup's bytes, read-back verified by the writer). A fresh slot
+read matched the pre-test digests exactly: A99 `a9798c6b…`, C99
+`92cd2d34…`. The full-unit `restore-full` rewrites all 200 records and did
+not finish inside the 300 s window used here; it was superseded by the
+targeted restore of the only two slots written, with the full backup still
+on disk. Nothing outside A99/C99 was written in this pass.

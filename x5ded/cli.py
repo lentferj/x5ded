@@ -1741,10 +1741,15 @@ def _cmd_db_send(device, args) -> int:  # noqa: C901, PLR0912, PLR0915
             raise ValueError("nothing selected; nothing sent")
 
         if dry_run:
+            if device is not None:
+                plan = _fill_old_names(plan, device)
+                plan = _add_combination_warnings(plan, device)
             print(f"library: {len(candidate_rows)} record(s) selected")
             print(plan.summary())
             for step in plan.steps:
                 print(f"  {step.kind} {step.target:02d} <- {step.source_label}")
+            if device is not None:
+                _print_warnings(plan)
             _print_overwrites(plan)
             return 0
 

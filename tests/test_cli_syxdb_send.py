@@ -384,6 +384,56 @@ def test_dry_run_prints_plan_without_device(tmp_path, capsys):
     assert "program 05" in out or "05" in out
 
 
+def test_append_dry_run_with_device_shows_enriched_info(tmp_path, capsys):
+    """Append dry-run with a device enriches overwrites and combination warnings.
+
+    The plan is read-only: the device is read to locate free slots and to
+    name the overwritten destinations, but nothing is written.
+    """
+    from x5 import combination_change
+    from x5 import messages as m
+
+    db = str(tmp_path / "library.db")
+    records = [_record("FreePad0", 0, dumps.PROGRAM_RECORD)]
+    _seed(db, records)
+
+    dest_records = [_record("Used", i, dumps.PROGRAM_RECORD) for i in range(99)]
+    dest_records.append(b"Init Voice".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10))
+    a_dump = dumps.BulkDump(
+        function=m.Function.ALL_PROGRAM_DUMP,
+        bank_id="A",
+        leading=0,
+        record_size=dumps.PROGRAM_RECORD,
+        records=tuple(dest_records),
+    )
+
+    combo = bytearray(dumps.COMBINATION_RECORD)
+    combo[:10] = b"Uses A99  "
+    for timbre in range(8):
+        combination_change.set_value(combo, timbre, 200)
+    combination_change.set_value(combo, 0, 99)
+    c_dump = dumps.BulkDump(
+        function=m.Function.ALL_COMBINATION_DUMP,
+        bank_id="C",
+        leading=0,
+        record_size=dumps.COMBINATION_RECORD,
+        records=tuple([bytes(combo)] + [bytes(dumps.COMBINATION_RECORD)] * 99),
+    )
+    device = FakeDevice(a=a_dump, c=c_dump)
+
+    args = _parser("db-send", "--db", db, "--append", "--dry-run")
+    code = cli._cmd_db_send(device, args)
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert device.writes == []
+    assert device.combo_writes == []
+    assert "program 99 <-" in out
+    assert "overwrite A99 (Init Voice)" in out
+    assert "A99 is used by" in out
+    assert "Uses A99" in out
+
+
 def test_backup_taken_before_first_write(tmp_path, capsys, monkeypatch):
     """The destination bank is backed up before any write is issued."""
     _backup(monkeypatch, tmp_path)

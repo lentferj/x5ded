@@ -109,8 +109,8 @@ re-fitting of a library seam.
   adapter's failures in the refusal (the library's sentence, plus the named
   reason) rather than a bare "nothing to capture".
 - **`a` toggle wording.** The `a` toggle does not name a locked gate at toggle
-  time; a locked gate still previews nothing, and the explicit `l` refuses
-  loudly while auto-preview stays quiet.
+  time; a locked or missing gate previews nothing (library `c38f9e3`), and the
+  explicit `l` refuses loudly while auto-preview stays quiet.
 - **Audition follows a successful load.** The audition plays the loaded edit
   buffer, so it fires on a verified or mismatched read-back and never on a
   failed/refused preview; the read-back verdict is reported separately. A failed

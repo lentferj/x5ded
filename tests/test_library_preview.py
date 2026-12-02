@@ -337,14 +337,12 @@ async def test_turning_auto_preview_on_with_missing_gate_stays_quiet(
 ) -> None:
     """Enabling auto-preview reports the shared wording, not the gate.
 
-    Accepted delta: the shared screen says "auto-preview on" and does not
-    name a missing gate at toggle time. A missing gate is not a locked one in
-    the shared screen, so a cursor move may still preview; the locked-gate
-    safety invariant is pinned by ``test_auto_preview_locked_gate_skipped``.
-    The toggle is persisted.
+    Accepted delta: the shared screen says "auto-preview on" and does not name
+    a missing gate at toggle time. A missing write gate is now a refusal
+    (vinsynlib c38f9e3), so a cursor move previews nothing.
     """
     path = str(tmp_path / "lib.db")
-    _seed(path, ["AlphaPatch"])
+    _seed(path, ["AlphaPatch", "BetaPatch"])
     cfg_path = str(tmp_path / "config.toml")
     device = _demo_device()
     app = X5dedApp(
@@ -354,13 +352,23 @@ async def test_turning_auto_preview_on_with_missing_gate_stays_quiet(
         config_path=cfg_path,
         allow_write=True,
     )
+    app._write_gate = None
     async with app.run_test() as pilot:
         await _open_library(pilot, app)
         await pilot.pause()
-        app.screen._write_gate = None
         await pilot.press("a")
         await _settle(pilot)
         assert "auto-preview on" in _status(app.screen).lower()
+
+        before_edits = len(device.program_edits)
+        before_notes = len(device.audition_log)
+        table = app.screen.query_one("#library-table")
+        table.focus()
+        await pilot.pause()
+        table.move_cursor(row=1)
+        await _settle(pilot, times=50)
+        assert len(device.program_edits) == before_edits
+        assert len(device.audition_log) == before_notes
 
     from x5 import config as cfg
 

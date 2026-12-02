@@ -192,6 +192,13 @@ class SyxLibrary:
     its record questions. A missing id reads as ``None`` rather than raising
     :class:`KeyError`, and duplicate groups carry the bound codec so their
     tiers can be read without passing one at every call site.
+
+    The wrapper spells its surface explicitly -- every method a call site
+    uses is written out above, and there is no ``__getattr__`` fallback.
+    That keeps ``hasattr`` truthful, keeps a typo a typo, and keeps mypy's
+    view of the class the same as its runtime behaviour; a method the
+    shared store grows is added here deliberately, the way the binding
+    itself was.
     """
 
     def __init__(
@@ -362,6 +369,3 @@ class SyxLibrary:
     def display_names(self, rows: Sequence[SyxRecord]) -> dict[int, str]:
         """Real names, with ``#n`` only where a name occurs more than once."""
         return self._store.display_names(rows)
-
-    def __getattr__(self, name: str) -> object:
-        return getattr(self._store, name)

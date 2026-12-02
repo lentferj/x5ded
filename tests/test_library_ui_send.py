@@ -10,7 +10,9 @@ A synthetic library store drives the ``i`` key: the filtered rows become a
 ``sysex.SourceBank`` that flows through the app's existing
 ``_prepare_import_plan`` → ``WriteConfirmScreen`` → ``_import_worker`` path.
 Everything runs against a :class:`TransferDevice` and a temporary store, so
-no MIDI port is opened and no second write executor is introduced.
+no MIDI port is opened and no second write executor is introduced. The
+browser is the shared :class:`vinsynlib.ui.library.LibraryScreen`,
+constructed by :func:`x5ded.syxdbui.build_library_screen`.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from textual.widgets import Static
 from x5 import catalog as cat
 from x5 import dumps
 from x5ded.app import WriteConfirmScreen, X5dedApp
+from x5ded.syxdbui import build_library_screen
 
 
 async def _settle(pilot, times: int = 40) -> None:
@@ -75,9 +78,14 @@ def _device():
 
 
 async def _open_library(pilot, app) -> None:
+    """Push the shared library screen and wait until it is on top."""
     await _settle(pilot)
-    await pilot.press("L")
-    await _settle(pilot)
+    app.push_screen(build_library_screen(app))
+    for _ in range(200):
+        await pilot.pause()
+        if type(app.screen).__name__ == "LibraryScreen":
+            break
+    assert type(app.screen).__name__ == "LibraryScreen"
 
 
 async def test_send_lands_and_readback_verifies(tmp_path, monkeypatch) -> None:
@@ -228,3 +236,90 @@ async def test_send_chain_refusal(tmp_path) -> None:
             in str(app.screen.query_one("#library-status", Static).content).lower()
         )
     assert device.writes == []
+
+
+async def test_send_refused_for_mixed_kinds(tmp_path) -> None:
+    """A selection holding two kinds is refused; nothing is sent."""
+    path = _store_path(tmp_path)
+    from x5.syxdb import SyxLibrary
+
+    lib = SyxLibrary(path)
+    lib.insert_record(
+        _record("ProgOne", 0),
+        kind="program",
+        source_kind="syx",
+        source_path="seed.syx",
+        source_slot=0,
+        source_label="seed",
+    )
+    combo = bytearray(dumps.COMBINATION_RECORD)
+    combo[:10] = b"ComboOne  "[:10]
+    lib.insert_record(
+        bytes(combo),
+        kind="combination",
+        source_kind="syx",
+        source_path="seed.syx",
+        source_slot=0,
+        source_label="seed",
+    )
+    lib.close()
+    device = _device()
+    app = X5dedApp(device, catalog=cat.empty(), library=path, allow_write=True)
+    async with app.run_test() as pilot:
+        await _open_library(pilot, app)
+        await pilot.press("i")
+        await _settle(pilot)
+        assert type(app.screen).__name__ == "LibraryScreen"
+        status = str(app.screen.query_one("#library-status", Static).content).lower()
+        assert "single record kind" in status
+    assert device.writes == []
+
+
+async def test_erase_confirmed_removes_row(tmp_path) -> None:
+    """``E`` asks for confirmation through the shared confirm screen."""
+    path = _store_path(tmp_path)
+    _seed(path, ["EraseMe"])
+    device = _device()
+    app = X5dedApp(device, catalog=cat.empty(), library=path, allow_write=True)
+    async with app.run_test() as pilot:
+        await _open_library(pilot, app)
+        await pilot.press("E")
+        await _settle(pilot)
+        assert type(app.screen).__name__ == "ConfirmScreen"
+        await pilot.press("y")
+        await _settle(pilot)
+        assert type(app.screen).__name__ == "LibraryScreen"
+        assert (
+            "erased row"
+            in str(app.screen.query_one("#library-status", Static).content).lower()
+        )
+    from x5.syxdb import SyxLibrary
+
+    lib = SyxLibrary(path)
+    assert lib.count() == 0
+    lib.close()
+
+
+async def test_erase_refused_while_chain_live(tmp_path) -> None:
+    """While a chain is live, ``E`` refuses and the row stays."""
+    path = _store_path(tmp_path)
+    _seed(path, ["KeepMe"])
+    device = _device()
+    app = X5dedApp(device, catalog=cat.empty(), library=path, allow_write=True)
+    async with app.run_test() as pilot:
+        await _open_library(pilot, app)
+        screen = app.screen
+        screen._import_token = object()
+        screen._chain_live = True
+        await pilot.press("E")
+        await _settle(pilot)
+        assert type(app.screen).__name__ == "LibraryScreen"
+        assert (
+            "chain is live"
+            in str(app.screen.query_one("#library-status", Static).content).lower()
+        )
+    from x5.syxdb import SyxLibrary
+
+    lib = SyxLibrary(path)
+    assert lib.count() == 1
+    lib.close()

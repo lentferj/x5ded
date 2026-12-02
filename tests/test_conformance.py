@@ -26,6 +26,12 @@ from vinsynlib.config import config_help
 from x5.terms import TERMS
 from x5ded.app import KEY_HINTS, X5dedApp, build_parser
 
+# The library re-export is the app-facing module for the shared screen name;
+# the app and the TUI tests build through `x5ded.syxdbui.build_library_screen`,
+# but the screen class itself is re-exported here for the same reason the app
+# exposes it.
+from x5ded.library import LibraryScreen
+
 
 def test_flags_match_the_family() -> None:
     # A tuple rather than a set: check_flags takes a Sequence, and mypy is
@@ -124,3 +130,17 @@ def test_the_legend_caps_where_x5ded_needs_it() -> None:
 
 def test_the_vocabulary_is_declared() -> None:
     assert not conformance.check_terms(TERMS)
+
+
+def test_the_library_screen_keeps_the_family_keys() -> None:
+    """The shared library browser binds the family's library keys.
+
+    The screen is the library's, constructed for this app by
+    :func:`x5ded.syxdbui.build_library_screen`; the contract it keeps is the
+    library's, so the check runs against the re-exported class rather than a
+    test-only copy of its bindings.
+    """
+    # `q` and `escape` close the modal; the library deliberately leaves them
+    # outside `LIBRARY_KEYS` because either spelling is allowed, so this check
+    # does not weaken by omitting them.
+    assert not conformance.check_library_screen(LibraryScreen)

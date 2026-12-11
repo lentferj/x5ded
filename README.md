@@ -9,12 +9,6 @@ A terminal browser for the **Korg X5D / X5DR**.
 
 ![The two-pane browser, in demo mode](docs/screenshots/browser.svg)
 
-> **The write gate is locked by default.** x5ded reads names and sends a
-> Program Change when you press `enter`. With `--allow-write` (or `w`) it can
-> also rename a program/combination and restore a backup; every write is
-> backed up, confirmed, read back and undoable. It never writes Bank G.
-> **Read [DISCLAIMER.md](DISCLAIMER.md) first.**
-
 Two panes: banks on the left, that bank's programs on the right.
 
 ## ⚠️ Use at your own risk — back up first
@@ -41,9 +35,18 @@ equipment.
 
 ## What it does
 
-- **All three stored banks**: Bank A (100 programs), Bank G (136 General
+- **All three banks**: Bank A (100 programs), Bank G (136 General
   MIDI programs), and 100 Combinations. The browser also has a live **Multi**
   view for the 16-part setup; it is not a stored bank.
+- **A local sysex library**: import `.syx`/`.sqs` files, capture whole
+  banks off the unit, preview rows in the edit buffer, and find duplicates
+  by sound — nothing reaches the instrument unless you send it.
+- **Initialise a bank from its template**: `N` overwrites the selected bank
+  (A or Combinations) with `Init Voice` / `Init Combi`, backed up and
+  verified per slot.
+- **Preview with optional audition**: `l` loads the edit buffer without
+  storing; `p` toggles the short C3/C4/G4/C5 phrase. Auto-preview on
+  cursor move is opt-in with `a`.
 - **Reads names off the unit, silently.** `r` asks for a whole bank in one
   System Exclusive message. Nothing is selected and nothing sounds. `S` reads
   every bank the unit can dump in one run.
@@ -121,14 +124,14 @@ A virtual environment is a private Python folder for this project, so its
 packages do not interfere with anything else on your machine.
 
 ```sh
-python3 -m venv --system-site-packages .venv
+python3 -m venv .venv
 .venv/bin/pip install -e .
 ```
 
 On Windows:
 
 ```bat
-py -m venv --system-site-packages .venv
+py -m venv .venv
 .venv\Scripts\pip install -e .
 ```
 
@@ -170,7 +173,7 @@ You should see the two panes from the screenshot at the top. Try:
 | `tab` | move focus between the banks (left) and the programs (right) |
 | `↑` `↓` | move the cursor — **this sends nothing**, ever |
 | `r` | read that whole bank's names off the stand-in — silent |
-| `S` | read every dumpable bank in one run — silent (the demo refuses it: its names are invented) |
+| `S` | read every dumpable bank in one run — silent (the demo browser refuses it: its names are invented) |
 | `/` | search the names |
 | `V` | filter the list by rating |
 | `?` | the help screen |
@@ -178,7 +181,7 @@ You should see the two panes from the screenshot at the top. Try:
 
 ![Search over both name sources](docs/screenshots/search.svg)
 
-With no name catalog at all, x5ded offers one scan pass instead of opening on
+With no names at all — no catalog and no cache — x5ded offers one scan pass instead of opening on
 numbers. The demo refuses it on purpose, because its names are invented:
 
 ![The scan offer, shown once when there is no name catalog](docs/screenshots/scan-offer.svg)
@@ -279,8 +282,8 @@ and all**:
 .venv/bin/x5ded --port "U2MIDI Pro:U2MIDI Pro MIDI 1 56:0"
 ```
 
-`--port` and `--scan` are two answers to one question, so you cannot pass
-both.
+`--port` and `--scan` are two answers to one question; `--port` takes
+precedence if both are given.
 
 Press `i` inside the browser for the same identity report `x5cli status`
 prints, plus which banks have names read off the unit. `--device-channel N`
@@ -370,8 +373,8 @@ What is shipped:
   row in the browser and press Enter. The 16 parts start collapsed; **Enter**
   expands or collapses the part under the cursor and **`c`** expands or
   collapses all of them. Each part shows its MIDI channel, ON/OFF switch,
-  Bank A program, level, pan, transpose, detune, SEND C/D and pitch bend.
-  Enter on the program row opens the Bank A sound list; **`F`** switches
+  Bank A or G program, level, pan, transpose, detune, SEND C/D and pitch bend.
+  Enter on the program row opens the A/G sound list; **`F`** switches
   between all sounds and favourites, **`V`** sets the rating filter, and
   **`f`** toggles the favourite on the selected row. **`w`** toggles the
   write gate inside the Multi window. `x5cli multi`
@@ -392,7 +395,7 @@ What is shipped:
 - **Export selected slots or favourites.** Press `e`, choose the selected
   slot, the active favourites, or the whole current bank, and give a `.syx`
   path. The file is written only after every read succeeds. Selected and
-  favourite exports use one 0x40/0x49 message per record in slot order and
+  favourite exports use one 0x40/0x49 message per record in source order and
   therefore carry no slot number; import assigns them in file order or
   appends them. `x5cli export favourites --file favs.syx`,
   `x5cli export selected A 12 C 3 --file picked.syx` and
@@ -434,7 +437,7 @@ What is shipped:
   loaded into the edit buffer (the unit does not store it). The Multi 0x55
   setup is backed up but is not written, because that write path is
   unverified. Global settings are in the file but have no verified write
-  path, so restore reports them as untouched. Multi is lost on power-off.
+  path, so restore reports them as untouched.
 - **Initialise Bank A or the Combination bank.** With Bank A or Combination
   selected, press `N` to open the Init Bank window. Press `w` there to arm
   the write gate, then `ctrl+s` or `y` to start. Bank A is replaced with its
@@ -457,8 +460,6 @@ What is shipped:
 - **Undo.** `z` re-sends the previous bytes; `Z` re-sends every recorded
   change, newest first. A failed revert is reported and does not claim to
   have worked.
-- **Bank G is never written.** It is ROM. The code refuses it before sending.
-
 The editors and the fences they share:
 
 | | |
@@ -570,7 +571,7 @@ choices are remembered, and auto-preview skips quietly when the gate is locked
 or a dialog is open while the explicit `l` refuses loudly. With `p` on, the
 preview plays the short phrase C3 / C4 / G4 / C5 at velocity 100 while still in
 edit mode, with every note-off and an all-notes-off message at the end. It is
-the only way x5ded makes a sound besides `enter`.
+the only way the browser makes a sound besides `enter`.
 
 ### Commands
 
@@ -642,7 +643,7 @@ new sidecar is filled from it once and the old file is left alone.
 | the unit plays a program, but not the one you picked | the unit ignores Bank Select, or the bank follows an older Bank Select | check Global 2C MIDI FILTER PRG: NUM receives Program Change but ignores Bank Select; set it to ENA. Enter sends Bank Select + Program Change |
 | every name is a number | no catalog and no names read yet | wait for the startup read, press `r` on Bank A, press `S`, or [build a catalog](#names-are-not-included) |
 | every name in a bank carries a `*` | the catalog and the unit disagree about most of that bank — it was built from a different dump | the status line and `i` name the file it came from; rebuild from a matching dump, or ignore it — [the unit is the baseline](#a-catalog-that-does-not-describe-your-instrument) |
-| `could not save the names to …` | the cache could not be written — often a read-only install | the names are on screen all the same; they just will not come back next time |
+| `could not save the names to …` | the cache could not be written — often a read-only install; the error is silent by design | the names stay on screen but will not survive a restart |
 | `--port` says `no output port named …; have […]` | ALSA renumbered the ports, or that name was this host's and not yours | run `x5cli ports` again and use what it prints now |
 
 ## Keys
@@ -674,7 +675,7 @@ new sidecar is filled from it once and the old file is left alone.
 | `I` | import a `.syx`/`.sqs` — **writes; gate + confirm + backup** |
 | `L` | open the sysex library browser |
 | `R` | restore a full backup — **writes; gate + confirm + backup** |
-| `N` | initialise all Bank A programs from `Init Voice` — **writes; gate + confirm + backup** |
+| `N` | initialise the selected bank (A or Combinations) from its Init template — **writes; gate + confirm + backup** |
 | `z` / `Z` | undo the last write / undo all — **writes** |
 | `w` | arm or lock the write gate |
 | `?` / `q` | help / quit |
@@ -738,7 +739,7 @@ x5cli import file.syx --selected C:0=99 --programs keep --allow-write --yes
 x5cli restore-full full.syx --allow-write --yes   # WRITE A/C + Multi edit buffer
 x5cli init-bank --bank A --allow-write --yes      # WRITE 100 Init Voice programs
 x5cli init-bank --bank C --allow-write --yes      # WRITE 100 Init Combi combinations
-x5cli init-bank --bank A --template-file JayB_X5D.syx --allow-write --yes
+x5cli init-bank --bank A --template-file templates.syx --allow-write --yes
 
 # sysex library (see "Sysex library" above; --db PATH overrides the store)
 x5cli db-import a.syx b.syx --bank-index 0 --no-dupe-check --dry-run --db lib.db
@@ -873,7 +874,7 @@ make check        # ruff, mypy, pytest, pip-audit, vulture, deptry, detect-secre
 make test         # pytest with coverage, term-missing
 make hardware-test  # read-only tests against a real X5D/X5DR (opt-in)
 make hardware-write-test  # opt-in write probe; A99/C99, restores
-make screenshots  # capture the demo browser into docs/screenshots/
+make screenshots  # capture the demo screens into docs/screenshots/
 ```
 
 `git commit` runs the same lint, type and secret checks through pre-commit.
@@ -920,8 +921,8 @@ hardware:
 Bank A, the combinations and both Multi dumps are requested, and work.
 
 The Multi setup is a routing table for sixteen MIDI channels rather than a
-sound, so the browser has no pane for it and does not offer one. It is
-reachable from Python:
+sound, but the browser has a live Multi pane (`m`) for editing it. It is
+also reachable from Python:
 
 ```python
 from x5.bridge import X5Bridge
@@ -929,10 +930,10 @@ from x5.bridge import X5Bridge
 setup = X5Bridge.connect().multi_setup()  # read-only, silent
 ```
 
-Two further dumps are documented but not implemented: **global** (`0E 00`)
-and **drums** (`0D 00`). A drum kit is a bank of sounds and would fit the
-browser; global settings are the unit's MIDI and pedal configuration, which
-x5ded deliberately does not read or write.
+Two further dumps are documented but not implemented: **drums** (`0D 00`).
+A drum kit is a bank of sounds and would fit the browser. The global dump
+(`0E 00`) is read for the full backup and restore report, but has no
+verified write path.
 
 **`0F 00` would dump the whole instrument at once** — global, drums, both
 banks and both multi messages, 35 kB. x5ded does not send it. It is one
@@ -997,7 +998,7 @@ x5ded was built by its human author together with AI assistance. The
 AI assisted with **writing the code and analyzing the binary formats**.
 Crucially, the **reverse engineering rests on hands-on human work** — all
 testing and verification on real hardware, creating the reference images and
-banks on those instruments (disk saves, SysEx probes), and aural A/B
+banks on those instruments (bank dumps, SysEx probes), and aural A/B
 comparison of presets — which is what makes the results correct.
 Full account in [DISCLAIMER.md](DISCLAIMER.md).
 
@@ -1024,7 +1025,7 @@ consider supporting the work.
   and the projects exist because the instruments were in the room.
 - **Dozens — realistically hundreds — of hours of human time.** Format
   reverse-engineering is slow: measure, be wrong, measure again. A single
-  parameter law in this README can represent an evening at the bench.
+  parameter law in this project's notes can represent an evening at the bench.
 - **AI assistance, which is a paid service**, used heavily throughout and not
   cheap at this volume.
 

@@ -119,7 +119,7 @@ audit-secrets:
 		Makefile README.md pyproject.toml requirements-dev.txt  # pragma: allowlist secret
 
 venv:
-	python3 -m venv --system-site-packages .venv
+	python3 -m venv .venv
 	$(PY) -m pip install --upgrade pip
 	$(PY) -m pip install -e . -r requirements-dev.txt
 	$(PY) -m pre_commit install

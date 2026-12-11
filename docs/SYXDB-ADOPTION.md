@@ -46,12 +46,14 @@ recorded in `vinsynlib/docs/OVERNIGHT-SYXDB-X5DED.md`.
 `vinsynlib` is pinned as a git dependency during the adoption:
 
 ```toml
-"vinsynlib @ git+ssh://git@github.com/lentferj/vinsynlib.git@sysex-db-lib-adopt"
+"vinsynlib @ git+https://github.com/lentferj/vinsynlib.git@sysex-db-lib-adopt"
 ```
 
-The same URL pins the pre-commit mypy hook's isolated environment in
+The same HTTPS URL pins the pre-commit mypy hook's isolated environment in
 `.pre-commit-config.yaml`, so the hook resolves the same unreleased modules.
-The pin reverts to a version constraint when the library releases.
+HTTPS is deliberate: the repository is public, and the SSH form would
+demand GitHub SSH keys from a clean CI runner or a fresh checkout. The pin
+reverts to a version constraint when the library releases.
 
 ## Store migration
 

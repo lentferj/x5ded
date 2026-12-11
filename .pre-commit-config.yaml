@@ -48,10 +48,12 @@ repos:
         # sysex-db modules (`vinsynlib.syxdb`, `vinsynlib.ui.library`,
         # `vinsynlib.sysex`) are not in the 0.4.4 PyPI release; the pin
         # reverts to a version constraint together with pyproject.toml.
+        # It is the HTTPS URL, matching pyproject.toml: the hook's isolated
+        # environment installs without GitHub SSH keys.
         additional_dependencies:
           - textual==8.2.8
           - python-rtmidi==1.5.8
-          - "vinsynlib @ git+ssh://git@github.com/lentferj/vinsynlib.git@sysex-db-lib-adopt"
+          - "vinsynlib @ git+https://github.com/lentferj/vinsynlib.git@sysex-db-lib-adopt"
 
   - repo: https://github.com/Yelp/detect-secrets
     rev: v1.5.0

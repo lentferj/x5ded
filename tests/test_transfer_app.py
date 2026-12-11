@@ -615,3 +615,70 @@ async def test_combination_import_can_move_referenced_programs(tmp_path, monkeyp
     written_combo = dict(device.combo_writes)[99]
     assert combination_change.get_value(written_combo, 0) == 0
     assert combination_change.get_value(written_combo, 2) == 1
+
+
+async def test_import_blank_name_clears_stale_live_name(tmp_path, monkeypatch):
+    device = TransferDevice()
+    _backup(monkeypatch, tmp_path)
+    path = tmp_path / "blank.syx"
+    blank = b" " * 10 + bytes(dumps.PROGRAM_RECORD - 10)
+    sysex.write_frames(str(path), [sysex.bank_frame("program", [blank])])
+    catalog = cat.empty()
+    catalog.set_live_name("A", 0, "PreviousProgram")
+    app = X5dedApp(device, catalog=catalog, allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.action_import_library()
+        await _settle(pilot)
+        assert isinstance(app.screen, FilePickerScreen)
+        app.screen.dismiss(str(path))
+        await _settle(pilot)
+        app.screen.dismiss(0)  # whole bank
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)
+        app.screen.dismiss(True)
+        await _settle(pilot, 50)
+    assert [target for target, _record in device.writes] == [0]
+    assert app.catalog.display_name("A", 0) == ""
+
+
+def test_apply_plan_names_stores_blank_name():
+    from types import SimpleNamespace
+
+    from x5 import importing
+
+    catalog = cat.empty()
+    catalog.set_live_name("A", 0, "PreviousProgram")
+    saved = []
+    fake = SimpleNamespace(catalog=catalog, _save_live=lambda: saved.append(True))
+    blank = b" " * 10 + bytes(dumps.PROGRAM_RECORD - 10)
+    plan = importing.ImportPlan(
+        steps=(
+            importing.Step(kind="program", target=0, record=blank, source_label="t"),
+        )
+    )
+    X5dedApp._apply_plan_names(fake, plan)
+    assert catalog.display_name("A", 0) == ""
+    assert saved == [True]
+
+
+def test_apply_plan_names_only_limits_steps():
+    from types import SimpleNamespace
+
+    from x5 import importing
+
+    catalog = cat.empty()
+    catalog.set_live_name("A", 0, "KeepMe")
+    catalog.set_live_name("A", 1, "KeepMeToo")
+    fake = SimpleNamespace(catalog=catalog, _save_live=lambda: None)
+    blank = b" " * 10 + bytes(dumps.PROGRAM_RECORD - 10)
+    named = b"NewName   " + bytes(dumps.PROGRAM_RECORD - 10)
+    plan = importing.ImportPlan(
+        steps=(
+            importing.Step(kind="program", target=0, record=blank, source_label="t0"),
+            importing.Step(kind="program", target=1, record=named, source_label="t1"),
+        )
+    )
+    X5dedApp._apply_plan_names(fake, plan, only={("program", 0)})
+    assert catalog.display_name("A", 0) == ""
+    assert catalog.display_name("A", 1) == "KeepMeToo"

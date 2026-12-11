@@ -2216,8 +2216,8 @@ class X5dedApp(App):
                 continue
             bank_id = "A" if step.kind == "program" else "C"
             name = m.decode_name(step.record[: m.NAME_LEN]).strip()
-            if not name:
-                continue
+            # Store even an empty name: a blank slot is information, and
+            # skipping would leave the previous live name on screen.
             self.catalog.set_live_name(bank_id, step.target, name)
             changed = True
         if changed:

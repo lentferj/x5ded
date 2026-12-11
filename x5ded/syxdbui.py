@@ -184,12 +184,16 @@ def build_library_screen(app: Any) -> LibraryScreen:
     library = _coerce_store(getattr(app, "library", None))
 
     config_path = getattr(app, "_config_path", None)
+    # The app's own workers guard MIDI with `_lock`; the adapters hold that
+    # same mutex around their device calls, with `_exchange` the session claim.
+    device_lock = getattr(app, "_lock", None)
     capture_source = X5CaptureSource(
         getattr(app, "device", None),
         exchange=getattr(app, "_exchange", None),
         busy_gate=getattr(app, "_busy_gate", None),
         is_busy=lambda: bool(getattr(app, "_busy", False)),
         favorites=getattr(app, "favorites", None),
+        lock=device_lock,
     )
     previewer = X5Previewer(
         getattr(app, "device", None),
@@ -198,6 +202,7 @@ def build_library_screen(app: Any) -> LibraryScreen:
         write_gate=getattr(app, "_write_gate", None),
         is_busy=lambda: bool(getattr(app, "_busy", False)),
         autoplay=_autoplay_reader(config_path),
+        lock=device_lock,
     )
     send = getattr(app, "library_send", None)
     if not callable(send):

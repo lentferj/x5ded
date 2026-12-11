@@ -33,6 +33,10 @@ exchange, the busy fence and the re-entry/timer guards on the shared screen
 cover the same debounce. The exchange is the one-session lock: it is claimed
 before the first request and released after the last, on every path.
 
+The caller may also pass the app's ``_lock``. The app's own workers guard
+MIDI with that lock (not the exchange), so the adapters hold it around their
+device-call regions when given; without one they take no extra lock.
+
 A failed bank is named in :attr:`X5CaptureSource.failures` as a
 ``(slot, sentence)`` pair. A whole-bank dump has no per-slot locator, so a
 bank-level failure uses slot ``0`` as its locator; the sentence names the
@@ -46,6 +50,7 @@ confirmation, import worker, read-back verify and undo entry remain the app's.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from typing import Any
 
@@ -110,6 +115,16 @@ def _gate_refusal(gate: Any, what: str) -> str | None:
     return None
 
 
+def _held(lock: Any) -> Any:
+    """The lock context, or a no-op when no lock was given.
+
+    The app's MIDI workers guard the port with ``_lock``; the caller may hand
+    that lock in so the adapter serialises with them. Existing callers that
+    pass no lock keep the old behaviour.
+    """
+    return lock if lock is not None else contextlib.nullcontext()
+
+
 class X5CaptureSource:
     """The library's ``CaptureSource`` over the A+C whole-bank dump sweep.
 
@@ -125,7 +140,7 @@ class X5CaptureSource:
     whose lookup raises, carries the no-annotation defaults.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 -- one keyword per injected application seam
         self,
         device: Any,
         *,
@@ -133,12 +148,14 @@ class X5CaptureSource:
         busy_gate: Any = None,
         is_busy: Callable[[], bool] | None = None,
         favorites: Any = None,
+        lock: Any = None,
     ) -> None:
         self._device = device
         self._exchange = exchange
         self._busy_gate = busy_gate
         self._is_busy = is_busy
         self._favorites = favorites
+        self._lock = lock
         #: Why each failed bank is missing, as ``(slot, sentence)`` pairs from
         #: the most recent sweep. A whole-bank dump has no per-slot locator, so
         #: a bank-level failure uses slot ``0``; the sentence names the bank.
@@ -206,32 +223,33 @@ class X5CaptureSource:
 
         collected: list[CaptureItem] = []
         try:
-            for bank_id, kind in _BANKS:
-                try:
-                    dump = self._device.read_bank_dump(bank_id)
-                    records = dump.records
-                except Exception as exc:
-                    # A refused dump leaves no invented bytes behind. The
-                    # bank-level locator is 0: a whole-bank dump has no
-                    # per-slot position to name.
-                    self.failures.append((0, f"device {bank_id}: {exc}"))
-                    continue
-                for slot, record in enumerate(records):
-                    data = bytes(record)
-                    entry = self._favourite_entry(bank_id, slot)
-                    collected.append(
-                        CaptureItem(
-                            slot=slot,
-                            name=m.decode_name(data[: m.NAME_LEN]),
-                            record=data,
-                            kind=kind,
-                            favourite=entry is not None,
-                            rating=0 if entry is None else int(entry.rating),
-                            tags="" if entry is None else str(entry.tags),
-                            note="" if entry is None else str(entry.note),
-                            source_label=f"device {bank_id}",
+            with _held(self._lock):
+                for bank_id, kind in _BANKS:
+                    try:
+                        dump = self._device.read_bank_dump(bank_id)
+                        records = dump.records
+                    except Exception as exc:
+                        # A refused dump leaves no invented bytes behind. The
+                        # bank-level locator is 0: a whole-bank dump has no
+                        # per-slot position to name.
+                        self.failures.append((0, f"device {bank_id}: {exc}"))
+                        continue
+                    for slot, record in enumerate(records):
+                        data = bytes(record)
+                        entry = self._favourite_entry(bank_id, slot)
+                        collected.append(
+                            CaptureItem(
+                                slot=slot,
+                                name=m.decode_name(data[: m.NAME_LEN]),
+                                record=data,
+                                kind=kind,
+                                favourite=entry is not None,
+                                rating=0 if entry is None else int(entry.rating),
+                                tags="" if entry is None else str(entry.tags),
+                                note="" if entry is None else str(entry.note),
+                                source_label=f"device {bank_id}",
+                            )
                         )
-                    )
         finally:
             exchange.release()
         return collected
@@ -327,6 +345,14 @@ class X5Previewer:
     never runs on ``PREVIEW_FAILED`` or ``PREVIEW_REFUSED`` because nothing was
     loaded. A failed audition keeps the verdict, appends the failure to
     ``detail``, and reports ``played=False``.
+
+    When the caller passes the app's ``_lock``, the whole device sequence --
+    load, read-back, classify, audition and the mode restore -- is held under
+    it in one region rather than one region per call. The lock is what
+    serialises with the app's other MIDI workers, and a gap between the
+    read-back and the restore would let one of them drive the unit while the
+    edit buffer is loaded. The exchange is claimed before the lock and
+    released after it, the same order the app's workers use.
     """
 
     def __init__(  # noqa: PLR0913 -- one keyword per injected application seam
@@ -338,6 +364,7 @@ class X5Previewer:
         write_gate: Any = None,
         is_busy: Callable[[], bool] | None = None,
         autoplay: Callable[[], bool] | None = None,
+        lock: Any = None,
     ) -> None:
         self._device = device
         self._exchange = exchange
@@ -345,6 +372,7 @@ class X5Previewer:
         self._write_gate = write_gate
         self._is_busy = is_busy
         self._autoplay = autoplay
+        self._lock = lock
 
     def _device_busy(self) -> bool:
         """The app's one-session rule, from the seams the app handed in."""
@@ -393,32 +421,38 @@ class X5Previewer:
 
         verdict = PreviewResult(PREVIEW_FAILED, "preview did not complete")
         try:
-            try:
-                load(record)
-                read_back = read_back_fn()
-            except Exception as exc:
-                verdict = PreviewResult(PREVIEW_FAILED, str(exc))
-            else:
-                verdict = self._classify(record, read_back)
-                if (
-                    play
-                    and verdict.outcome in (PREVIEW_VERIFIED, PREVIEW_MISMATCH)
-                    and self._autoplay is not None
-                    and self._autoplay()
-                ):
+            with _held(self._lock):
+                try:
+                    load(record)
+                    read_back = read_back_fn()
+                except Exception as exc:
+                    verdict = PreviewResult(PREVIEW_FAILED, str(exc))
+                else:
+                    verdict = self._classify(record, read_back)
+                    if (
+                        play
+                        and verdict.outcome in (PREVIEW_VERIFIED, PREVIEW_MISMATCH)
+                        and self._autoplay is not None
+                        and self._autoplay()
+                    ):
+                        try:
+                            self._device.audition_notes()
+                        except Exception as exc:
+                            note = f"audition failed: {exc}"
+                            detail = (
+                                f"{verdict.detail}; {note}" if verdict.detail else note
+                            )
+                            verdict = PreviewResult(verdict.outcome, detail, False)
+                        else:
+                            verdict = PreviewResult(
+                                verdict.outcome, verdict.detail, True
+                            )
+                finally:
                     try:
-                        self._device.audition_notes()
-                    except Exception as exc:
-                        note = f"audition failed: {exc}"
-                        detail = f"{verdict.detail}; {note}" if verdict.detail else note
-                        verdict = PreviewResult(verdict.outcome, detail, False)
-                    else:
-                        verdict = PreviewResult(verdict.outcome, verdict.detail, True)
+                        self._device.switch_mode(restore_mode)
+                    except Exception:
+                        pass
         finally:
-            try:
-                self._device.switch_mode(restore_mode)
-            except Exception:
-                pass
             self._exchange.release()
         return verdict
 

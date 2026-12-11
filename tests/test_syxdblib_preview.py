@@ -64,6 +64,23 @@ class FakeBusyGate:
         return self._busy
 
 
+class FakeLock:
+    """A lock double that records its acquisitions in the device call log."""
+
+    def __init__(self, log: list[tuple[str, Any]]) -> None:
+        self.log = log
+        self.depth = 0
+
+    def __enter__(self) -> FakeLock:
+        self.depth += 1
+        self.log.append(("lock_enter", self.depth))
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.log.append(("lock_exit", self.depth))
+        self.depth -= 1
+
+
 class FakeDevice:
     """A device double that records edit-buffer and mode operations in order."""
 
@@ -126,6 +143,7 @@ def _previewer(  # noqa: PLR0913 -- test helper mirrors the adapter seams
     write_gate: Any = _DEFAULT_WRITE_GATE,
     is_busy: Any = None,
     autoplay: Any = None,
+    lock: Any = None,
 ) -> X5Previewer:
     if write_gate is _DEFAULT_WRITE_GATE:
         write_gate = FakeGate(armed=True)
@@ -136,6 +154,7 @@ def _previewer(  # noqa: PLR0913 -- test helper mirrors the adapter seams
         write_gate=write_gate,
         is_busy=is_busy,
         autoplay=autoplay,
+        lock=lock,
     )
 
 
@@ -576,3 +595,100 @@ def test_preview_mode_restore_exception_suppressed() -> None:
     # The restore failure is suppressed; the verdict is still verified.
     assert result.outcome == PREVIEW_VERIFIED
     assert not exchange.locked()
+
+
+def test_preview_device_calls_run_under_one_lock_region() -> None:
+    record = b"\x01\x02"
+    device = FakeDevice(program_read_back=record)
+    lock = FakeLock(device.calls)
+    previewer = _previewer(device, lock=lock)
+
+    result = previewer.preview(record, "program")
+
+    assert result.outcome == PREVIEW_VERIFIED
+    assert device.calls == [
+        ("lock_enter", 1),
+        ("load_program", record),
+        ("read_program", None),
+        ("switch_mode", m.Mode.PROGRAM),
+        ("lock_exit", 1),
+    ]
+    assert lock.depth == 0
+
+
+def test_preview_audition_runs_inside_the_same_lock_region() -> None:
+    record = b"\x01\x02"
+    device = FakeDevice(program_read_back=record)
+    lock = FakeLock(device.calls)
+    previewer = _previewer(device, autoplay=lambda: True, lock=lock)
+
+    result = previewer.preview(record, "program", play=True)
+
+    assert result.outcome == PREVIEW_VERIFIED
+    assert result.played is True
+    assert [name for name, _ in device.calls] == [
+        "lock_enter",
+        "load_program",
+        "read_program",
+        "audition",
+        "switch_mode",
+        "lock_exit",
+    ]
+    assert lock.depth == 0
+
+
+def test_preview_audition_off_takes_no_extra_lock_region() -> None:
+    record = b"\x01\x02"
+    device = FakeDevice(program_read_back=record)
+    lock = FakeLock(device.calls)
+    previewer = _previewer(device, autoplay=lambda: False, lock=lock)
+
+    previewer.preview(record, "program")
+
+    assert [name for name, _ in device.calls].count("lock_enter") == 1
+    assert all(name != "audition" for name, _ in device.calls)
+    assert lock.depth == 0
+
+
+def test_preview_lock_released_on_verified_mismatch_failed_and_refused() -> None:
+    record = b"\x01\x02"
+    cases = [
+        (
+            "verified",
+            FakeDevice(program_read_back=record),
+            {},
+            PREVIEW_VERIFIED,
+        ),
+        (
+            "mismatch",
+            FakeDevice(program_read_back=b"\xff\xff"),
+            {},
+            PREVIEW_MISMATCH,
+        ),
+        (
+            "failed",
+            FakeDevice(load_error=RuntimeError("boom")),
+            {},
+            PREVIEW_FAILED,
+        ),
+        (
+            "gate refused",
+            FakeDevice(program_read_back=record),
+            {"write_gate": FakeGate(armed=False)},
+            PREVIEW_REFUSED,
+        ),
+        (
+            "busy refused",
+            FakeDevice(program_read_back=record),
+            {"busy_gate": FakeBusyGate(busy=True)},
+            PREVIEW_REFUSED,
+        ),
+    ]
+    for label, device, kwargs, expected in cases:
+        lock = FakeLock(device.calls)
+        previewer = _previewer(device, lock=lock, **kwargs)
+        result = previewer.preview(record, "program")
+        assert result.outcome == expected, label
+        assert lock.depth == 0, label
+        if expected == PREVIEW_REFUSED:
+            assert device.calls == [], label

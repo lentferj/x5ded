@@ -126,6 +126,35 @@ class FakeBusyGate:
         return self._busy
 
 
+class FakeLock:
+    """A lock double that logs each acquisition around its body."""
+
+    def __init__(self, events: list[str] | None = None) -> None:
+        self.events = events if events is not None else []
+        self.depth = 0
+
+    def __enter__(self) -> FakeLock:
+        self.depth += 1
+        self.events.append("lock-enter")
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.events.append("lock-exit")
+        self.depth -= 1
+
+
+class RecordingDevice(FakeDevice):
+    """A device double that logs each bank request beside the lock events."""
+
+    def __init__(self, events: list[str], **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.events = events
+
+    def read_bank_dump(self, bank_id: str, *, timeout: Any = None) -> dumps.BulkDump:
+        self.events.append(f"read {bank_id}")
+        return super().read_bank_dump(bank_id, timeout=timeout)
+
+
 def test_capture_items_in_order_with_kinds_names_and_labels() -> None:
     device = FakeDevice()
     exchange = threading.Lock()
@@ -343,3 +372,57 @@ def test_capture_no_device_reports_failure_not_exception() -> None:
 
     assert items == []
     assert source.failures == [(0, "no device")]
+
+
+def test_capture_holds_lock_across_sweep_and_releases_it() -> None:
+    events: list[str] = []
+    lock = FakeLock(events)
+    device = RecordingDevice(events)
+    source = X5CaptureSource(device, exchange=threading.Lock(), lock=lock)
+
+    items = source.items()
+
+    assert items
+    assert events == ["lock-enter", "read A", "read C", "lock-exit"]
+    assert lock.depth == 0
+
+
+def test_capture_releases_lock_after_failed_bank() -> None:
+    events: list[str] = []
+    lock = FakeLock(events)
+    device = RecordingDevice(events, fail={"A": RuntimeError("wire timeout")})
+    source = X5CaptureSource(device, exchange=threading.Lock(), lock=lock)
+
+    items = source.items()
+
+    assert [item.kind for item in items] == ["combination", "combination"]
+    assert events == ["lock-enter", "read A", "read C", "lock-exit"]
+    assert lock.depth == 0
+
+
+def test_capture_busy_refusal_never_takes_lock() -> None:
+    events: list[str] = []
+    lock = FakeLock(events)
+    device = RecordingDevice(events)
+    source = X5CaptureSource(
+        device,
+        exchange=threading.Lock(),
+        busy_gate=FakeBusyGate(busy=True),
+        lock=lock,
+    )
+
+    items = source.items()
+
+    assert items == []
+    assert events == []
+    assert lock.depth == 0
+
+
+def test_capture_without_lock_still_sweeps() -> None:
+    device = FakeDevice()
+    source = X5CaptureSource(device, exchange=threading.Lock())
+
+    items = source.items()
+
+    assert [item.kind for item in items] == ["program"] * 3 + ["combination"] * 2
+    assert source.failures == []

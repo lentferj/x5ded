@@ -239,6 +239,20 @@ def test_build_library_screen_wires_adapters_and_seams(
     assert callable(kwargs["import_source"])
 
 
+def test_build_library_screen_passes_app_lock_to_both_adapters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = _capture_screen(monkeypatch)
+    app = FakeApp()
+    app._lock = threading.RLock()
+
+    syxdbui.build_library_screen(app)
+
+    kwargs = captured["kwargs"]
+    assert kwargs["capture_source"]._lock is app._lock
+    assert kwargs["previewer"]._lock is app._lock
+
+
 def test_row_note_shows_digests_for_store_row() -> None:
     record = SimpleNamespace(sound_digest="a" * 32, full_digest="b" * 32)
 

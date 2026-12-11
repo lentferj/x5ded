@@ -41,19 +41,20 @@ recorded in `vinsynlib/docs/OVERNIGHT-SYXDB-X5DED.md`.
 - **`x5ded/syxdbui.py`** — screen construction, import staging, row notes, and
   the one app-owned settings object.
 
-## Git pin
+## Library version
 
-`vinsynlib` is pinned as a git dependency during the adoption:
+The adoption ran against a git branch because the sysex-db modules were
+unreleased. They ship in `vinsynlib` 0.6.0, so the dependency is an ordinary
+version constraint again:
 
 ```toml
-"vinsynlib @ git+https://github.com/lentferj/vinsynlib.git@sysex-db-lib-adopt"
+"vinsynlib>=0.6.0",
 ```
 
-The same HTTPS URL pins the pre-commit mypy hook's isolated environment in
-`.pre-commit-config.yaml`, so the hook resolves the same unreleased modules.
-HTTPS is deliberate: the repository is public, and the SSH form would
-demand GitHub SSH keys from a clean CI runner or a fresh checkout. The pin
-reverts to a version constraint when the library releases.
+`.pre-commit-config.yaml` pins the mypy hook's isolated environment to
+`vinsynlib==0.6.0`, the same release, so the hook resolves exactly what the
+project requires instead of whatever a fresh resolver picks. Nothing here
+needs a checkout of the library beside this project any more.
 
 ## Store migration
 
@@ -133,4 +134,5 @@ re-fitting of a library seam.
 ## Local history
 
 The pre-adoption local implementation remains in the `sysex-db` branch's
-history. The shared library code lives on vinsynlib `sysex-db-lib-adopt`.
+history (deleted after the merge, recoverable from the reflog). The shared
+library code ships in `vinsynlib` 0.6.0.

@@ -12,11 +12,9 @@ license = { text = "GPL-2.0-or-later" }
 dependencies = [
     "textual>=0.40",
     "python-rtmidi>=1.5",
-    # vinsynlib's sysex-db modules are unreleased; pinned to the adoption
-    # branch until the library releases, then this reverts to a version
-    # constraint. The repo is public, so the pin is the HTTPS URL; the SSH
-    # form would need GitHub SSH keys even for a clean runner.
-    "vinsynlib @ git+https://github.com/lentferj/vinsynlib.git@sysex-db-lib-adopt",
+    # 0.6.0 is the first release carrying the sysex-db modules this project
+    # binds (`vinsynlib.syxdb`, `vinsynlib.ui.library`, `vinsynlib.sysex`).
+    "vinsynlib>=0.6.0",
 ]
 
 [project.scripts]

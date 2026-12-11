@@ -51,7 +51,6 @@ Program Change in Combination Play mode.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import dataclasses
 import datetime
 import os
@@ -1277,21 +1276,15 @@ class X5dedApp(App):
         ``WriteConfirmScreen`` confirmation, ``_import_worker`` write with
         read-back verify, undo entries and the names update are exactly the
         import path's.  No second writer is introduced.
+
+        Refusals are raised, not reported here: the library is a modal over
+        the main screen, so this app's status line is hidden behind it. The
+        browser catches and shows the refusal on its own visible line.
         """
         if source_bank is None:
-            message = "send is not wired"
-            if screen is not None:
-                with contextlib.suppress(AttributeError):
-                    screen._say(message, refused=True)
-            self.notify_status(message, refused=True)
-            return
+            raise ValueError("send is not wired")
         if not self._write_gate.armed:
-            message = self._write_gate.refuse("the send")
-            if screen is not None:
-                with contextlib.suppress(AttributeError):
-                    screen._say(message, refused=True)
-            self.notify_status(message, refused=True)
-            return
+            raise ValueError(self._write_gate.refuse("the send"))
         from x5 import importing
 
         rows = list(getattr(source_bank, "records", ()))
@@ -1305,11 +1298,7 @@ class X5dedApp(App):
             ):
                 slot = ordinal
             pairs.append((ordinal, slot))
-        try:
-            plan = importing.plan_selected(source_bank, pairs)
-        except Exception as exc:
-            self.notify_status(f"send: {exc}", refused=True)
-            return
+        plan = importing.plan_selected(source_bank, pairs)
         self._prepare_import_plan(plan)
 
     def action_toggle_write_gate(self) -> None:

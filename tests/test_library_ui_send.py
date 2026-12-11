@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from textual.widgets import Static
 
 from x5 import catalog as cat
@@ -127,6 +128,69 @@ async def test_send_refused_when_unarmed(tmp_path) -> None:
         status = str(app.screen.query_one("#library-status", Static).content)
         assert "locked" in status.lower() or "refused" in status.lower()
     assert device.writes == []
+
+
+async def test_send_duplicate_target_reported_on_library_line(tmp_path) -> None:
+    """Two rows both from slot 0 refuse on the line the user can see."""
+    path = _store_path(tmp_path)
+    from x5.syxdb import SyxLibrary
+
+    lib = SyxLibrary(path)
+    for index, (name, source_path) in enumerate(
+        [("DupAlpha", "one.syx"), ("DupBeta", "two.syx")]
+    ):
+        lib.insert_record(
+            _record(name, index),
+            kind="program",
+            source_kind="syx",
+            source_path=source_path,
+            source_slot=0,
+            source_label="seed",
+        )
+    lib.close()
+    device = _device()
+    app = X5dedApp(device, catalog=cat.empty(), library=path, allow_write=True)
+    async with app.run_test() as pilot:
+        await _open_library(pilot, app)
+        await pilot.press("i")
+        await _settle(pilot)
+        assert type(app.screen).__name__ == "LibraryScreen"
+        assert not isinstance(app.screen, WriteConfirmScreen)
+        status = str(app.screen.query_one("#library-status", Static).content)
+        assert "send:" in status
+        assert "duplicate target" in status
+    assert device.writes == []
+
+
+def test_library_send_unwired_raises() -> None:
+    """A missing bank refuses out loud instead of returning silently."""
+    app = X5dedApp(_device(), catalog=cat.empty(), allow_write=True)
+    with pytest.raises(ValueError, match=r"^send is not wired$"):
+        app.library_send(None)
+
+
+def test_library_send_locked_gate_raises() -> None:
+    """A locked gate refuses out loud with the gate's own sentence."""
+    from x5 import messages as m
+    from x5 import sysex
+
+    app = X5dedApp(_device(), catalog=cat.empty(), allow_write=False)
+    bank = sysex.SourceBank(
+        index=0,
+        kind="program",
+        label="seed",
+        records=(
+            sysex.LibraryRecord(
+                function=m.Function.PROGRAM_DUMP,
+                kind="program",
+                slot=0,
+                record=_record("Solo", 0),
+                source="seed",
+            ),
+        ),
+    )
+    with pytest.raises(ValueError, match="write gate is locked"):
+        app.library_send(bank)
 
 
 async def test_real_names_reach_writer(tmp_path, monkeypatch) -> None:

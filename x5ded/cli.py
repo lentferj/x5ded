@@ -26,7 +26,9 @@ import argparse
 import contextlib
 import dataclasses
 import os
+import shutil
 import sys
+import tempfile
 from typing import Callable, Dict, List, Optional, Sequence
 
 from vinsynlib import cli, midi, render
@@ -1208,6 +1210,14 @@ def _db_import_source(library, args, source, policy, source_path):
                     _db_warning(slot, name, match)
                     warned += 1
             if getattr(args, "dry_run", False):
+                library.insert_record(
+                    lr.record,
+                    kind=lr.kind,
+                    source_kind=source_kind,
+                    source_path=str(source_path),
+                    source_slot=lr.slot,
+                    source_label=bank.label,
+                )
                 print(f"  slot {slot:03d}  {name}  -> would insert")
                 inserted += 1
                 continue
@@ -1238,11 +1248,32 @@ def _cmd_db_import(_device, args) -> int:
             sources.append((path, sysex.read_library(path)))
         except OSError as exc:
             raise SystemExit(f"error: cannot read {path}: {exc}") from None
-    with _library_store(args, create=not getattr(args, "dry_run", False)) as library:
+    dry_run = bool(getattr(args, "dry_run", False))
+    if dry_run:
+        path = getattr(args, "db", None) or syxdb.default_path()
+        with contextlib.ExitStack() as stack:
+            if path == ":memory:" or not os.path.exists(path):
+                working = stack.enter_context(syxdb.SyxLibrary(":memory:"))
+            else:
+                tmpdir = stack.enter_context(tempfile.TemporaryDirectory())
+                copy_path = os.path.join(tmpdir, "library-copy.db")
+                shutil.copyfile(path, copy_path)
+                # A library left open by another process (or a crashed
+                # session) keeps committed rows in the WAL sidecars, which
+                # the main file does not yet hold. Copy them too so the dry
+                # run sees the same snapshot the real run would.
+                for suffix in ("-wal", "-shm"):
+                    src = path + suffix
+                    if os.path.exists(src):
+                        shutil.copyfile(src, copy_path + suffix)
+                working = stack.enter_context(syxdb.SyxLibrary(copy_path))
+            for source_path, source in sources:
+                _db_import_source(working, args, source, policy, source_path)
+        return 0
+    with _library_store(args, create=True) as library:
         for path, source in sources:
             _db_import_source(library, args, source, policy, path)
-        if not getattr(args, "dry_run", False):
-            print(f"\nlibrary now holds {library.count()} record(s)")
+        print(f"\nlibrary now holds {library.count()} record(s)")
     return 0
 
 

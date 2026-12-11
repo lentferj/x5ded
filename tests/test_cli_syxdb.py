@@ -12,6 +12,8 @@ Korg's.
 
 from __future__ import annotations
 
+import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -664,6 +666,131 @@ class TestAnnotations:
         code, _out, err = _run(capsys, config_path, db, *argv)
         assert code != 0
         assert "99" in err
+
+
+class TestDryRunScratch:
+    def test_two_identical_records_discard_full(self, config_path, tmp_path, capsys):
+        db = str(tmp_path / "library.db")
+        rec = b"Glide Pad".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10)
+        path = _source(tmp_path, [rec, rec], name="dup.syx")
+        code, out, _err = _run(
+            capsys, config_path, db, "db-import", path, "--dry-run", "--discard-full"
+        )
+        assert code == 0
+        assert "would insert 1" in out
+        assert "skipped 1 full duplicate(s)" in out
+        assert not Path(db).exists()
+
+    def test_two_identical_records_default_warns(self, config_path, tmp_path, capsys):
+        db = str(tmp_path / "library.db")
+        rec = b"Glide Pad".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10)
+        path = _source(tmp_path, [rec, rec], name="dup.syx")
+        code, out, err = _run(capsys, config_path, db, "db-import", path, "--dry-run")
+        assert code == 0
+        assert out.count("-> would insert") == 2
+        assert 'row 1 "Glide Pad"' in err
+
+    def test_dry_run_warning_names_real_row_id_after_gap(
+        self, config_path, tmp_path, capsys
+    ):
+        db = str(tmp_path / "library.db")
+        rec = b"Glide Pad".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10)
+        with syxdb.SyxLibrary(db) as library:
+            first = library.insert_record(
+                rec,
+                kind="program",
+                source_kind="syx",
+                source_path="a.syx",
+                source_slot=0,
+                source_label="a",
+            )
+            second = library.insert_record(
+                rec,
+                kind="program",
+                source_kind="syx",
+                source_path="b.syx",
+                source_slot=0,
+                source_label="b",
+            )
+            library.discard(first)
+            survivor_id = second
+        path = _source(tmp_path, [rec], name="dup.syx")
+        code, _out, err = _run(capsys, config_path, db, "db-import", path, "--dry-run")
+        assert code == 0
+        assert f"matches row {survivor_id}" in err
+
+    def test_dry_run_sees_uncheckpointed_wal_rows(self, config_path, tmp_path, capsys):
+        db = str(tmp_path / "library.db")
+        rec = b"Glide Pad".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10)
+        store = syxdb.SyxLibrary(db)
+        try:
+            store.insert_record(
+                rec,
+                kind="program",
+                source_kind="syx",
+                source_path="a.syx",
+                source_slot=0,
+                source_label="a",
+            )
+            assert os.path.exists(db + "-wal")
+            assert os.path.getsize(db + "-wal") > 0
+            fixture_dir = tmp_path / "fixture"
+            fixture_dir.mkdir()
+            fixture_db = str(fixture_dir / "library.db")
+            shutil.copyfile(db, fixture_db)
+            if os.path.exists(db + "-wal"):
+                shutil.copyfile(db + "-wal", fixture_db + "-wal")
+            if os.path.exists(db + "-shm"):
+                shutil.copyfile(db + "-shm", fixture_db + "-shm")
+        finally:
+            store.close()
+        dup = _source(tmp_path, [rec], name="dup.syx")
+        code, out, _err = _run(
+            capsys,
+            config_path,
+            fixture_db,
+            "db-import",
+            dup,
+            "--dry-run",
+            "--discard-full",
+        )
+        assert code == 0
+        assert "skipped 1 full duplicate(s)" in out
+
+    def test_existing_row_duplicate_and_semantic_unchanged(
+        self, config_path, tmp_path, capsys
+    ):
+        db = str(tmp_path / "library.db")
+        rec = b"Glide Pad".ljust(10) + bytes(dumps.PROGRAM_RECORD - 10)
+        seed_path = _source(tmp_path, [rec], name="seed.syx")
+        _run(capsys, config_path, db, "db-import", seed_path)
+        with syxdb.SyxLibrary(db) as library:
+            before = [
+                (r.id, r.kind, r.name, r.favourite, r.rating, r.tags, r.note)
+                for r in library.list_records(order="id", inactive=True)
+            ]
+        second_path = _source(tmp_path, [rec], name="second.syx")
+        before_files = set(os.listdir(tmp_path))
+        code, out, _err = _run(
+            capsys,
+            config_path,
+            db,
+            "db-import",
+            second_path,
+            "--dry-run",
+            "--discard-full",
+        )
+        with syxdb.SyxLibrary(db) as library:
+            after = [
+                (r.id, r.kind, r.name, r.favourite, r.rating, r.tags, r.note)
+                for r in library.list_records(order="id", inactive=True)
+            ]
+        after_files = set(os.listdir(tmp_path))
+        assert code == 0
+        assert "would insert 0" in out
+        assert "skipped 1 full duplicate(s)" in out
+        assert before == after
+        assert after_files == before_files
 
 
 class TestHelp:

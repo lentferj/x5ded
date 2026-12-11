@@ -8,6 +8,7 @@ from vinsynlib.ui.modals import ChoiceScreen
 from x5 import backup, combination_change, dumps, sysex
 from x5 import catalog as cat
 from x5 import messages as m
+from x5.bridge import WriteVerificationError
 from x5.favorites import Favorites
 from x5ded.app import PromptScreen, X5dedApp
 from x5ded.transferui import (
@@ -270,6 +271,14 @@ class FailingImportDevice(TransferDevice):
 
 
 async def test_import_partial_failure_records_undo(tmp_path, monkeypatch):
+    """The failed slot is undoable, not only the slots that succeeded.
+
+    A failure before the unit stores anything leaves the slot holding its
+    original bytes; a failure after storing (e.g. read-back verification
+    refused) may leave it holding the new bytes. Restoring the original
+    is safe either way, so the attempted slot is recorded, not only
+    successful writes.
+    """
     device = FailingImportDevice()
     _backup(monkeypatch, tmp_path)
     path = _source_file(tmp_path, records=2)
@@ -288,10 +297,14 @@ async def test_import_partial_failure_records_undo(tmp_path, monkeypatch):
         await _settle(pilot, 50)
         status = str(app.query_one("#status", Static).content)
     assert [target for target, _record in device.writes] == [0]
-    assert len(app._undo_log) == 1
+    assert len(app._undo_log) == 2
     record = next(iter(app._undo_log))
     assert record.payload[0] == "program"
     assert record.payload[1] == 0
+    failed_slot = list(app._undo_log)[1]
+    assert failed_slot.payload[0] == "program"
+    assert failed_slot.payload[1] == 1
+    assert failed_slot.payload[2] == bytes(dumps.PROGRAM_RECORD)
     assert "import failed" in status
     assert "boom" in status
     assert "backup" in status.lower()
@@ -487,6 +500,67 @@ async def test_init_bank_shows_progress_screen(tmp_path, monkeypatch):
         device.release.set()
         await _settle(pilot, 80)
     assert len(device.writes) == 100
+
+
+async def test_init_failed_slot_recorded_for_undo_when_store_then_verify_fails(
+    tmp_path, monkeypatch
+):
+    """A slot whose write landed but read-back verification refused is undoable.
+
+    The unit may hold the new bytes or its original ones; restoring the
+    original recorded before the write is safe either way, so the failed
+    slot is on the undo log with its original bytes and undo would
+    restore it.
+    """
+    fail_slot = 1
+
+    class StoreThenVerifyFailDevice(TransferDevice):
+        """Store the record, then raise WriteVerificationError, once."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.fail_verification = True
+
+        def write_program_record(self, record, destination, *, timeout=None):
+            super().write_program_record(record, destination, timeout=timeout)
+            if destination == fail_slot and self.fail_verification:
+                self.fail_verification = False
+                raise WriteVerificationError("read-back mismatch")
+
+    device = StoreThenVerifyFailDevice()
+    device.records[0] = b"Init Voice" + bytes(dumps.PROGRAM_RECORD - 10)
+    original_failed = bytes(device.records[fail_slot])
+    _backup(monkeypatch, tmp_path)
+    app = X5dedApp(device, catalog=cat.empty(), allow_write=True)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._current_bank = "A"
+        app.action_init_bank()
+        await _settle(pilot)
+        assert isinstance(app.screen, InitBankScreen)
+        app.screen.dismiss(True)
+        await _settle(pilot, 40)
+        assert isinstance(app.screen, WriteConfirmScreen)
+        app.screen.dismiss(True)
+        await _settle(pilot, 80)
+        status = str(app.query_one("#status", Static).content)
+        assert "init failed at step" in status
+        assert f"init failed at step {fail_slot + 1}" in status
+
+        records = list(app._undo_log)
+        failed = [
+            record
+            for record in records
+            if record.payload[0] == "program" and record.payload[1] == fail_slot
+        ]
+        assert len(failed) == 1
+        assert failed[0].payload[2] == original_failed
+        # The slot holds the new bytes; undoing it would restore.
+        assert device.records[fail_slot] != original_failed
+        await pilot.press("z")  # undo
+        await _settle(pilot, 50)
+
+    assert device.records[fail_slot] == original_failed
 
 
 async def test_combination_import_can_move_referenced_programs(tmp_path, monkeypatch):

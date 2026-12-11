@@ -2176,11 +2176,15 @@ class X5dedApp(App):
                     original = (
                         recs[step.target] if 0 <= step.target < len(recs) else b""
                     )
+                    # Record the original before attempting the write: the
+                    # unit may already hold the new bytes even if read-back
+                    # verification refuses, and restoring the original is a
+                    # no-op if nothing landed.
+                    originals.append((step.kind, step.target, original))
                     if step.kind == "program":
                         self.device.write_program_record(step.record, step.target)
                     else:
                         self.device.write_combination_record(step.record, step.target)
-                    originals.append((step.kind, step.target, original))
             self.call_from_thread(
                 self._import_done, plan, len(plan.steps), backups, originals
             )
@@ -2259,7 +2263,7 @@ class X5dedApp(App):
         )
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in (backups or {}).items())
-        msg = f"import failed at step {len(originals) + 1}: {exc}"
+        msg = f"import failed at step {len(originals) or 1}: {exc}"
         if cleared:
             msg += f"; cleared {cleared} favourite mark(s)"
         if backup_str:
@@ -2383,11 +2387,15 @@ class X5dedApp(App):
                     original = (
                         recs[step.target] if 0 <= step.target < len(recs) else b""
                     )
+                    # Record the original before attempting the write: the
+                    # unit may already hold the new bytes even if read-back
+                    # verification refuses, and restoring the original is a
+                    # no-op if nothing landed.
+                    originals.append((step.kind, step.target, original))
                     if step.kind == "program":
                         self.device.write_program_record(step.record, step.target)
                     else:
                         self.device.write_combination_record(step.record, step.target)
-                    originals.append((step.kind, step.target, original))
                 # load multi into edit buffer (0x68 only; 0x55 is backed up
                 # but its write path is unverified, so it is not written)
                 multi_messages = []
@@ -2452,7 +2460,7 @@ class X5dedApp(App):
         )
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in (backups or {}).items())
-        msg = f"restore failed at step {len(originals) + 1}: {exc}"
+        msg = f"restore failed at step {len(originals) or 1}: {exc}"
         if cleared:
             msg += f"; cleared {cleared} favourite mark(s)"
         if backup_str:
@@ -2638,11 +2646,15 @@ class X5dedApp(App):
                 backups[bank_id] = writeflow.backup_bank(self.device, bank_id)
                 for done, step in enumerate(plan.steps, start=1):
                     original = old[step.target]
+                    # Record the original before attempting the write: the
+                    # unit may already hold the new bytes even if read-back
+                    # verification refuses, and restoring the original is a
+                    # no-op if nothing landed.
+                    originals.append((kind, step.target, original))
                     if kind == "program":
                         self.device.write_program_record(step.record, step.target)
                     else:
                         self.device.write_combination_record(step.record, step.target)
-                    originals.append((kind, step.target, original))
                     self.call_from_thread(
                         self._init_progress, done, len(plan.steps), step.target
                     )
@@ -2691,7 +2703,7 @@ class X5dedApp(App):
         )
         self._refill_keeping_place()
         backup_str = ", ".join(f"{k}={v}" for k, v in (backups or {}).items())
-        msg = f"init failed at step {len(originals) + 1}: {exc}"
+        msg = f"init failed at step {len(originals) or 1}: {exc}"
         if cleared:
             msg += f"; cleared {cleared} favourite mark(s)"
         if backup_str:

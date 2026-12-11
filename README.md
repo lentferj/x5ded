@@ -176,6 +176,13 @@ You should see the two panes from the screenshot at the top. Try:
 | `?` | the help screen |
 | `q` | quit |
 
+![Search over both name sources](docs/screenshots/search.svg)
+
+With no name catalog at all, x5ded offers one scan pass instead of opening on
+numbers. The demo refuses it on purpose, because its names are invented:
+
+![The scan offer, shown once when there is no name catalog](docs/screenshots/scan-offer.svg)
+
 Nothing you do here makes a sound, `enter` included: there is no instrument.
 The full key list is under [Keys](#keys).
 
@@ -280,6 +287,8 @@ prints, plus which banks have names read off the unit. `--device-channel N`
 sets the channel by hand and is rarely needed, because the channel is read
 from the unit.
 
+![The device report: port, manufacturer, family and the unit's global channel](docs/screenshots/device.svg)
+
 **Only one program should drive the unit at a time.** Two at once means two
 conversations interleaved on one cable, and neither gets a clean answer.
 
@@ -314,6 +323,10 @@ drum program numbers), so Enter now switches the bank as well.
 Favourites, ratings, tags and notes (`f`, `*`, `t`, `n`) are stored locally and
 are never sent to the instrument. `V` filters the list by rating.
 [Keys](#keys) has the full list.
+
+![The favourites view for the current bank](docs/screenshots/favourites-bank.svg)
+
+![The rating filter](docs/screenshots/rating-filter.svg)
 
 ## Writing (locked by default)
 
@@ -446,6 +459,14 @@ What is shipped:
   have worked.
 - **Bank G is never written.** It is ROM. The code refuses it before sending.
 
+The editors and the fences they share:
+
+| | |
+|---|---|
+| ![Program parameters](docs/screenshots/params.svg) <br> **Parameters.** `P` lists the verified fields; read-only ones say so. | ![Combination timbres](docs/screenshots/combination.svg) <br> **Combination timbres.** `C` opens the eight collapsed Timbres. |
+| ![The live Multi editor](docs/screenshots/multi.svg) <br> **Multi.** `m`, 16 parts collapsed, edit buffer only. | ![FX parameters](docs/screenshots/fx.svg) <br> **FX.** `x`, the TYPE row first, then that type's verified fields. |
+| ![The Init Bank window](docs/screenshots/init-bank.svg) <br> **Init Bank.** `N`; `w` arms the gate, then `ctrl+s` or `y`. | ![The write confirmation](docs/screenshots/write-confirm.svg) <br> **Write fence.** Target, what will be replaced, backup path. |
+
 **What is deliberately not shipped:** effect rows without a verified manual
 law. Program and combination offsets are
 hardware-verified
@@ -485,6 +506,8 @@ annotations — it is your own work, so back it up like `favorites.db`.
 
 Press `L` in the main browser to open the library. Its keys are in
 [Keys](#keys); the commands below are in [Command line](#command-line).
+
+![The sysex library browser, over a small in-memory store of invented rows](docs/screenshots/library.svg)
 
 ### Duplicates: the name and the FX block are masked
 
@@ -682,6 +705,8 @@ on cursor move is opt-in. Favourites, ratings, tags and notes live in a local
 database and are never sent to the instrument. `E`, `z` and `Z` are refused
 while the write gate is locked.
 
+![The help screen](docs/screenshots/help.svg)
+
 ## Command line
 
 ```sh
@@ -764,6 +789,8 @@ slot; a slot is free when its name is blank/whitespace, or exactly `Init Voice`
 for a program / `Init Combi` for a combination (case-insensitive). `--cut`
 drops the records that do not fit. Bank G is ROM and is never
 exported, imported or written.
+
+![Assigning imported records to destination slots](docs/screenshots/import-mapping.svg)
 
 The sysex library uses these same shapes, not a new one: `db-import` reads them
 into the local store, `db-capture` reads whole 0x4C/0x4D banks off the unit, and

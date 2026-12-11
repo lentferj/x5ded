@@ -15,9 +15,19 @@ from tools import capture_screenshots as cs
 def test_screen_names_helper() -> None:
     assert cs.screen_names() == [
         "browser",
+        "favourites-bank",
         "search",
         "rating-filter",
         "scan-offer",
+        "device",
+        "params",
+        "combination",
+        "multi",
+        "fx",
+        "library",
+        "write-confirm",
+        "init-bank",
+        "import-mapping",
         "help",
     ]
 

@@ -319,13 +319,14 @@ class X5Previewer:
     and a locked gate is :data:`PREVIEW_REFUSED`.
 
     The play mode is restored in a ``finally`` on every path, with the restore
-    exception suppressed, and the exchange is released there too. Audition is
-    opt-in: it runs only when the load succeeded (``PREVIEW_VERIFIED`` or
-    ``PREVIEW_MISMATCH``) and the injected ``autoplay`` returns ``True`` at
-    call time, after the read-back and before the mode restore. It never runs
-    on ``PREVIEW_FAILED`` or ``PREVIEW_REFUSED`` because nothing was loaded.
-    A failed audition keeps the verdict, appends the failure to ``detail``,
-    and reports ``played=False``.
+    exception suppressed, and the exchange is released there too. Audition
+    needs both the caller's ``play`` flag and the saved auto-play seam: it runs
+    only when ``play`` is ``True``, the injected ``autoplay`` returns ``True``
+    at call time, and the load succeeded (``PREVIEW_VERIFIED`` or
+    ``PREVIEW_MISMATCH``). The adapter never plays when ``play`` is false. It
+    never runs on ``PREVIEW_FAILED`` or ``PREVIEW_REFUSED`` because nothing was
+    loaded. A failed audition keeps the verdict, appends the failure to
+    ``detail``, and reports ``played=False``.
     """
 
     def __init__(  # noqa: PLR0913 -- one keyword per injected application seam
@@ -356,9 +357,13 @@ class X5Previewer:
         return _gate_refusal(self._write_gate, "the preview")
 
     def preview(  # noqa: C901, PLR0912 -- linear gate/load/classify/audition flow
-        self, record: bytes, kind: str
+        self, record: bytes, kind: str, *, play: bool = False
     ) -> PreviewResult:
-        """Load, read back, classify, and audition when armed."""
+        """Load, read back, classify, and audition when allowed.
+
+        Audition runs only when ``play`` is true and the saved auto-play seam
+        also returns true; the adapter never plays when ``play`` is false.
+        """
         record = bytes(record)
         refusal = self._gate_refusal()
         if refusal is not None:
@@ -396,7 +401,8 @@ class X5Previewer:
             else:
                 verdict = self._classify(record, read_back)
                 if (
-                    verdict.outcome in (PREVIEW_VERIFIED, PREVIEW_MISMATCH)
+                    play
+                    and verdict.outcome in (PREVIEW_VERIFIED, PREVIEW_MISMATCH)
                     and self._autoplay is not None
                     and self._autoplay()
                 ):

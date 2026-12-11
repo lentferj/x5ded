@@ -433,13 +433,41 @@ def test_preview_audition_off_when_autoplay_false() -> None:
     assert all(name != "audition" for name, _ in device.calls)
 
 
+def test_preview_no_audition_when_play_true_but_autoplay_absent_or_false() -> None:
+    """The saved auto-play seam must also allow it; play alone is not enough."""
+    record = b"\x01\x02"
+    for autoplay in (None, lambda: False):
+        device = FakeDevice(program_read_back=record)
+        previewer = _previewer(device, autoplay=autoplay)
+
+        result = previewer.preview(record, "program", play=True)
+
+        assert result.outcome == PREVIEW_VERIFIED
+        assert result.played is False
+        assert all(name != "audition" for name, _ in device.calls)
+
+
+def test_preview_no_audition_when_play_false_even_if_autoplay_on() -> None:
+    """The adapter never plays when the caller passes play=False."""
+    record = b"\x01\x02"
+    device = FakeDevice(program_read_back=record)
+    previewer = _previewer(device, autoplay=lambda: True)
+
+    result = previewer.preview(record, "program", play=False)
+
+    assert result.outcome == PREVIEW_VERIFIED
+    assert result.detail == ""
+    assert result.played is False
+    assert all(name != "audition" for name, _ in device.calls)
+
+
 def test_preview_audition_on_when_autoplay_true() -> None:
     record = b"\x01\x02"
     device = FakeDevice(program_read_back=record)
     exchange = threading.Lock()
     previewer = _previewer(device, exchange=exchange, autoplay=lambda: True)
 
-    result = previewer.preview(record, "program")
+    result = previewer.preview(record, "program", play=True)
 
     assert result.outcome == PREVIEW_VERIFIED
     assert result.detail == ""
@@ -461,7 +489,7 @@ def test_preview_audition_raises_keeps_verified_and_reports_not_played() -> None
     exchange = threading.Lock()
     previewer = _previewer(device, exchange=exchange, autoplay=lambda: True)
 
-    result = previewer.preview(record, "program")
+    result = previewer.preview(record, "program", play=True)
 
     assert result.outcome == PREVIEW_VERIFIED
     assert result.played is False
@@ -483,7 +511,7 @@ def test_preview_audition_on_mismatch_when_autoplay_on() -> None:
     exchange = threading.Lock()
     previewer = _previewer(device, exchange=exchange, autoplay=lambda: True)
 
-    result = previewer.preview(record, "program")
+    result = previewer.preview(record, "program", play=True)
 
     assert result.outcome == PREVIEW_MISMATCH
     assert result.played is True
@@ -524,7 +552,7 @@ def test_preview_audition_raises_on_mismatch_keeps_verdict_and_offsets() -> None
     exchange = threading.Lock()
     previewer = _previewer(device, exchange=exchange, autoplay=lambda: True)
 
-    result = previewer.preview(record, "program")
+    result = previewer.preview(record, "program", play=True)
 
     assert result.outcome == PREVIEW_MISMATCH
     assert result.played is False

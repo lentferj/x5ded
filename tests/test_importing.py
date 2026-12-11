@@ -280,3 +280,31 @@ def test_combination_import_missing_program_warns_and_does_not_remap():
     assert plan.warnings
     assert "A02" in plan.warnings[0]
     assert combination_change.get_value(plan.steps[-1].record, 2) == 2
+
+
+def test_with_combination_warnings_preserves_missing_program_and_deduplicates():
+    combos = _combo_bank("Uses A0/A2", {0: 0, 2: 2})
+    # Source program bank lacks A02, so planning itself warns about it.
+    programs = _program_bank([_prog("P0", 0).record])
+    plan = importing.plan_combination_selection(
+        combos, programs, [(0, 3)], import_programs=True, placement="keep"
+    )
+    missing = (
+        "A02 is referenced by a selected Combination "
+        "but is not in the source program bank"
+    )
+    assert plan.warnings == (missing,)
+
+    # Destination C00 uses A00, another Bank A slot this plan writes.
+    dest_combos = [_combo("Uses A00", {0: 0})]
+    dest_warning = 'A00 is used by C00 "Uses A00" timbre 1'
+    assert importing.combination_warnings(plan, dest_combos) == (dest_warning,)
+
+    warned = importing.with_combination_warnings(plan, dest_combos)
+    assert warned.warnings == (missing, dest_warning)
+
+    # Re-running preparation must not double an identical warning.
+    warned_again = importing.with_combination_warnings(warned, dest_combos)
+    assert warned_again.warnings == (missing, dest_warning)
+    assert warned_again.warnings.count(dest_warning) == 1
+    assert warned_again.warnings.count(missing) == 1

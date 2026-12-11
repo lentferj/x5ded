@@ -134,8 +134,23 @@ def combination_warnings(
 def with_combination_warnings(
     plan: ImportPlan, combination_records: Sequence[bytes]
 ) -> ImportPlan:
-    """Return ``plan`` with Bank A -> Combination dependency warnings filled."""
-    return replace(plan, warnings=combination_warnings(plan, combination_records))
+    """Return ``plan`` with Bank A -> Combination dependency warnings merged in.
+
+    Merged, not replaced, because a plan may already carry warnings from
+    its own planning -- e.g. ``plan_combination_selection`` reports a
+    Bank A slot a selected Combination references but the source bank
+    lacked. Replacing ``plan.warnings`` here would silently drop that
+    before the confirmation screen (and the write) ever sees it, leaving
+    only the destination-dependency warning. Exact duplicates are
+    removed preserving first-seen order, so re-running preparation is
+    idempotent.
+    """
+    merged = tuple(
+        dict.fromkeys(
+            (*plan.warnings, *combination_warnings(plan, combination_records))
+        )
+    )
+    return replace(plan, warnings=merged)
 
 
 def destination_bank(kind: str) -> str:

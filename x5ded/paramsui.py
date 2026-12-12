@@ -81,7 +81,11 @@ class ParamsScreen(ModalScreen[int | None]):
             yield Static("", id="params-status", classes="status")
 
     def on_mount(self) -> None:
-        self.query_one("#params-table", DataTable).focus()
+        # A screen dismissed while its compose is still settling can reach
+        # this with the table already gone; focus is not worth a crash.
+        table = self.query("#params-table")
+        if len(table):
+            table.first(DataTable).focus()
         if self._gate is not None:
             self._say(self._gate.describe())
 

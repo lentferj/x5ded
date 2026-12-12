@@ -21,3 +21,6 @@ pip-audit==2.9.0
 vulture==2.14
 deptry==0.23.0
 detect-secrets==1.5.0
+
+# Git hooks
+pre-commit==4.6.2

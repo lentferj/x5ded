@@ -424,11 +424,23 @@ def build(path: Path) -> int:
 
 
 def fixture_sha256(path: Path) -> str:
-    """The SHA-256 hex digest of the file at ``path``, read in blocks."""
+    """The SHA-256 hex digest of the fixture, ignoring SQLite's writer stamp.
+
+    SQLite writes the library version that created the file into bytes
+    96-99 of every database header. Everything else is byte-identical
+    between the committed fixture and a regenerated one, but that field
+    moves whenever the interpreter's SQLite is upgraded -- as it does
+    between a developer machine and the CI runners. Zero it before
+    hashing so the comparison is about the fixture's contents, not the
+    SQLite release that happened to write it.
+    """
+    data = path.read_bytes()
+    if data[:16] != b"SQLite format 3\x00":
+        raise ValueError(f"{path} is not a SQLite database")
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 16), b""):
-            digest.update(block)
+    digest.update(data[:96])
+    digest.update(b"\x00\x00\x00\x00")
+    digest.update(data[100:])
     return digest.hexdigest()
 
 

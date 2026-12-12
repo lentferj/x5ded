@@ -49,11 +49,14 @@ class TestBackup:
 
     def test_default_root_under_temp_x5ded_backups(self, tmp_path, monkeypatch):
         fake_home = str(tmp_path)
+        # Windows' expanduser reads USERPROFILE, not HOME.
         monkeypatch.setenv("HOME", fake_home)
+        monkeypatch.setenv("USERPROFILE", fake_home)
         monkeypatch.setattr(
             backup, "DEFAULT_ROOT", os.path.expanduser("~/temp/x5ded-backups")
         )
-        assert os.path.join(fake_home, "temp", "x5ded-backups") == backup.DEFAULT_ROOT
+        wanted = os.path.join(fake_home, "temp", "x5ded-backups")
+        assert os.path.normcase(wanted) == os.path.normcase(backup.DEFAULT_ROOT)
         directory = backup.new_backup_dir()
         assert directory.startswith(backup.DEFAULT_ROOT)
         assert os.path.isdir(directory)

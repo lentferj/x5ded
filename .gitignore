@@ -24,3 +24,6 @@ htmlcov/
 # Written by tools/capture_syx.py. A dump off the user's own instrument: same
 # rule as the catalog above -- theirs, not ours to redistribute.
 capture*.syx
+
+# Local AI assistant instructions and orchestration files.
+/docs/SYXDB_PROMPT.md
